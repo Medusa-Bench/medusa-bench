@@ -1,29 +1,3 @@
-Medusa Bench (formerly Leonida Bench; program `lbench`, later `mbench`)
-Copyright (C) 2026 Medusa Bench contributors
-
-SPDX-License-Identifier: GPL-3.0-or-later
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program.  If not, see <https://www.gnu.org/licenses/>.
-
-Parts of this repository have their own licence:
-  director/   MIT            (director/LICENSE)
-  packs/      CC BY 4.0      (packs/LICENSE)
-  results data  CC0 1.0      (docs/DATA-LICENSE.md)
-
----------------------------------------------------------------------
-Full text of the GNU General Public License, version 3:
-
                     GNU GENERAL PUBLIC LICENSE
                        Version 3, 29 June 2007
 

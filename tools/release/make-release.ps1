@@ -14,7 +14,7 @@
 #     packs\                        (all except packs\test and experimental packs\v02-exp-*)
 #     crates\mbench-runtime\profiles\*.json
 #     tools\run-test.ps1
-#     README.md LICENSE THIRD-PARTY-LICENSES.md CHANGELOG.md DEPENDENCIES.md docs\METHOD.md
+#     README.md LICENSE NOTICE THIRD-PARTY-LICENSES.md CHANGELOG.md DEPENDENCIES.md docs\METHOD.md
 #     licenses\                     (licence texts of the bundled tools, from tools\release\notices
 #                                    and director\LICENSE; a missing one refuses the build)
 #     licenses\crates\<name>-<ver>\  (licence files of every linked Rust crate, one folder per crate,
@@ -286,7 +286,7 @@ foreach ($p in $pins) {
     $entries.Add([pscustomobject]@{ Rel = "bundle/$($p.Name)"; Src = (Join-Path $bundlePath $p.Name) })
 }
 
-$staticFiles = @('README.md', 'LICENSE', 'THIRD-PARTY-LICENSES.md', 'CHANGELOG.md', 'DEPENDENCIES.md', 'docs/METHOD.md')
+$staticFiles = @('README.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY-LICENSES.md', 'CHANGELOG.md', 'DEPENDENCIES.md', 'docs/METHOD.md')
 foreach ($rel in $staticFiles) {
     $src = Join-Path $repo ($rel.Replace('/', '\'))
     [void](Get-PlainFile $src $rel)

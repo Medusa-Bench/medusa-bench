@@ -189,7 +189,11 @@ Known issues
 - Experimental `v02-exp-*` packs are for validation and are not wired into the launcher or site.
 - Validated on one machine only: Windows 11, AMD RX 9070, game build 1.0.2.1, larp runtime profile.
 
-## Unreleased
+## 0.1.0-rc5 (2026-12-17)
+
+First public build (build tag `v0.1.0-rc5`, binary version `0.1.0`). Nothing is uploaded by default.
+Universal attach mode, save import, the generic path for third-party runtimes, the OptiScaler preset
+edit for comparable runs, release hygiene and the community setup.
 
 Added
 

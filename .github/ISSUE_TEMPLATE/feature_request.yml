@@ -1,0 +1,55 @@
+name: Feature request
+description: Suggest an improvement for Medusa Bench.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Explain the problem first, then the proposal. Do not include story spoilers, game files,
+        saves or personal data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What is hard or missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What would you like to happen? Keep it plain and specific.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Launcher (mbench-launcher)
+        - Host tool / CLI (mbench)
+        - Director plugin
+        - Scene packs
+        - Results site (medusabench.com)
+        - Community bot / docs
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional; other ways to solve it.
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Optional; links, screenshots or numbers. No personal data, saves or game files.
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I did not include story spoilers, game files, saves, personal paths or personal data.
+          required: true

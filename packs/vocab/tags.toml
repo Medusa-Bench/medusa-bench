@@ -1,0 +1,11 @@
+# Controlled tag vocabulary (R12 §7.4). Technical terms only.
+schema = "lbench-vocab-tags/1"
+tags = [
+  "dense-city", "draw-calls", "cpu", "gpu", "vram", "streaming", "fast-traversal", "teleport", "arrival",
+  "water", "water-lod", "water-edge", "reflections", "far-detail", "sky", "explosions", "particles", "smoke",
+  "fire", "gunfire", "decals", "physics", "crowd", "vehicles", "entities-static", "live-population",
+  "density-multiplier", "combat-ai", "foliage-near", "foliage-far", "foliage-lod", "alpha-test", "overdraw",
+  "night", "local-lights", "emissive", "headlights", "blackout-ab", "storm", "lightning", "fog", "volumetrics",
+  "rain", "time-lapse", "interior", "interior-streaming", "telephoto", "low-sun-shadows", "menu-roundtrip",
+  "session-age", "first-hit", "overhead-check", "unscored", "unscouted",
+]

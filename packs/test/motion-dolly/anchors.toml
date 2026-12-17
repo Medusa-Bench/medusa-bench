@@ -1,0 +1,8 @@
+# V1-8 MO-1c motion-dolly anchor: research/R15/anchors-candidates.toml ngt-01 rank 1 (confidence high),
+# x, y and heading copied verbatim; z = candidate z + 1 m (the vs-base rule). Never log or print these values.
+
+[[anchor]]
+id = "ngt-01-r1"
+pos = [2183.743, 1087.094, 3.36]
+heading_deg = 165.5
+region_class = "beach-strip"

@@ -1,0 +1,43 @@
+schema = "lbench-scenepack/1"
+
+# Experiment pack-lab: day (12:00 clear) slow vista semi-pan at the packs/v01 vista-static anchor
+# base-01-r1 (anchor and camera position copied verbatim from packs/v01; sterile, clear_area 150).
+# The c2lite path keeps the camera fixed, pitch -6 and yaw centred; after the 60 s settle it sweeps
+# yaw -60 -> +60 deg at 2 deg/s across the 60 s window (within the 3 deg/s probe cap), then holds
+# to 125 s. The unscored sanity-spin anchor scene is copied from packs/v02 and opens the run.
+[pack]
+id = "v02-exp-day-vista-pan"
+version = "0.1.0"
+title = "Benchmark v0.2 experiment: day vista semi-pan"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["sanity-spin", "vista-pan"]
+anchor_scene = "sanity-spin"
+warmup = "none"
+
+[[scene]]
+id = "sanity-spin"
+title = "Does it render: inland vista, day yaw spin (unscored)"
+class = "probe"
+tags = ["unscored", "fast-traversal", "far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/pan-vista.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 20, window_s = 10, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "vista-pan"
+title = "Inland vista, slow yaw semi-pan, clear midday"
+class = "probe"
+tags = ["far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/pan-vista-slow.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

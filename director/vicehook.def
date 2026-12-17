@@ -1,0 +1,13 @@
+LIBRARY ViceHook.dll
+EXPORTS
+scriptRegister
+scriptUnregister
+scriptWait
+nativeInit
+nativePush64
+nativeCall
+nativeExists
+getGameVersion
+getHookVersion
+logLine
+spawnVehicle

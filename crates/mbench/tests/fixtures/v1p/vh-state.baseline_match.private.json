@@ -1,0 +1,70 @@
+exit 0
+{
+  "bin_baseline": "BIN_BASELINE_MATCH",
+  "bin_dlls": [
+    {
+      "name": "dxgi.dll",
+      "sha256": "fd5c9b34902e00fed75dab3b49a829179b2d972a4f250ed1f6ff408c450921ee"
+    }
+  ],
+  "build": "BUILD_KNOWN",
+  "build_reason": null,
+  "flags": [
+    "FOREIGN_LOADER"
+  ],
+  "folders": [
+    {
+      "entries": 0,
+      "flags": [],
+      "label": "root_mods",
+      "reasons": [],
+      "state": "ABSENT"
+    },
+    {
+      "entries": 0,
+      "flags": [],
+      "label": "root_bin_mods",
+      "reasons": [],
+      "state": "ABSENT"
+    },
+    {
+      "entries": 0,
+      "flags": [],
+      "label": "localappdata_larp_mods",
+      "reasons": [],
+      "state": "ABSENT"
+    }
+  ],
+  "foreign_loaders": [
+    {
+      "name": "dxgi.dll",
+      "what": "bin_proxy"
+    }
+  ],
+  "game_time_date_stamp": 1794606036,
+  "private": {
+    "folders": [
+      {
+        "foreign_names": [],
+        "label": "root_mods",
+        "path": "<ROOT>\\Larp\\mods"
+      },
+      {
+        "foreign_names": [],
+        "label": "root_bin_mods",
+        "path": "<ROOT>\\Larp\\bin\\mods"
+      },
+      {
+        "foreign_names": [],
+        "label": "localappdata_larp_mods",
+        "path": "<ROOT>\\la\\larp\\mods"
+      }
+    ],
+    "package": "<ROOT>\\Larp"
+  },
+  "schema": "lbench-vh-state/1",
+  "script_armed": false,
+  "script_sha256": null,
+  "temp_vicehook": "ABSENT",
+  "verdict": "CLEAN"
+}

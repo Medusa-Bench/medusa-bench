@@ -1,0 +1,44 @@
+schema = "lbench-scenepack/1"
+
+# V0.1 explosions and fire pack (opt-in, `--fx`): the vista anchor scene twice, then the fx scene last
+# (sterile, wanted 0, static camera): a fire at the start, then explosions every 5 s cycling the tags,
+# inside the R15 limits. Compiles only under `--probe vs-fx` with `--fx`. Real coordinates live in
+# anchors.toml and paths/ only; never log or print them.
+[pack]
+id = "v01-fx"
+version = "0.1.0"
+title = "Benchmark v0.1 explosions and fire"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "explosion", "fire"]
+order = ["vista-static", "vista-static", "fx-port"]
+anchor_scene = "vista-static"
+warmup = "none"
+fx_opt_in = true
+
+[[scene]]
+id = "vista-static"
+title = "Inland vista, static camera, clear midday"
+class = "probe"
+tags = ["far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-vista-static.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "fx-port"
+title = "Open industrial ground, explosions and fire, static wide"
+class = "probe"
+tags = ["explosions", "fire", "particles", "smoke"]
+bottleneck_hint = "mixed"
+anchor = "fx-01-r2"
+requires = { backend = ["teleport", "clock", "weather", "explosion", "fire"] }
+setup = { time = "14:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-fx.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+fx = { kind = "both", start_s = 3, rate_s = 5, max_events = 8, points = ["fx-p1", "fx-p2", "fx-p3"], tags = ["grenade", "car", "bullet"], fire_points = ["fx-f1"] }

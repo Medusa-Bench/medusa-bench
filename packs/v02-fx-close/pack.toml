@@ -1,0 +1,32 @@
+schema = "lbench-scenepack/1"
+
+# v0.2 close explosions (R21 S7, opt-in: `--fx`): v0.3: the fx scene alone (no static vista)
+# (sterile, wanted 0, static camera): 8 explosions 5 s apart cycling the tags, the camera 27-35 m from the
+# points (v01-fx: 66-86 m) and the player 40-56 m from them. Close-variant rules (fx close = true): points
+# 25..60 m from the camera, 30..60 m from the carrier, at most 2 explosions per 10 s, 24 per plan; the
+# Director issues an explosion only while the player is at least 25 m from its point (else FX_NEAR).
+# No fire. Compiles only under `--probe vs-fx` with `--fx`. The carrier and camera are UNSCOUTED.
+[pack]
+id = "v02-fx-close"
+version = "0.2.0"
+title = "Benchmark v0.2 close explosions"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "explosion"]
+order = ["fx-close"]
+warmup = "none"
+fx_opt_in = true
+
+[[scene]]
+id = "fx-close"
+title = "Open industrial ground, close explosions, static"
+class = "probe"
+tags = ["explosions", "particles", "smoke"]
+bottleneck_hint = "mixed"
+anchor = "fx-near-c"
+requires = { backend = ["teleport", "clock", "weather", "explosion"] }
+setup = { time = "14:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-fx-close.toml" }
+timeline = { settle_min_s = 10, settle_max_s = 45, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+fx = { kind = "explosions", start_s = 3, rate_s = 5, max_events = 8, points = ["fx-p1", "fx-p2", "fx-p3"], tags = ["grenade", "car", "bullet"], close = true }

@@ -1,0 +1,11 @@
+Scene pack data in this folder (pack.toml, anchors.toml, paths/*.toml) is
+licensed under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Attribution: scene definitions by lbench. base-01-r1 and the event points
+fx-p1..fx-p3 are copied from packs/v01-fx (research/R15/anchors-candidates.toml).
+The fx-near-c carrier and the close camera are derived from them (the carrier
+moved toward the event ring on the same ground) and are UNSCOUTED until
+approved with screenshots.
+
+No third-party path data is used in this pack.

@@ -1,0 +1,37 @@
+# FAKE anchors for tests (not game locations). fx-p* / fx-f1 are fx points:
+# at least 40 m from the fx camera and 30 m from the carrier anchor a02.
+[[anchor]]
+id = "a01"
+pos = [1111.125, -2222.25, 33.5]
+heading_deg = 90.0
+region_class = "inland-town"
+
+[[anchor]]
+id = "a02"
+pos = [1010.5, -2020.75, 45.25]
+heading_deg = 180.0
+region_class = "inland-vista"
+
+[[anchor]]
+id = "fx-p1"
+pos = [1070.5, -2020.75, 47.25]
+heading_deg = 0.0
+region_class = "inland-vista"
+
+[[anchor]]
+id = "fx-p2"
+pos = [1070.5, -2030.75, 47.25]
+heading_deg = 0.0
+region_class = "inland-vista"
+
+[[anchor]]
+id = "fx-p3"
+pos = [1070.5, -2010.75, 47.25]
+heading_deg = 0.0
+region_class = "inland-vista"
+
+[[anchor]]
+id = "fx-f1"
+pos = [1075.5, -2040.75, 45.25]
+heading_deg = 0.0
+region_class = "inland-vista"

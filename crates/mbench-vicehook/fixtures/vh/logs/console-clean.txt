@@ -1,0 +1,18 @@
+[2026-12-11 12:00:05] ViceHook console: type help. Calls and results also go to ViceConsole.log.
+[2026-12-11 12:01:00] ViceConsole.run changed: 8 lines
+[2026-12-11 12:01:00] > # lbench vh-script/1 id=fx-clean pin=61ea9b7 results-from=1
+[2026-12-11 12:01:00] noted in ViceConsole.log
+[2026-12-11 12:01:00] > CREATE_CAMERA "DEFAULT_SCRIPTED_CAMERA" false
+[2026-12-11 12:01:00] $1 = 26
+[2026-12-11 12:01:00] > GET_FRAME_COUNT
+[2026-12-11 12:01:00] $2 = 5000
+[2026-12-11 12:01:00] > GET_FRAME_COUNT
+[2026-12-11 12:01:00] $3 = 5001
+[2026-12-11 12:01:00] > GET_FRAME_COUNT
+[2026-12-11 12:01:00] $4 = 5003
+[2026-12-11 12:01:00] > GET_GAME_TIMER
+[2026-12-11 12:01:00] $5 = 120000
+[2026-12-11 12:01:00] > wait 200
+[2026-12-11 12:01:01] > GET_GAME_TIMER
+[2026-12-11 12:01:01] $6 = 120216
+[2026-12-11 12:01:02] ViceConsole.run changed: 0 lines

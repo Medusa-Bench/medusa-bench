@@ -1,0 +1,12 @@
+[package]
+name = "mbench-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# PLAN-V1 V1-0: the compiled-in runtime profiles (E3-8). No build script, no
+# file is read at run time; the profile JSON is embedded with `include_str!`.
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"

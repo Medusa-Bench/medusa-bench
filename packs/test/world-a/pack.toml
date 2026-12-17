@@ -1,0 +1,56 @@
+schema = "lbench-scenepack/1"
+
+# Synthetic MO-3 world pack (SECMO3-1..-16): an anchor scene with a static script
+# camera and no scene class, a sterile scene (six density multipliers at 0 every
+# tick, CLEAR_AREA at STAGE) and a populated scene at level 3.0 (peds and vehicles
+# at 3.0 every tick, the density cap once). Compiles under the VsWorld probe step
+# (`--probe vs-world`) and V01. FAKE anchors and paths (not game locations).
+[pack]
+id = "world-a"
+version = "1.0.0"
+title = "Synthetic world pin and population pack"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather"]
+order = ["base-01", "sterile-01", "crowd-01", "base-01"]
+anchor_scene = "base-01"
+warmup = "none"
+
+[[scene]]
+id = "base-01"
+title = "Anchor, static script camera"
+class = "probe"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "a01"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0 }
+camera = { type = "static", path = "paths/cam-a.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "sterile-01"
+title = "Sterile street, no traffic or crowds"
+class = "probe"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "a02"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { weather = "clouds", wanted_max = 0, clear_area_m = 120.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-b.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "crowd-01"
+title = "Populated street, heavy traffic and crowds"
+class = "probe"
+tags = ["overhead-check"]
+bottleneck_hint = "cpu"
+anchor = "a02"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "14:30", weather = "clear", wanted_max = 0, population = "populated", population_level = 3.0 }
+camera = { type = "static", path = "paths/cam-b.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

@@ -1,0 +1,132 @@
+{
+  "schema": "lbench-run/1",
+  "stats_definitions": {
+    "def": "lbench-stats/1",
+    "basis": "R-WIN",
+    "source": "larp-meter",
+    "intervals": "provisional",
+    "scene_windows": "in-world windows outside reported scene breaks",
+    "in_world_draws": 500
+  },
+  "tool": {
+    "version": "0.1.0"
+  },
+  "tier": "T0",
+  "arms": [
+    {
+      "arm": "A",
+      "measured": 1,
+      "warmup": 0,
+      "fg_configured": "off",
+      "presentmon": false
+    }
+  ],
+  "launches": [
+    {
+      "id": "a1",
+      "arm": "A",
+      "block": 1,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "H",
+          "code": "WINDOWS_OVERLAP"
+        },
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    }
+  ],
+  "scenes": [
+    {
+      "sid": "whole",
+      "class": "controlled",
+      "per_launch": [
+        {
+          "launch": "a1",
+          "arm": "A",
+          "rfps": 50.0,
+          "coverage": 2.0,
+          "median_window_fps": 50.0,
+          "windows": 24,
+          "excluded_in_break": 0
+        }
+      ],
+      "rfps": [
+        {
+          "arm": "A",
+          "gm": 49.99999999999999,
+          "n": 1
+        }
+      ],
+      "displayed": "not_measured",
+      "fg": [
+        {
+          "arm": "A",
+          "configured": "off",
+          "measured": "unmeasured"
+        }
+      ],
+      "vram": {},
+      "excluded_in_break": 0,
+      "gates": [
+        {
+          "sev": "H",
+          "code": "WINDOWS_OVERLAP"
+        },
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        },
+        {
+          "sev": "P",
+          "code": "SINGLE_LAUNCH"
+        },
+        {
+          "sev": "P",
+          "code": "LAUNCHES_BELOW_MIN"
+        },
+        {
+          "sev": "P",
+          "code": "T0"
+        }
+      ],
+      "verdict": "INVALID"
+    }
+  ],
+  "comparisons": [],
+  "limitations": [
+    "METER_WINDOWS_ONLY",
+    "DISPLAYED_NOT_MEASURED",
+    "INTERVALS_PROVISIONAL",
+    "REPORT_0_1_UNAVAILABLE",
+    "FILES_NOT_CHECKED",
+    "SETUP_NOT_GIVEN"
+  ],
+  "verdict": "INVALID",
+  "reasons": [
+    {
+      "sev": "H",
+      "code": "WINDOWS_OVERLAP"
+    },
+    {
+      "sev": "P",
+      "code": "FG_UNMEASURED"
+    },
+    {
+      "sev": "P",
+      "code": "SINGLE_LAUNCH"
+    },
+    {
+      "sev": "P",
+      "code": "LAUNCHES_BELOW_MIN"
+    },
+    {
+      "sev": "P",
+      "code": "T0"
+    }
+  ]
+}

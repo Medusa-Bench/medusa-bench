@@ -1,0 +1,41 @@
+schema = "lbench-scenepack/1"
+
+# Experiment pack-lab: day (12:00 clear) twin of packs/v02-night-coast (scene town-dolly).
+# Same anchors and camera paths copied verbatim, same sterile setup and timelines; only the clock pin
+# and the tags change. The unscored sanity-spin anchor scene opens the run.
+[pack]
+id = "v02-exp-day-coast"
+version = "0.1.0"
+title = "Benchmark v0.2 experiment: day coastal strip"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["sanity-spin", "town-dolly"]
+anchor_scene = "sanity-spin"
+warmup = "none"
+
+[[scene]]
+id = "sanity-spin"
+title = "Does it render: inland vista, day yaw spin (unscored)"
+class = "probe"
+tags = ["unscored", "fast-traversal", "far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/pan-vista.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 20, window_s = 10, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "town-dolly"
+title = "Coastal strip, slow dolly, camera focus, day"
+class = "probe"
+tags = ["water", "reflections", "streaming"]
+bottleneck_hint = "stream"
+anchor = "ngt-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/dolly-town.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

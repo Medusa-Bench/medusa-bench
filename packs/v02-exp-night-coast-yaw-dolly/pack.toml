@@ -1,0 +1,43 @@
+schema = "lbench-scenepack/1"
+
+# Experiment pack-lab: 22:00 clear night coastal dolly with a slow yaw drift, based on the
+# packs/v02-night-coast town-dolly scene (anchor ngt-01-r1, sterile, clear_area 150, wanted 0).
+# Positions and key times are copied verbatim from packs/v01/paths/dolly-town.toml; the yaw drifts
+# -25..+25 deg around the dolly heading at 0.8 deg/s (within the 3 deg/s probe cap). The unscored
+# sanity-spin anchor scene is copied from packs/v02-night-coast and opens the run.
+[pack]
+id = "v02-exp-night-coast-yaw-dolly"
+version = "0.1.0"
+title = "Benchmark v0.2 experiment: night coast yaw-dolly"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["sanity-spin", "coast-yaw-dolly"]
+anchor_scene = "sanity-spin"
+warmup = "none"
+
+[[scene]]
+id = "sanity-spin"
+title = "Does it render: inland vista, night yaw spin (unscored)"
+class = "probe"
+tags = ["unscored", "night", "fast-traversal", "far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/pan-vista.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 20, window_s = 10, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "coast-yaw-dolly"
+title = "Coastal strip, slow yaw dolly, camera focus, night"
+class = "probe"
+tags = ["night", "local-lights", "emissive", "reflections", "water", "streaming"]
+bottleneck_hint = "stream"
+anchor = "ngt-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/yaw-dolly.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

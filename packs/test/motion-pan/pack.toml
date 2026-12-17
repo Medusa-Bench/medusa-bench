@@ -1,0 +1,30 @@
+schema = "lbench-scenepack/1"
+
+# V1-8 MO-1c motion pack for L-M1: a slow linear yaw pan at the vs-base anchor (R15 base-01 rank 1),
+# camera 3 m above it, pitch -6 deg, heading -50 -> +50 -> -50 deg at 1.6 deg/s; the path covers the 60 s
+# settle and the 60 s window (125 s). The one scene runs twice (two windows). Compiles under the VsMotion
+# probe step only (`--probe vs-motion`). Real coordinates live in anchors.toml and paths/ only; never log
+# or print them.
+[pack]
+id = "motion-pan"
+version = "1.0.0"
+title = "V1-8 slow yaw pan, one inland vista"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["pan-01", "pan-01"]
+anchor_scene = "pan-01"
+warmup = "none"
+
+[[scene]]
+id = "pan-01"
+title = "Inland vista, slow linear yaw pan, clear midday"
+class = "probe"
+tags = ["far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0 }
+camera = { type = "c2lite", path = "paths/pan-base-01.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

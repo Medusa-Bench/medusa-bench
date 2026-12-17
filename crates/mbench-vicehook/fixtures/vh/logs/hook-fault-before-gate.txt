@@ -1,0 +1,13 @@
+[12:00:00.001] ViceHook 0.6.0 in X:\fixture\mods
+[12:00:05.120] game image at 00007FF6A0000000 (larp-image-fixture.exe), build 1794606036 (Xbox Series 1.0.2.1)
+[12:00:05.300] natives bound: 6829
+[12:00:05.310] tick on PLAYER_PED_ID at game+0x1234560
+[12:00:05.320] input: XInputGetState missing, no XInput pads
+[12:00:05.330] overlay: on window 0000000000012345
+[12:00:05.340] no .asi plugins in X:\fixture\mods (ViceMenu.asi and other plugins go beside ViceHook.dll)
+[12:00:05.350] ready: ` opens the console, Insert reloads the plugins
+[12:00:20.000] plugin scripts run in game script thread 7 (calls on 59 of 60 frames, 3 threads seen)
+[12:00:30.000] script ticks: 30.0 per second over 10 s, in game script thread 7
+[12:00:40.000] script ticks: 29.9 per second over 10 s, in game script thread 7
+[12:05:00.000] tick faulted (0xC0000005)
+[12:06:16.951] lbench-director: SPAWN_GATE 2

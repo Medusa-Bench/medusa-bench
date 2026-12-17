@@ -1,0 +1,372 @@
+{
+ "id": {
+  "value": "larpslop",
+  "source": "compat P1-P3 fork runtime profile (larpslop); derived from larp.json wizardslop: bin\\larp.exe, %LOCALAPPDATA%\\larpslop"
+ },
+ "lineage": {
+  "value": "larp",
+  "source": "R14 2.2 lineage row ([code] R10 3)"
+ },
+ "profile_version": {
+  "value": 1,
+  "source": "PLAN-V1 V1-0 (first compiled-in profile)"
+ },
+ "exe_names": {
+  "value": [
+   "larp.exe"
+  ],
+  "source": "compat P1-P3: fork runtime exe name(s) from local source-only clone docs (wizardslop: bin\\larp.exe, %LOCALAPPDATA%\\larpslop)"
+ },
+ "exe_sha256_known": {
+  "value": [],
+  "source": "PLAN-V1 V1-0 scope 2: the exe sha256 is an identity label, not a gate; launch pins are V1-P (larp-testcopy-pins.json)"
+ },
+ "env": {
+  "prefix": {
+   "value": "LARP_",
+   "source": "lbench-lab rules.rs:80 @10f2d37"
+  },
+  "wipe": {
+   "value": "launch_ps1_wipes_prefix",
+   "source": "launch.ps1:43-53 (wipes every LARP_* var); lbench-detect launchenv.rs:141 @10f2d37"
+  },
+  "runtime_only_rc1": {
+   "value": [
+    "LARP_PRELOAD",
+    "LARP_KEEP_GRAPHICS_PIPELINES",
+    "LARP_KEEP_DRAWN_PIPELINES",
+    "LARP_KEEP_WORLD_LOAD",
+    "LARP_QUAD_PREWARM",
+    "LARP_QUAD_VARIANT_WAIT",
+    "LARP_PIPELINE_WAIT_MS",
+    "LARP_PIPELINE_HOLD_PRIORITY",
+    "LARP_PIPELINE_BLOBS_MEMORY_MB",
+    "LARP_WORKER_STACK_MB",
+    "LARP_LOG",
+    "LARP_CARD_TIMES",
+    "LARP_TRACY_FINE",
+    "LARP_TRACY_WAIT",
+    "LARP_WARM_MANIFEST"
+   ],
+   "source": "lbench-lab rules.rs:23-39 @10f2d37 (rc.1 cd23ba3 manifest.rs:51-69, 541-546)"
+  },
+  "runtime_only_head_extra": {
+   "value": [
+    "LARP_STALL_S",
+    "LARP_STACKS",
+    "LARP_STACKS_AT_KILL",
+    "LARP_TITLE_WATCHDOG"
+   ],
+   "source": "lbench-lab rules.rs:42 @10f2d37 (HEAD 491a9eb2 manifest.rs:54-100, 590-593)"
+  },
+  "places_head": {
+   "value": [
+    "LARP_DATA_DIR",
+    "LARP_CACHE_DIR",
+    "LARP_CAPTURE",
+    "LARP_INPUT_SCRIPT",
+    "LARP_CONTROLS_INI",
+    "LARP_DLSS_PATH",
+    "LARP_FSR_PATH",
+    "LARP_DITTOSR_PATH",
+    "LARP_STREAMLINE_DIR",
+    "LARP_SDL_PATH",
+    "LARP_MFG_UNLOCKER_DLL"
+   ],
+   "source": "lbench-lab rules.rs:45-57 @10f2d37 (HEAD 491a9eb2 PLACES)"
+  },
+  "runtime_only_prefixes": {
+   "value": [
+    "LARP_PRELOAD_",
+    "LARP_LOG_"
+   ],
+   "source": "lbench-lab rules.rs:83 @10f2d37"
+  },
+  "launch_defaults": {
+   "value": [
+    {
+     "name": "LARP_CACHE_DIR",
+     "kind": "pkg_path",
+     "value": "cache",
+     "when": "always"
+    },
+    {
+     "name": "LARP_DATA_DIR",
+     "kind": "pkg_path",
+     "value": "data",
+     "when": "always"
+    },
+    {
+     "name": "LARP_FRAME_RATE",
+     "kind": "option",
+     "value": "frame_rate",
+     "when": "always"
+    },
+    {
+     "name": "LARP_DLSS_PATH",
+     "kind": "pkg_path",
+     "value": "bin\\dlss",
+     "when": "always"
+    },
+    {
+     "name": "LARP_FSR_PATH",
+     "kind": "pkg_path",
+     "value": "bin\\fsr",
+     "when": "always"
+    },
+    {
+     "name": "LARP_DS_TRIGGERS",
+     "kind": "literal",
+     "value": "1",
+     "when": "always"
+    },
+    {
+     "name": "LARP_PROMPTS",
+     "kind": "literal",
+     "value": "auto",
+     "when": "always"
+    },
+    {
+     "name": "LARP_TRAINER",
+     "kind": "literal",
+     "value": "1",
+     "when": "always"
+    },
+    {
+     "name": "LARP_FSR_FG_VERSION",
+     "kind": "option",
+     "value": "fsr_fg_version",
+     "when": "option_not_default"
+    }
+   ],
+   "source": "launch.ps1:43-53, as transcribed in lbench-detect launchenv.rs:141-155 @10f2d37"
+  }
+ },
+ "data_dir_vars": {
+  "value": [
+   "LARP_DATA_DIR"
+  ],
+  "source": "R14 2.2 data_dir redirect row; lbench-lab plan.rs:523 @10f2d37"
+ },
+ "cache_dir_vars": {
+  "value": [
+   "LARP_CACHE_DIR",
+   "LARP_PIPELINE_CACHE_DIR"
+  ],
+  "source": "R14 2.2 data_dir redirect row; lbench-lab plan.rs:524, 526 @10f2d37"
+ },
+ "input": {
+  "timed_script_var": {
+   "value": "LARP_INPUT_SCRIPT",
+   "source": "R14 2.2 input row; lbench-lab plan.rs:525 @10f2d37"
+  }
+ },
+ "log": {
+  "path": {
+   "value": "logs\\play.log",
+   "source": "R14 2.2 log row ([code] R10 2.1)"
+  },
+  "live_path": {
+   "value": "logs\\play.log.err",
+   "source": "R14 2.2 log row: play.log.err while running ([code] R10 2.1)"
+  }
+ },
+ "meter": {
+  "value": [
+   "larp-canonical",
+   "fork-victory"
+  ],
+  "source": "lbench-logs analyze.rs:44-52 @10f2d37 (variant precedence); R14 2.2 meter row"
+ },
+ "mods": {
+  "package_dirs": {
+   "value": [
+    {
+     "label": "root_mods",
+     "path": "mods"
+    },
+    {
+     "label": "root_bin_mods",
+     "path": "bin\\mods"
+    }
+   ],
+   "source": "lbench-vicehook state.rs:575-576 @10f2d37 (root_mods :377); the first entry is the hook-install folder"
+  },
+  "per_user_load_dirs": {
+   "value": [
+    {
+     "label": "localappdata_larpslop_mods",
+     "path": "larpslop\\mods"
+    }
+   ],
+   "source": "compat P1-P3 mods loader evidence (wizardslop: bin\\larp.exe, %LOCALAPPDATA%\\larpslop)"
+  },
+  "mfg_dirs": {
+   "value": [
+    {
+     "label": "root_bin_mfg",
+     "base": "package",
+     "path": "bin\\mfg"
+    },
+    {
+     "label": "root_mfg",
+     "base": "package",
+     "path": "mfg"
+    },
+    {
+     "label": "localappdata_larpslop_mfg",
+     "base": "local_app_data",
+     "path": "larpslop\\mfg"
+    },
+    {
+     "label": "localappdata_larpslop_mfg_unlocker",
+     "base": "local_app_data",
+     "path": "larpslop\\mfg-unlocker"
+    }
+   ],
+   "source": "compat P1-P3 mfg loader evidence (wizardslop: bin\\larp.exe, %LOCALAPPDATA%\\larpslop)"
+  },
+  "handoff": {
+   "value": {
+    "asi_hosts": [
+     "vicehook.dll"
+    ]
+   },
+   "source": "R14 2.2 mods row ([code] R10 2.1, 3.2)"
+  }
+ },
+ "lab": {
+  "root_refused_segment": {
+   "value": [
+    "larp"
+   ],
+   "source": "compat P1-P3: fork name; lab root refusal kept fork-shaped (wizardslop: bin\\larp.exe, %LOCALAPPDATA%\\larpslop)"
+  },
+  "pinned_files": {
+   "value": [
+    "user.ps1",
+    "user.env",
+    "options.ini",
+    "optiscaler.ini",
+    "build.txt",
+    "game-dir.txt"
+   ],
+   "source": "lbench-lab plan.rs:40 @10f2d37 (PINNED)"
+  },
+  "slot_exclusions": {
+   "value": [
+    {
+     "dir": "data",
+     "reason": "SEEDED"
+    },
+    {
+     "dir": "cache",
+     "reason": "CACHED"
+    },
+    {
+     "dir": "logs",
+     "reason": "LOG"
+    },
+    {
+     "dir": "mods",
+     "reason": "FOREIGN_MODS"
+    }
+   ],
+   "source": "lbench-lab plan.rs:466-471 @10f2d37 (top level only)"
+  },
+  "env_redirects": {
+   "value": [
+    {
+     "name": "LARP_DATA_DIR",
+     "value": "<R>\\lab\\data"
+    },
+    {
+     "name": "LARP_CACHE_DIR",
+     "value": "<R>\\caches\\shared"
+    },
+    {
+     "name": "LARP_INPUT_SCRIPT",
+     "value": "<R>\\input\\menu.txt"
+    },
+    {
+     "name": "LARP_PIPELINE_CACHE_DIR",
+     "value": "<R>\\caches\\<IDENTITY>"
+    }
+   ],
+   "source": "lbench-lab plan.rs:523-526 @10f2d37"
+  }
+ },
+ "proxy_slots": {
+  "value": [
+   "dxgi.dll",
+   "d3d11.dll",
+   "d3d12.dll",
+   "dinput8.dll",
+   "version.dll",
+   "winmm.dll",
+   "wininet.dll",
+   "winhttp.dll",
+   "dbghelp.dll",
+   "xinput1_3.dll",
+   "xinput1_4.dll",
+   "nvngx.dll",
+   "opengl32.dll",
+   "d3d9.dll",
+   "d3dcompiler_47.dll"
+  ],
+  "source": "lbench-vicehook state.rs:42-57 and lbench-lab plan.rs:22-37 @10f2d37 (PROXY_DENYLIST, 14 names) plus d3dcompiler_47.dll (V1-P, SECV1-2; E3-3)"
+ },
+ "mods_off": {
+  "value": "file_presence",
+  "source": "R14 2.2 mods_off row: file presence only, never LARP_NO_MODS ([code] R13 2.3 Z9)"
+ },
+ "runner_caps": {
+  "value": {
+   "meter_draws": true,
+   "meter_pager": true,
+   "pipeline_events": true,
+   "rain_draws": false
+  },
+  "source": "R14 2.2 runner_caps row ([code] R12 7.3, 9)"
+ },
+ "override_switches": {
+  "value": [
+   "weather_fix",
+   "density_sliders",
+   "bench_route"
+  ],
+  "source": "R14 2.2 override_switches row ([code] R12 6 RUNNER_OVERRIDE)"
+ },
+ "known_detoured_ids": {
+  "value": [
+   {
+    "backend": "b1_vicehook",
+    "native": "PLAYER_PED_ID"
+   }
+  ],
+  "source": "PLAN-V1 F9; R14 C1 10 (ViceHook detours the PLAYER_PED_ID handler)"
+ },
+ "self_updates": {
+  "value": false,
+  "source": "R14 C5 v0.5a (self_updates field); the test copy is started directly"
+ },
+ "semantic_canaries": {
+  "value": [
+   "draws_band_base_01",
+   "meter_vs_presentmon_fps",
+   "meter_vs_director_frames"
+  ],
+  "source": "PLAN-V1 E7 (every run is a probe; C1 4, 5)"
+ },
+ "linux": {
+  "value": "log_only",
+  "source": "R14 C5 v0.5a (linux: log-only); PLAN-V1 E9"
+ },
+ "online": {
+  "value": {
+   "env_names": [],
+   "settings_keys": []
+  },
+  "source": "git grep online|multiplayer|lobby|matchmak over apps/larp/src at d61fde2: no switch [code] (PLAN-V1 SECV13-6)"
+ }
+}

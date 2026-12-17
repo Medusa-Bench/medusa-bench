@@ -1,0 +1,31 @@
+schema = "lbench-scenepack/1"
+
+# v0.4 fast highway drive: a DIFFERENT road stretch than v02-drive (it continues past where the drive route ends), at up to the 20 m/s cap (fast streaming).
+# Runs only with: --probe vs-drive --spawn. Coordinates: see anchors.toml and paths/ (UNSCOUTED; approve with screenshots).
+[pack]
+id = "v02-drive-fast"
+version = "0.2.0"
+title = "Benchmark v0.2: fast highway drive"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "spawn-vehicle"]
+order = ["drive-highway-fast"]
+warmup = "none"
+
+[[scene]]
+id = "drive-highway-fast"
+title = "Seated fast drive along the highway, populated"
+class = "probe"
+tags = ["vehicles", "live-population", "streaming"]
+bottleneck_hint = "mixed"
+anchor = "hwy-f-r1"
+route = "paths/road-north-fast.toml"
+requires = { backend = ["teleport", "clock", "weather", "spawn-vehicle"] }
+setup = { time = "11:00", weather = "clear", wanted_max = 0, population = "populated", population_level = 1.0 }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 10, settle_max_s = 45, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+events = [
+  { at_frame = 0, action = "spawn-vehicle", at = "car-f1", model = "sedan-a" },
+]
+vehicle = { mode = "drive", fallback = ["paths/road-near.toml"] }

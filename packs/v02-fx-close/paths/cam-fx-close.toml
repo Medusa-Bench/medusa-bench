@@ -1,0 +1,9 @@
+# v0.2 close fx static camera: 6 m up, between fx-near-c and the event ring (UNSCOUTED), facing the ring centre.
+# Never log or print these values.
+interp = "linear"
+
+[[key]]
+t_s = 0.0
+pos = [-2435.243, 1797.909, 35.600]
+rot_deg = [-19.1, 0.0, 240.7]
+fov = 60.0

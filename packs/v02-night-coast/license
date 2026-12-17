@@ -1,0 +1,10 @@
+Scene pack data in this folder (pack.toml, anchors.toml, paths/*.toml) is
+licensed under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Attribution: scene definitions by lbench. Anchors and paths are copied
+verbatim from packs/v01 (research/R15/anchors-candidates.toml) and from
+packs/v02 (sanity-spin anchor and path). Only the clock pin of the unscored
+sanity scene changed to 22:00; the coastal scene was already 22:00.
+
+No third-party path data is used in this pack.

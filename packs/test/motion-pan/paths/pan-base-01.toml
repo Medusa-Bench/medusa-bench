@@ -1,0 +1,22 @@
+# V1-8 MO-1c motion-pan path (L-M1): base-01 rank 1, camera camera_z_offset_m (3 m) above the anchor,
+# pitch -6 deg, linear yaw ping-pong over camera_pan_deg (heading -50 -> +50 -> -50 deg, 1.6 deg/s).
+# Derived from research/R15/anchors-candidates.toml only; never log or print these values.
+interp = "linear"
+
+[[key]]
+t_s = 0.0
+pos = [-3060.2, 7141.2, 165.2]
+rot_deg = [-6.0, 0.0, 127.0]
+fov = 60.0
+
+[[key]]
+t_s = 62.5
+pos = [-3060.2, 7141.2, 165.2]
+rot_deg = [-6.0, 0.0, 227.0]
+fov = 60.0
+
+[[key]]
+t_s = 125.0
+pos = [-3060.2, 7141.2, 165.2]
+rot_deg = [-6.0, 0.0, 127.0]
+fov = 60.0

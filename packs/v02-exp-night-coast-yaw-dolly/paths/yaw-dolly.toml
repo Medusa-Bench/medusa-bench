@@ -1,0 +1,36 @@
+# Experiment pack-lab: coastal yaw-dolly path based on packs/v01/paths/dolly-town.toml.
+# The five positions, key times, pitch, FOV and streaming focus are copied verbatim from dolly-town;
+# the yaw drifts -25..+25 deg around the dolly heading at 0.8 deg/s (within the 3 deg/s probe cap).
+# Never log or print these values.
+interp = "catmull-rom"
+focus = "camera"
+
+[[key]]
+t_s = 0.0
+pos = [2183.743, 1087.094, 14.36]
+rot_deg = [-6.0, 0.0, 140.5]
+fov = 50.0
+
+[[key]]
+t_s = 31.25
+pos = [2169.659, 1032.636, 14.36]
+rot_deg = [-6.0, 0.0, 165.5]
+fov = 50.0
+
+[[key]]
+t_s = 62.5
+pos = [2155.575, 978.178, 14.36]
+rot_deg = [-6.0, 0.0, 190.5]
+fov = 50.0
+
+[[key]]
+t_s = 93.75
+pos = [2141.492, 923.719, 14.36]
+rot_deg = [-6.0, 0.0, 165.5]
+fov = 50.0
+
+[[key]]
+t_s = 125.0
+pos = [2127.408, 869.261, 14.36]
+rot_deg = [-6.0, 0.0, 140.5]
+fov = 50.0

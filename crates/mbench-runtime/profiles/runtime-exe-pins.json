@@ -1,0 +1,8 @@
+{
+  "schema": "mbench-runtime-exe-pins/1",
+  "note": "Runtime exes (the launcher/runner program, not the game) a run may start without --allow-unpinned. Extend by adding a row; a different build of the same runtime is unpinned until it is added. tools/run-test.ps1 reads this same file and re-checks the hash itself.",
+  "pins": [
+    { "id": "larpcity", "label": "LarpCity larp.exe v1.3.1 test copy", "sha256": "3a8cd33b357541fffb2439e2cd5fe3ba1356b9516d1e7be224f5bebe9f257a1f" },
+    { "id": "vodka", "label": "VODKA 0.7.3 vodka.exe", "sha256": "b5d150e3f97633a6b64a05ba97e9824bab82cc91bc17bd7743f9a9ac42dfcdcb" }
+  ]
+}

@@ -1,0 +1,8 @@
+2026-12-09T10:00:00.000000Z  INFO larp_gpu::pipeline::manifest: pipeline warm manifest: loaded, pipelines with a blob on disk are passed over undescribed entries=89442 mode=On ms=13
+2026-12-09T10:00:01.000000Z  INFO larp_gpu::pipeline::make: pipelines: every queued one is made, the title gets its input made=89442 resident_graphics=4071 loaded_with_blob=6753 skipped_with_blob=82689 created_without_blob=0 manifest_skipped=82686 translating_s=1.5
+2026-12-09T10:00:02.000000Z  INFO larp_gpu::pipeline::make: pipeline: a draw or dispatch waited for its pipeline in play ms=965 made_by_this_thread=false compute=false lasting=false shaders=[mesh 0123456789abcdef, pixel fedcba9876543210] nth=1 frame=74079
+2026-12-09T10:00:03.000000Z  INFO larp_gpu::pipeline::make: pipeline: a draw or dispatch waited for its pipeline in play ms=12 made_by_this_thread=true
+2026-12-09T10:00:04.000000Z  INFO larp_gpu::pipeline::manifest: pipeline warm manifest: off
+2026-12-09T10:00:05.000000Z  INFO larp_gpu::pipeline::manifest: pipeline warm manifest: not read
+2026-12-09T10:00:06.000000Z  INFO larp_gpu::pipeline::manifest: pipeline warm manifest: no entries
+2026-12-09T10:00:07.000000Z  INFO larp_gpu::pipeline::manifest: pipeline warm manifest: surprise

@@ -1,0 +1,7 @@
+medusa_bot.log*
+tickets.json
+__pycache__/
+bot_state.json
+results_inbox/
+posted_messages.json
+posted_messages.json.tmp

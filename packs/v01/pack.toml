@@ -1,0 +1,92 @@
+schema = "lbench-scenepack/1"
+
+# v0.1 full pack: static and panning vista, dolly, road flight, then city traffic at 1.0 and 3.0 population; the anchor scene opens and closes the run.
+# Anchors and camera paths are real coordinates in anchors.toml and paths/ only; never log or print them.
+[pack]
+id = "v01"
+version = "0.1.0"
+title = "Benchmark v0.1: vista, motion and city load"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["vista-static", "vista-spin", "town-dolly", "road-flight", "city-traffic", "city-heavy", "vista-static"]
+anchor_scene = "vista-static"
+warmup = "none"
+
+[[scene]]
+id = "vista-static"
+title = "Inland vista, static camera, clear midday"
+class = "probe"
+tags = ["far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-vista-static.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "vista-spin"
+title = "Inland vista, slow yaw pan, clear midday"
+class = "probe"
+tags = ["far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/pan-vista.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "town-dolly"
+title = "Coastal strip, slow dolly, camera focus, night"
+class = "probe"
+tags = ["night", "local-lights", "streaming"]
+bottleneck_hint = "stream"
+anchor = "ngt-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/dolly-town.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "road-flight"
+title = "Highway, street-level flight, camera focus, midday"
+class = "probe"
+tags = ["fast-traversal", "streaming"]
+bottleneck_hint = "stream"
+anchor = "str-02-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/flight-road.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "city-traffic"
+title = "City core, slow yaw pan, moderate traffic and crowds"
+class = "probe"
+tags = ["dense-city", "draw-calls", "cpu", "live-population"]
+bottleneck_hint = "cpu"
+anchor = "city-01-r2"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "14:30", weather = "clear", wanted_max = 0, population = "populated", population_level = 1.0 }
+camera = { type = "c2lite", path = "paths/pan-city.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "city-heavy"
+title = "City core, slow yaw pan, heavy traffic and crowds"
+class = "probe"
+tags = ["dense-city", "draw-calls", "cpu", "live-population", "density-multiplier", "unscouted"]
+bottleneck_hint = "cpu"
+anchor = "city-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "14:30", weather = "clear", wanted_max = 0, population = "populated", population_level = 3.0 }
+camera = { type = "c2lite", path = "paths/pan-city-r1.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

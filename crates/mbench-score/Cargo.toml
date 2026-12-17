@@ -1,0 +1,16 @@
+[package]
+name = "mbench-score"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# SC-1: score + results card from Director run folders. Pure parsing and
+# arithmetic; the only I/O is `load` (capped plain-file reads via mbench-detect).
+[dependencies]
+mbench-detect = { version = "0.1.0", path = "../mbench-detect" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+mbench-testkit = { path = "../mbench-testkit" }

@@ -1,0 +1,25 @@
+[package]
+name = "mbench-pack"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# PLAN-V1 V1-3: scene-pack format, compiler, `lbench-plan/1` encoder and
+# reference decoder, mutation corpus, arm event, nonce and offline check.
+[dependencies]
+mbench-detect = { version = "0.1.0", path = "../mbench-detect" }
+mbench-runtime = { version = "0.1.0", path = "../mbench-runtime" }
+# SECV13-11: the nonce source (ProcessPrng, the system CSPRNG), at the
+# version already in Cargo.lock; no features (no new lock package).
+getrandom = { version = "=0.4.4", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+# SECV13-7: pinned, default features off; only `parse` and `serde` (the
+# parser keeps its built-in recursion limit).
+toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde"] }
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+
+[dev-dependencies]
+mbench-testkit = { path = "../mbench-testkit" }

@@ -1,0 +1,16 @@
+# FAKE probe route for tests (not game locations): 3 points east of car-p1.
+kind = "route"
+bucket = "all"
+repeat = 1
+
+[[point]]
+pos = [1035.0, -2020.75, 45.25]
+speed_mps = 12.0
+
+[[point]]
+pos = [1080.0, -2020.75, 45.25]
+speed_mps = 12.0
+
+[[point]]
+pos = [1120.0, -2020.75, 45.25]
+speed_mps = 12.0

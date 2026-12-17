@@ -1,0 +1,48 @@
+[package]
+name = "mbench-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# UI-2 overlay + UI-3 launcher (N6). A plain Win32 window that spawns
+# `mbench pack run` from a closed table and shows its progress. Every
+# dependency is already in Cargo.lock (no new registry package); the `windows`
+# features are exactly the list below (nothing for debugging, process memory
+# or networking: SECUI-5, SECUI-9; a gate checks the manifest and the tree).
+
+[lib]
+name = "mbench_ui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mbench-launcher"
+path = "src/main.rs"
+
+[dependencies]
+mbench-detect = { version = "0.1.0", path = "../mbench-detect" }
+mbench-runtime = { version = "0.1.0", path = "../mbench-runtime" }
+mbench-score = { version = "0.1.0", path = "../mbench-score" }
+mbench-sweep = { version = "0.1.0", path = "../mbench-sweep" }
+mbench-vicehook = { version = "0.1.0", path = "../mbench-vicehook" }
+windows = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+mbench-testkit = { path = "../mbench-testkit" }
+# Test-only: the progress module of `mbench` is replayed against the fixtures.
+windows = { version = "0.101.0", features = ["Win32_System_Console"] }

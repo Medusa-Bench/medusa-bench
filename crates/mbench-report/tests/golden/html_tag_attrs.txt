@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# S3 acceptance 9 / SEC-F6: the complete (tag, attribute) set of a full report.html.
+a
+a href
+body
+code
+dd
+dl
+dt
+figure
+h1
+h2
+head
+html
+html lang
+li
+line
+line class
+line x1
+line x2
+line y1
+line y2
+meta
+meta charset
+meta content
+meta http-equiv
+ol
+p
+p class
+polyline
+polyline class
+polyline points
+rect
+rect class
+rect height
+rect width
+rect x
+rect y
+script
+script id
+script type
+section
+section class
+strong
+style
+svg
+svg height
+svg role
+svg viewBox
+svg width
+table
+td
+td class
+text
+text class
+text text-anchor
+text x
+text y
+th
+title
+tr
+ul

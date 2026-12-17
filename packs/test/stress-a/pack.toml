@@ -1,0 +1,52 @@
+schema = "lbench-scenepack/1"
+
+[pack]
+id = "stress-a"
+version = "1.0.0"
+title = "Synthetic pack with a stress scene and a route (R20 S1)"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather"]
+order = ["base-01", "ctl-01", "drv-01", "base-01"]
+anchor_scene = "base-01"
+warmup = "pass"
+
+[[scene]]
+id = "base-01"
+title = "Anchor, static camera"
+class = "gate"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "a01"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear" }
+camera = { type = "static", path = "paths/cam-a.toml" }
+timeline = { settle_min_s = 10, settle_max_s = 20, window_s = 30, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "ctl-01"
+title = "Controlled gameplay camera"
+class = "controlled"
+tags = ["overhead-check"]
+bottleneck_hint = "cpu"
+anchor = "a02"
+requires = { backend = ["teleport"] }
+setup = { time = "09:15" }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 5, settle_max_s = 10, window_s = 40, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "drv-01"
+title = "Stress drive on a route (schema only)"
+class = "stress"
+tags = ["overhead-check"]
+bottleneck_hint = "mixed"
+anchor = "a02"
+route = "paths/route-a.toml"
+requires = { backend = ["teleport"] }
+setup = { time = "12:00" }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 5, settle_max_s = 10, window_s = 40, warm = true }
+measure = { primary = "rendered_fps" }

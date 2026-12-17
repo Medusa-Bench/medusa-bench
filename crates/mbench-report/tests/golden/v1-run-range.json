@@ -1,0 +1,188 @@
+{
+  "schema": "lbench-run/1",
+  "stats_definitions": {
+    "def": "lbench-stats/1",
+    "basis": "R-WIN",
+    "source": "larp-meter",
+    "intervals": "provisional",
+    "scene_windows": "in-world windows outside reported scene breaks",
+    "in_world_draws": 500
+  },
+  "tool": {
+    "version": "0.1.0"
+  },
+  "tier": "T0",
+  "arms": [
+    {
+      "arm": "A",
+      "measured": 4,
+      "warmup": 0,
+      "fg_configured": "off",
+      "presentmon": false
+    }
+  ],
+  "launches": [
+    {
+      "id": "l0",
+      "arm": "A",
+      "block": 1,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    },
+    {
+      "id": "l1",
+      "arm": "A",
+      "block": 1,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    },
+    {
+      "id": "l2",
+      "arm": "A",
+      "block": 1,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    },
+    {
+      "id": "l3",
+      "arm": "A",
+      "block": 1,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    }
+  ],
+  "scenes": [
+    {
+      "sid": "range",
+      "class": "controlled",
+      "range": {
+        "t_start_ms": 10000,
+        "t_end_ms": 50000
+      },
+      "per_launch": [
+        {
+          "launch": "l0",
+          "arm": "A",
+          "rfps": 50.0,
+          "coverage": 1.0,
+          "median_window_fps": 50.0,
+          "windows": 8,
+          "excluded_in_break": 0
+        },
+        {
+          "launch": "l1",
+          "arm": "A",
+          "rfps": 51.0,
+          "coverage": 1.0,
+          "median_window_fps": 51.0,
+          "windows": 8,
+          "excluded_in_break": 0
+        },
+        {
+          "launch": "l2",
+          "arm": "A",
+          "rfps": 52.0,
+          "coverage": 1.0,
+          "median_window_fps": 52.0,
+          "windows": 8,
+          "excluded_in_break": 0
+        },
+        {
+          "launch": "l3",
+          "arm": "A",
+          "rfps": 53.0,
+          "coverage": 1.0,
+          "median_window_fps": 53.0,
+          "windows": 8,
+          "excluded_in_break": 0
+        }
+      ],
+      "rfps": [
+        {
+          "arm": "A",
+          "gm": 51.48786081584593,
+          "ci95": [
+            49.473923443770516,
+            53.58377963302042
+          ],
+          "n": 4,
+          "df": 3,
+          "cv_pct": 2.507526103679681
+        }
+      ],
+      "displayed": "not_measured",
+      "fg": [
+        {
+          "arm": "A",
+          "configured": "off",
+          "measured": "unmeasured"
+        }
+      ],
+      "vram": {},
+      "excluded_in_break": 0,
+      "gates": [
+        {
+          "sev": "S",
+          "code": "SHORT_WINDOW"
+        },
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        },
+        {
+          "sev": "P",
+          "code": "T0"
+        }
+      ],
+      "verdict": "INCONCLUSIVE"
+    }
+  ],
+  "comparisons": [],
+  "limitations": [
+    "METER_WINDOWS_ONLY",
+    "DISPLAYED_NOT_MEASURED",
+    "INTERVALS_PROVISIONAL",
+    "REPORT_0_1_UNAVAILABLE",
+    "FILES_NOT_CHECKED",
+    "SETUP_NOT_GIVEN"
+  ],
+  "verdict": "INCONCLUSIVE",
+  "reasons": [
+    {
+      "sev": "S",
+      "code": "SHORT_WINDOW"
+    },
+    {
+      "sev": "P",
+      "code": "FG_UNMEASURED"
+    },
+    {
+      "sev": "P",
+      "code": "T0"
+    }
+  ]
+}

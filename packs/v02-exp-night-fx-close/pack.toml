@@ -1,0 +1,30 @@
+schema = "lbench-scenepack/1"
+
+# Experiment pack-lab: 22:00 clear night clone of packs/v02-fx-close (scene fx-close).
+# Same anchors, static camera path, close-explosion fx block and sterile setup copied verbatim; only the
+# clock pin and the tags change. Close-variant distances and budgets are unchanged. Opt-in: --fx;
+# compiles only under --probe vs-fx with --fx and stays last in any run. The carrier and camera are UNSCOUTED.
+[pack]
+id = "v02-exp-night-fx-close"
+version = "0.1.0"
+title = "Benchmark v0.2 experiment: night close explosions"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "explosion"]
+order = ["fx-close"]
+warmup = "none"
+fx_opt_in = true
+
+[[scene]]
+id = "fx-close"
+title = "Open industrial ground, close night explosions, static"
+class = "probe"
+tags = ["night", "local-lights", "explosions", "particles", "smoke"]
+bottleneck_hint = "mixed"
+anchor = "fx-near-c"
+requires = { backend = ["teleport", "clock", "weather", "explosion"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-fx-close.toml" }
+timeline = { settle_min_s = 10, settle_max_s = 45, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+fx = { kind = "explosions", start_s = 3, rate_s = 5, max_events = 8, points = ["fx-p1", "fx-p2", "fx-p3"], tags = ["grenade", "car", "bullet"], close = true }

@@ -1,0 +1,9 @@
+# V1-5b.VS static script camera: the base-01-r1 anchor, camera_z_offset_m above it, level,
+# facing the anchor heading. Derived from anchors.toml; never log or print these values.
+interp = "linear"
+
+[[key]]
+t_s = 0.0
+pos = [-3060.2, 7141.2, 165.2]
+rot_deg = [0.0, 0.0, 177.0]
+fov = 60.0

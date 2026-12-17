@@ -1,0 +1,41 @@
+schema = "lbench-scenepack/1"
+
+# v0.1 night combat/explosions: 22:00 clear night clone of packs/v02-combat (opt-in: `--probe vs-combat --fx --spawn`).
+# Same sterile port-industrial open-ground setup, anchors, explosions, fires, gunfire, walk and shoulder camera;
+# only the clock pin changes (14:00 -> 22:00). Combat distance rules and budgets are unchanged.
+# The player walks a short loop near the carrier (four forward walk legs) while ownerless gunfire hits the ground 4+ m
+# from the walk, three spawned sedans burn and blow up 19..24 m ahead and 12 explosions go off 3 s apart around them.
+# Combat rules (fx combat = true under vs-combat): explosion/fire points 8..25 m from the carrier and 8+ m
+# from the walk, shots damage 0 with no owner, targets 4+ m and bullet lines 3+ m from the walk, camera keys
+# 10+ m from every point and the walk; the player is invincible for the scene; an explosion or shot that
+# would land near the live player is skipped. The cars are deleted at the teardown, every fire stopped.
+# The points are UNSCOUTED.
+[pack]
+id = "v02-night-fx"
+version = "0.1.0"
+title = "Benchmark v0.2 night: combat explosions"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "explosion", "camera-c2lite"]
+order = ["combat"]
+warmup = "none"
+fx_opt_in = true
+
+[[scene]]
+id = "combat"
+title = "Close night combat: gunfire, burning cars, explosions"
+class = "probe"
+tags = ["night", "local-lights", "explosions", "particles", "smoke", "fire"]
+bottleneck_hint = "mixed"
+anchor = "fx-near-c"
+requires = { backend = ["teleport", "clock", "weather", "explosion", "camera-c2lite"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "shoulder", look_at = "look", rig = "close-left" }
+timeline = { settle_min_s = 10, settle_max_s = 30, window_s = 45, warm = true }
+measure = { primary = "rendered_fps" }
+events = [
+  { at_frame = 0, action = "spawn-vehicle", at = "car-1", model = "sedan-a" },
+  { at_frame = 720, action = "spawn-vehicle", at = "car-2", model = "sedan-a" },
+  { at_frame = 1440, action = "spawn-vehicle", at = "car-3", model = "sedan-a" },
+]
+fx = { kind = "both", start_s = 2, rate_s = 3, max_events = 12, points = ["c-p1", "c-p2", "car-1", "c-p3", "c-p4", "car-2", "c-p5", "car-3", "c-p6", "c-p7", "c-p8"], tags = ["grenade", "car", "gas", "bullet"], fire_points = ["car-2", "car-3"], combat = true, shots = 30, shot_every_ms = 1130, shot_from = ["s-f1", "s-f2", "s-f3"], shot_to = ["s-t1", "s-t2", "s-t3", "s-t4", "s-t5", "s-t6"], walk_to = ["w-1", "w-2", "w-3", "w-4"], walk_start_s = 2, walk_every_s = 10 }

@@ -1,0 +1,5 @@
+# Spoiler lint denylist (R12 §7.1 rule 4). One lower-case term per line;
+# matched case-insensitively as a substring of titles, notes and pack file
+# names. The repository copy holds only a synthetic probe term: real story
+# terms are added by the user locally and are never printed in reports.
+zz-spoiler-probe

@@ -1,0 +1,28 @@
+schema = "lbench-scenepack/1"
+
+# Synthetic L-D3 smoke pack (V1-4 SECV14-5/PV14-5): one probe scene with the
+# anchor teleport, clock, weather and wanted 0, a gameplay camera and a 40 s
+# window. Compiles under the LD3Smoke probe step only. Fake anchors.
+[pack]
+id = "ld3-smoke"
+version = "1.0.0"
+title = "Synthetic L-D3 smoke pack"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather"]
+order = ["smoke-01", "smoke-01"]
+anchor_scene = "smoke-01"
+warmup = "none"
+
+[[scene]]
+id = "smoke-01"
+title = "Anchor, gameplay camera, clouds"
+class = "probe"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "a01"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clouds", wanted_max = 0 }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 5, settle_max_s = 10, window_s = 40, warm = true }
+measure = { primary = "rendered_fps" }

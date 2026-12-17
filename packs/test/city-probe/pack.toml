@@ -1,0 +1,50 @@
+schema = "lbench-scenepack/1"
+
+# R21 S6 city-route probe: run on one save per completion bucket (<30, 30-70, 100). The player starts
+# on the recorded road before the city (cp-start), a sedan spawns 15 m ahead (car-c1), the player is
+# seated and the Director drives each route candidate once, in order: city-in (into the city core),
+# then coast-back (away from it). Each candidate gets one ROUTE line with an integer code (reached,
+# a block kind, unfinished, untried) and lbench writes routes.json (codes, the save bucket and route
+# hashes; never a coordinate). A blocked candidate is ROUTE_BLOCKED and the next one runs.
+# Runs only with: --probe vs-drive --spawn. Coordinates are UNSCOUTED (see anchors.toml, paths/).
+[pack]
+id = "city-probe"
+version = "0.1.0"
+title = "City-route probe (reachability per route)"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "spawn-vehicle"]
+order = ["vista-check", "vista-check", "probe"]
+anchor_scene = "vista-check"
+warmup = "none"
+
+[[scene]]
+id = "vista-check"
+title = "Inland vista, static camera (render check, unscored)"
+class = "probe"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-vista-static.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "probe"
+title = "Route probe: each candidate once, reachability"
+class = "probe"
+tags = ["vehicles", "streaming"]
+bottleneck_hint = "mixed"
+anchor = "cp-start"
+route = "paths/city-in.toml"
+requires = { backend = ["teleport", "clock", "weather", "spawn-vehicle"] }
+setup = { time = "14:30", weather = "clear", wanted_max = 0, population = "populated", population_level = 1.0 }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+events = [
+  { at_frame = 0, action = "spawn-vehicle", at = "car-c1", model = "sedan-a" },
+]
+vehicle = { mode = "probe", fallback = ["paths/coast-back.toml"] }

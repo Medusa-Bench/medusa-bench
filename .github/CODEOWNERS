@@ -1,0 +1,18 @@
+# Medusa Bench code owners (R30/R31).
+# Security-sensitive surfaces stay with the maintainer (@turiddu25). CODEOWNERS requests review;
+# branch and tag protection are repository settings (see docs/PUBLIC-REPO-CUTOVER.md).
+
+* @turiddu25
+
+# Security-sensitive surfaces (Director natives, plan format, launch path, pins/ACLs, network, CI)
+/.github/                                   @turiddu25
+/director/                                  @turiddu25
+/tools/director/                            @turiddu25
+/tools/run-test.ps1                         @turiddu25
+/tools/release/                             @turiddu25
+/crates/mbench-vicehook/src/pin.rs          @turiddu25
+/crates/mbench-presentmon/src/pin.rs        @turiddu25
+/crates/mbench-pack/                        @turiddu25
+/crates/mbench/src/bin/mbench_fetch.rs      @turiddu25
+/crates/mbench-ui/src/spawn.rs              @turiddu25
+/manifest/                                  @turiddu25

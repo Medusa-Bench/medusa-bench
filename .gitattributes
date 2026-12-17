@@ -1,0 +1,31 @@
+# Check text files out with LF on every platform (the repository blobs use LF),
+# so source/fixture/TOML tests do not depend on the developer's core.autocrlf.
+* text=auto eol=lf
+
+# Binary assets: never convert line endings or diff as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.webp binary
+*.ttf binary
+*.woff2 binary
+*.bgr binary
+
+# Files whose committed bytes are deliberately CRLF (pinned scripts, the CRLF
+# log corpus, and other files committed with CRLF): keep their exact bytes.
+community/bot/test_community.py -text
+crates/mbench-lab/src/plan.rs -text
+crates/mbench-lab/tests/common/mod.rs -text
+crates/mbench-lab/tests/plan.rs -text
+crates/mbench-logs/tests/corpus/crlf_ansi.txt -text
+crates/mbench-runtime/profiles/compat-matrix.json -text
+crates/mbench-runtime/profiles/launchers.json -text
+crates/mbench-score/tests/fixtures/director-1797090671112/summary.json -text
+crates/mbench-score/tests/fixtures/director-1797091714343/summary.json -text
+crates/mbench-score/tests/fixtures/director-1797092210777/summary.json -text
+crates/mbench/tests/lab_plan.rs -text
+crates/mbench/tests/report.rs -text
+tools/director/build.cmd -text
+tools/director/test.cmd -text
+tools/vicehook/build.cmd -text

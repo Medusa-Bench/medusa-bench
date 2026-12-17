@@ -1,0 +1,46 @@
+schema = "lbench-scenepack/1"
+
+# Synthetic R21 S4a seat probe pack (SECDR-3..-7, -9, -10): spawn-a with the
+# player seated in the spawned vehicle (vehicle mode seat: seat, hold still,
+# unseat with a positive on-foot check, then the delete). Compiles only under
+# `--probe vs-seat` with `--spawn`. FAKE anchors and paths (not game locations).
+[pack]
+id = "seat-a"
+version = "1.0.0"
+title = "Synthetic vehicle seat probe pack"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "spawn-vehicle"]
+order = ["base-01", "base-01", "car-01"]
+anchor_scene = "base-01"
+warmup = "none"
+
+[[scene]]
+id = "base-01"
+title = "Anchor, static script camera"
+class = "probe"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "a01"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-a.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "car-01"
+title = "One spawned vehicle, player seated, static wide"
+class = "probe"
+tags = ["vehicles"]
+bottleneck_hint = "mixed"
+anchor = "a02"
+requires = { backend = ["teleport", "clock", "weather", "spawn-vehicle"] }
+setup = { time = "14:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-car.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+events = [
+  { at_frame = 0, action = "spawn-vehicle", at = "car-p1", model = "sedan-a" },
+]
+vehicle = { mode = "seat" }

@@ -1,0 +1,10 @@
+2026-12-09T10:00:00.000000Z  INFO larp_gpu::frame: frame interval: requested and selected interval=16.667ms selected=16.667ms
+2026-12-09T10:00:01.000000Z  INFO larp_hle::modules::dstorage::store: dstorage store: read dir=D:\Synthetic\Pkg\cache\dstorage entries=24596 mb=3240 cap_gb=256 bad_records=2 torn_index_bytes=0
+2026-12-09T10:00:02.000000Z ERROR larp_gpu::host: device removed: reason DXGI_ERROR_DEVICE_HUNG
+2026-12-09T10:00:03.000000Z  WARN larp_gpu::tdr: the device returned 0x887A0005 while presenting
+2026-12-09T10:00:04.000000Z  INFO panic: something broke
+2026-12-09T10:00:05.000000Z  INFO larp_gpu::tdr: an INFO line that mentions device removed: is not an event
+2026-12-09T10:00:06.000000Z  INFO larp::hooks: a foreign target line
+2026-12-09T10:00:07.000000Z  INFO larp_hle::vehicle: a recognised target with no grammar
+a line with no envelope at all
+launch         no --console; LARP_FRAME_RATE=60 LARP_PROMPTS=keys

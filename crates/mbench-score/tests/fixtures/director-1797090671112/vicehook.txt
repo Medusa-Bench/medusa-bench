@@ -1,0 +1,1 @@
+[15:52:33.543] plugin scripts run in game script thread 7 (calls on 37 of 60 frames, 1 threads seen)

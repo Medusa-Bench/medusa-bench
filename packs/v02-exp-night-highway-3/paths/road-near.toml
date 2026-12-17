@@ -1,0 +1,61 @@
+# Night 22:00 clone of packs/v02-drive/paths/road-near.toml (values copied verbatim).
+# R21 S5 fallback route: the first 600 m of the same road, out and back (when the long one is blocked).
+# UNSCOUTED: derived from the VIrage fast-drive recording (research/src/VIrage-bench__VIrage/
+# tracks/zones/fast-drive.toml, MIT; the game drove this road itself, the camera was recorded
+# 10 m above it): one point every 50 m along the recording, z = recorded z - 10 m + 1 m.
+# Needs screenshots at the start and mid-route before it is trusted. Never log or print these values.
+kind = "route"
+bucket = "all"
+repeat = 1
+
+[[point]]
+pos = [-2051.079, -5437.000, 7.689]
+speed_mps = 12.0
+
+[[point]]
+pos = [-2050.524, -5387.024, 7.597]
+speed_mps = 12.0
+
+[[point]]
+pos = [-2055.165, -5337.260, 7.669]
+speed_mps = 12.0
+
+[[point]]
+pos = [-2064.131, -5288.083, 7.906]
+speed_mps = 12.0
+
+[[point]]
+pos = [-2076.798, -5239.727, 8.174]
+speed_mps = 12.0
+
+[[point]]
+pos = [-2093.038, -5192.448, 8.375]
+speed_mps = 12.0
+
+[[point]]
+pos = [-2112.072, -5146.218, 9.010]
+speed_mps = 12.0
+
+[[point]]
+pos = [-2132.782, -5100.710, 10.662]
+speed_mps = 12.0
+
+[[point]]
+pos = [-2154.056, -5055.462, 13.356]
+speed_mps = 12.0
+
+[[point]]
+pos = [-2175.364, -5010.230, 16.761]
+speed_mps = 12.0
+
+[[point]]
+pos = [-2196.659, -4964.991, 20.429]
+speed_mps = 12.0
+
+[[point]]
+pos = [-2217.925, -4919.739, 24.018]
+speed_mps = 12.0
+
+[[point]]
+pos = [-2238.852, -4874.329, 27.268]
+speed_mps = 12.0

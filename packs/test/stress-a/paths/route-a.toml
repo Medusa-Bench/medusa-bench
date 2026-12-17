@@ -1,0 +1,20 @@
+# FAKE route for tests (not game locations).
+kind = "route"
+bucket = "all"
+repeat = 2
+
+[[point]]
+pos = [-4444.5, 5555.75, 6.25]
+speed_mps = 12.0
+
+[[point]]
+pos = [-4394.5, 5555.75, 6.25]
+speed_mps = 12.0
+
+[[point]]
+pos = [-4394.5, 5635.75, 6.25]
+speed_mps = 14.0
+
+[[point]]
+pos = [-4444.5, 5635.75, 6.25]
+speed_mps = 12.0

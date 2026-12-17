@@ -1,0 +1,29 @@
+# Experiment pack-lab: slow vista semi-pan from the packs/v01 vista-static camera pose.
+# Fixed camera, pitch -6 deg, yaw centred on the vista heading; holds -60 deg through the settle,
+# sweeps to +60 deg at 2 deg/s across the 60 s window (within the 3 deg/s probe cap), then holds
+# to 125 s. Never log or print these values.
+interp = "linear"
+
+[[key]]
+t_s = 0.0
+pos = [-3060.2, 7141.2, 165.2]
+rot_deg = [-6.0, 0.0, 117.0]
+fov = 60.0
+
+[[key]]
+t_s = 60.0
+pos = [-3060.2, 7141.2, 165.2]
+rot_deg = [-6.0, 0.0, 117.0]
+fov = 60.0
+
+[[key]]
+t_s = 120.0
+pos = [-3060.2, 7141.2, 165.2]
+rot_deg = [-6.0, 0.0, 237.0]
+fov = 60.0
+
+[[key]]
+t_s = 125.0
+pos = [-3060.2, 7141.2, 165.2]
+rot_deg = [-6.0, 0.0, 237.0]
+fov = 60.0

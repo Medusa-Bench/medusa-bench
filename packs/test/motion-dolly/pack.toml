@@ -1,0 +1,30 @@
+schema = "lbench-scenepack/1"
+
+# V1-8 MO-1c motion pack for L-M2: a 225 m straight dolly (R15 ngt-01 rank 1, high confidence, scouted in
+# game by VIrage) at 1.8 m/s, camera camera_z_offset_m above the ground estimate, pitch -6 deg, centripetal
+# keys, streaming focus on the camera; the path covers the 60 s settle and the 60 s window (125 s). The one
+# scene runs twice (two windows). Compiles under the VsMotion probe step only (`--probe vs-motion`). Real
+# coordinates live in anchors.toml and paths/ only; never log or print them.
+[pack]
+id = "motion-dolly"
+version = "1.0.0"
+title = "V1-8 slow dolly along a coastal strip at night"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["dolly-01", "dolly-01"]
+anchor_scene = "dolly-01"
+warmup = "none"
+
+[[scene]]
+id = "dolly-01"
+title = "Coastal strip, straight dolly, focus on the camera, night"
+class = "probe"
+tags = ["night", "local-lights", "streaming"]
+bottleneck_hint = "stream"
+anchor = "ngt-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0 }
+camera = { type = "c2lite", path = "paths/dolly-ngt-01.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

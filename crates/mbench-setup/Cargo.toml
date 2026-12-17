@@ -1,0 +1,22 @@
+[package]
+name = "mbench-setup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Install wizard (R21 plan, slices W0/W2/W4 first cut): `mbench setup detect |
+# make-copy | install | uninstall`. Every dependency is already in Cargo.lock.
+# All write, copy, rename and delete calls live in `src/store.rs` (SR11 gate).
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+getrandom = { version = "=0.4.4", default-features = false }
+mbench-detect = { version = "0.1.0", path = "../mbench-detect" }
+mbench-lab = { version = "0.1.0", path = "../mbench-lab" }
+mbench-presentmon = { version = "0.1.0", path = "../mbench-presentmon" }
+mbench-vicehook = { version = "0.1.0", path = "../mbench-vicehook" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+mbench-testkit = { path = "../mbench-testkit" }

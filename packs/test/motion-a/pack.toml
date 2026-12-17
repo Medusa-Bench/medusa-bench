@@ -1,0 +1,55 @@
+schema = "lbench-scenepack/1"
+
+# Synthetic V1-8 motion pack (MO-1a, SECMO-3/-16): an anchor scene with a static
+# script camera, a linear yaw pan and a centripetal dolly with the streaming focus
+# on the camera. Compiles under the VsMotion probe step only (`--probe vs-motion`).
+# FAKE anchors and paths (not game locations).
+[pack]
+id = "motion-a"
+version = "1.0.0"
+title = "Synthetic motion pack for the plan/2 corpus"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["base-01", "pan-01", "dolly-01", "base-01"]
+anchor_scene = "base-01"
+warmup = "none"
+
+[[scene]]
+id = "base-01"
+title = "Anchor, static script camera"
+class = "probe"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "a01"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0 }
+camera = { type = "static", path = "paths/cam-a.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "pan-01"
+title = "Slow yaw pan, linear"
+class = "probe"
+tags = ["far-detail"]
+bottleneck_hint = "gpu"
+anchor = "a01"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0 }
+camera = { type = "c2lite", path = "paths/pan-a.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "dolly-01"
+title = "Dolly, centripetal, focus on the camera"
+class = "probe"
+tags = ["streaming"]
+bottleneck_hint = "stream"
+anchor = "a02"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "14:00", weather = "clouds", wanted_max = 0 }
+camera = { type = "c2lite", path = "paths/dolly-a.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

@@ -1,0 +1,12 @@
+# FAKE anchors for tests (not game locations).
+[[anchor]]
+id = "a01"
+pos = [1111.125, -2222.25, 33.5]
+heading_deg = 90.0
+region_class = "inland-town"
+
+[[anchor]]
+id = "a02"
+pos = [1010.5, -2020.75, 45.25]
+heading_deg = 180.0
+region_class = "inland-vista"

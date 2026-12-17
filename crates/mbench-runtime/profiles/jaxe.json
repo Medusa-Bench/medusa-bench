@@ -1,0 +1,359 @@
+{
+ "id": {
+  "value": "jaxe",
+  "source": "compat P1-P3 fork runtime profile (jaxe); derived from larp.json jaxe: bin\\jaxe.exe, JAXE_* vars, mods loader + mfg dirs"
+ },
+ "lineage": {
+  "value": "jaxe",
+  "source": "R14 2.2 lineage row ([code] R10 3)"
+ },
+ "profile_version": {
+  "value": 1,
+  "source": "PLAN-V1 V1-0 (first compiled-in profile)"
+ },
+ "exe_names": {
+  "value": [
+   "jaxe.exe"
+  ],
+  "source": "compat P1-P3: fork runtime exe name(s) from local source-only clone docs (jaxe: bin\\jaxe.exe, JAXE_* vars, mods loader + mfg dirs)"
+ },
+ "exe_sha256_known": {
+  "value": [],
+  "source": "PLAN-V1 V1-0 scope 2: the exe sha256 is an identity label, not a gate; launch pins are V1-P (larp-testcopy-pins.json)"
+ },
+ "env": {
+  "prefix": {
+   "value": "JAXE_",
+   "source": "lbench-lab rules.rs:80 @10f2d37"
+  },
+  "wipe": {
+   "value": "launch_ps1_wipes_prefix",
+   "source": "launch.ps1:43-53 (wipes every JAXE_* var); lbench-detect launchenv.rs:141 @10f2d37"
+  },
+  "runtime_only_rc1": {
+   "value": [
+    "JAXE_PRELOAD",
+    "JAXE_KEEP_GRAPHICS_PIPELINES",
+    "JAXE_KEEP_DRAWN_PIPELINES",
+    "JAXE_KEEP_WORLD_LOAD",
+    "JAXE_QUAD_PREWARM",
+    "JAXE_QUAD_VARIANT_WAIT",
+    "JAXE_PIPELINE_WAIT_MS",
+    "JAXE_PIPELINE_HOLD_PRIORITY",
+    "JAXE_PIPELINE_BLOBS_MEMORY_MB",
+    "JAXE_WORKER_STACK_MB",
+    "JAXE_LOG",
+    "JAXE_CARD_TIMES",
+    "JAXE_TRACY_FINE",
+    "JAXE_TRACY_WAIT",
+    "JAXE_WARM_MANIFEST"
+   ],
+   "source": "compat P1-P3: jaxe env prefix rename of the larp profile lists (closed launcher vars evidenced in source clone)"
+  },
+  "runtime_only_head_extra": {
+   "value": [
+    "JAXE_STALL_S",
+    "JAXE_STACKS",
+    "JAXE_STACKS_AT_KILL",
+    "JAXE_TITLE_WATCHDOG"
+   ],
+   "source": "compat P1-P3: jaxe env prefix rename of the larp profile lists (closed launcher vars evidenced in source clone)"
+  },
+  "places_head": {
+   "value": [
+    "JAXE_DATA_DIR",
+    "JAXE_CACHE_DIR",
+    "JAXE_CAPTURE",
+    "JAXE_INPUT_SCRIPT",
+    "JAXE_CONTROLS_INI",
+    "JAXE_DLSS_PATH",
+    "JAXE_FSR_PATH",
+    "JAXE_DITTOSR_PATH",
+    "JAXE_STREAMLINE_DIR",
+    "JAXE_SDL_PATH",
+    "JAXE_MFG_UNLOCKER_DLL"
+   ],
+   "source": "compat P1-P3: jaxe env prefix rename of the larp profile lists (closed launcher vars evidenced in source clone)"
+  },
+  "runtime_only_prefixes": {
+   "value": [
+    "JAXE_PRELOAD_",
+    "JAXE_LOG_"
+   ],
+   "source": "lbench-lab rules.rs:83 @10f2d37"
+  },
+  "launch_defaults": {
+   "value": [
+    {
+     "name": "JAXE_CACHE_DIR",
+     "kind": "pkg_path",
+     "value": "cache",
+     "when": "always"
+    },
+    {
+     "name": "JAXE_DATA_DIR",
+     "kind": "pkg_path",
+     "value": "data",
+     "when": "always"
+    },
+    {
+     "name": "JAXE_DLSS_PATH",
+     "kind": "pkg_path",
+     "value": "bin\\dlss",
+     "when": "always"
+    },
+    {
+     "name": "JAXE_FSR_PATH",
+     "kind": "pkg_path",
+     "value": "bin\\fsr",
+     "when": "always"
+    },
+    {
+     "name": "JAXE_DS_TRIGGERS",
+     "kind": "literal",
+     "value": "1",
+     "when": "always"
+    },
+    {
+     "name": "JAXE_PROMPTS",
+     "kind": "literal",
+     "value": "auto",
+     "when": "always"
+    },
+    {
+     "name": "JAXE_TRAINER",
+     "kind": "literal",
+     "value": "1",
+     "when": "always"
+    }
+   ],
+   "source": "compat P1-P3: jaxe env prefix rename of the larp profile lists (closed launcher vars evidenced in source clone)"
+  }
+ },
+ "data_dir_vars": {
+  "value": [
+   "JAXE_DATA_DIR"
+  ],
+  "source": "compat P1-P3: jaxe data dir var"
+ },
+ "cache_dir_vars": {
+  "value": [
+   "JAXE_CACHE_DIR",
+   "JAXE_PIPELINE_CACHE_DIR"
+  ],
+  "source": "compat P1-P3: jaxe cache dir vars"
+ },
+ "input": {
+  "timed_script_var": {
+   "value": "JAXE_INPUT_SCRIPT",
+   "source": "compat P1-P3: jaxe input script var (lineage name; not all forks evidence it)"
+  }
+ },
+ "log": {
+  "path": {
+   "value": "logs\\play.log",
+   "source": "R14 2.2 log row ([code] R10 2.1)"
+  },
+  "live_path": {
+   "value": "logs\\play.log.err",
+   "source": "R14 2.2 log row: play.log.err while running ([code] R10 2.1)"
+  }
+ },
+ "meter": {
+  "value": [
+   "larp-canonical"
+  ],
+  "source": "compat P1-P3: fork meter grammar from local source-only clone/docs (jaxe: bin\\jaxe.exe, JAXE_* vars, mods loader + mfg dirs)"
+ },
+ "mods": {
+  "package_dirs": {
+   "value": [
+    {
+     "label": "root_mods",
+     "path": "mods"
+    },
+    {
+     "label": "root_bin_mods",
+     "path": "bin\\mods"
+    }
+   ],
+   "source": "lbench-vicehook state.rs:575-576 @10f2d37 (root_mods :377); the first entry is the hook-install folder"
+  },
+  "per_user_load_dirs": {
+   "value": [
+    {
+     "label": "localappdata_jaxe_mods",
+     "path": "jaxe\\mods"
+    }
+   ],
+   "source": "compat P1-P3 mods loader evidence (jaxe: bin\\jaxe.exe, JAXE_* vars, mods loader + mfg dirs)"
+  },
+  "mfg_dirs": {
+   "value": [
+    {
+     "label": "root_bin_mfg",
+     "base": "package",
+     "path": "bin\\mfg"
+    },
+    {
+     "label": "root_mfg",
+     "base": "package",
+     "path": "mfg"
+    },
+    {
+     "label": "localappdata_jaxe_mfg",
+     "base": "local_app_data",
+     "path": "jaxe\\mfg"
+    },
+    {
+     "label": "localappdata_jaxe_mfg_unlocker",
+     "base": "local_app_data",
+     "path": "jaxe\\mfg-unlocker"
+    }
+   ],
+   "source": "compat P1-P3 mfg loader evidence (jaxe: bin\\jaxe.exe, JAXE_* vars, mods loader + mfg dirs)"
+  },
+  "handoff": {
+   "value": {
+    "asi_hosts": [
+     "vicehook.dll"
+    ]
+   },
+   "source": "R14 2.2 mods row ([code] R10 2.1, 3.2)"
+  }
+ },
+ "lab": {
+  "root_refused_segment": {
+   "value": [
+    "jaxe"
+   ],
+   "source": "compat P1-P3: fork name; lab root refusal kept fork-shaped (jaxe: bin\\jaxe.exe, JAXE_* vars, mods loader + mfg dirs)"
+  },
+  "pinned_files": {
+   "value": [
+    "user.ps1",
+    "user.env",
+    "options.ini",
+    "optiscaler.ini",
+    "build.txt",
+    "game-dir.txt"
+   ],
+   "source": "lbench-lab plan.rs:40 @10f2d37 (PINNED)"
+  },
+  "slot_exclusions": {
+   "value": [
+    {
+     "dir": "data",
+     "reason": "SEEDED"
+    },
+    {
+     "dir": "cache",
+     "reason": "CACHED"
+    },
+    {
+     "dir": "logs",
+     "reason": "LOG"
+    },
+    {
+     "dir": "mods",
+     "reason": "FOREIGN_MODS"
+    }
+   ],
+   "source": "lbench-lab plan.rs:466-471 @10f2d37 (top level only)"
+  },
+  "env_redirects": {
+   "value": [
+    {
+     "name": "JAXE_DATA_DIR",
+     "value": "<R>\\lab\\data"
+    },
+    {
+     "name": "JAXE_CACHE_DIR",
+     "value": "<R>\\caches\\shared"
+    },
+    {
+     "name": "JAXE_INPUT_SCRIPT",
+     "value": "<R>\\input\\menu.txt"
+    },
+    {
+     "name": "JAXE_PIPELINE_CACHE_DIR",
+     "value": "<R>\\caches\\<IDENTITY>"
+    }
+   ],
+   "source": "lbench-lab plan.rs:523-526 @10f2d37"
+  }
+ },
+ "proxy_slots": {
+  "value": [
+   "dxgi.dll",
+   "d3d11.dll",
+   "d3d12.dll",
+   "dinput8.dll",
+   "version.dll",
+   "winmm.dll",
+   "wininet.dll",
+   "winhttp.dll",
+   "dbghelp.dll",
+   "xinput1_3.dll",
+   "xinput1_4.dll",
+   "nvngx.dll",
+   "opengl32.dll",
+   "d3d9.dll",
+   "d3dcompiler_47.dll"
+  ],
+  "source": "lbench-vicehook state.rs:42-57 and lbench-lab plan.rs:22-37 @10f2d37 (PROXY_DENYLIST, 14 names) plus d3dcompiler_47.dll (V1-P, SECV1-2; E3-3)"
+ },
+ "mods_off": {
+  "value": "file_presence",
+  "source": "R14 2.2 mods_off row: file presence only, never JAXE_NO_MODS ([code] R13 2.3 Z9)"
+ },
+ "runner_caps": {
+  "value": {
+   "meter_draws": true,
+   "meter_pager": true,
+   "pipeline_events": true,
+   "rain_draws": false
+  },
+  "source": "R14 2.2 runner_caps row ([code] R12 7.3, 9)"
+ },
+ "override_switches": {
+  "value": [
+   "weather_fix",
+   "density_sliders",
+   "bench_route"
+  ],
+  "source": "R14 2.2 override_switches row ([code] R12 6 RUNNER_OVERRIDE)"
+ },
+ "known_detoured_ids": {
+  "value": [
+   {
+    "backend": "b1_vicehook",
+    "native": "PLAYER_PED_ID"
+   }
+  ],
+  "source": "PLAN-V1 F9; R14 C1 10 (ViceHook detours the PLAYER_PED_ID handler)"
+ },
+ "self_updates": {
+  "value": false,
+  "source": "R14 C5 v0.5a (self_updates field); the test copy is started directly"
+ },
+ "semantic_canaries": {
+  "value": [
+   "draws_band_base_01",
+   "meter_vs_presentmon_fps",
+   "meter_vs_director_frames"
+  ],
+  "source": "PLAN-V1 E7 (every run is a probe; C1 4, 5)"
+ },
+ "linux": {
+  "value": "log_only",
+  "source": "R14 C5 v0.5a (linux: log-only); PLAN-V1 E9"
+ },
+ "online": {
+  "value": {
+   "env_names": [],
+   "settings_keys": []
+  },
+  "source": "git grep online|multiplayer|lobby|matchmak over apps/larp/src at d61fde2: no switch [code] (PLAN-V1 SECV13-6)"
+ }
+}

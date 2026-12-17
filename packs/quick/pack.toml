@@ -1,0 +1,53 @@
+schema = "lbench-scenepack/1"
+
+[pack]
+id = "quick"
+version = "0.1.0"
+title = "Quick pack, placeholder anchors"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite", "explosion"]
+order = ["base-01", "city-01", "fx-01", "base-01"]
+anchor_scene = "base-01"
+warmup = "pass"
+max_world_minutes = 7
+
+[[scene]]
+id = "base-01"
+title = "Anchor, slow pan"
+class = "gate"
+tags = ["far-detail", "sky", "foliage-far", "low-sun-shadows", "gpu"]
+bottleneck_hint = "gpu"
+anchor = "base-01-home"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "08:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0 }
+camera = { type = "c2lite", path = "paths/base-01.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 40, warm = true }
+measure = { primary = "rendered_fps", secondary = ["draws_median"] }
+
+[[scene]]
+id = "city-01"
+title = "Dense draw calls, ground move"
+class = "controlled"
+tags = ["dense-city", "draw-calls", "cpu"]
+bottleneck_hint = "cpu"
+anchor = "city-01-home"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0 }
+camera = { type = "c2lite", path = "paths/city-01.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "fx-01"
+title = "Explosions and smoke, static wide"
+class = "detector"
+tags = ["explosions", "particles", "smoke", "decals", "cpu", "gpu"]
+bottleneck_hint = "mixed"
+anchor = "fx-01-home"
+requires = { backend = ["teleport", "clock", "weather", "explosion"] }
+setup = { time = "14:00", weather = "clear", wanted_max = 0 }
+camera = { type = "static", path = "paths/fx-01.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 45, warm = true }
+measure = { primary = "rendered_fps" }
+# MO-4: explosions and smoke move to the scene fx block (last scene of an fx pack).

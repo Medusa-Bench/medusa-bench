@@ -1,0 +1,2537 @@
+{
+ "schema": "lbench-launcher-profiles/1",
+ "note": "R24 S6 + R27 + R31. One entry per launcher/fork. family=true marks the VIctory-fork runtime family (generic detection; per-fork overrides: launch kind, mods folder, portable flag, optional launcher exe for version info, per-user search roots and data roots as base:relative with base exe|local|roaming, ViceHook support). launch is direct (the harness's larp-style CLI), run (run_args template, currently only the VODKA shape the harness executes) or detect (detected and classified only; no verified launch path yet). Fork rows other than larpcity/larp-amd/vodka are from public notes only: untested, and detect-only where the CLI or env prefix was not verified live. Unknown runners that match the generic stem list are 'family-compatible, untested'. Embedded; never loaded from disk at run time. P0: optional closed launch_block (exe, env names, log/meter grammar, banner, console_required, game_dir_source, mods_dirs, run_args template {game}/{console}/{exe}, settings_ini); absent means the built-in larpcity direct defaults or the VODKA run_args template. P1-P3 (2026-12-16): new rows stay launch=detect (not launchable, no pins) with validated launch_block + fork runtime profile under this folder; larp.json stays default. Shares larp.json: larpcity, larp-amd, vodka, cnf, delusion. Fork runtime profiles: larp_neo (larpcity-neo), larpslop, vespera, kestrel, kestrel_next, thanos, clancy, darner, jaxe, victory (shared by victory/revictory/sandbar), bogdy, minixs. VICTORY_MODS=1 (revictory mods loader opt-in) is not representable in the closed launch block and is documented here/in the note. xmem is Linux-only (no Windows launch). aura has no profile row (not in profiles). PortWatch 2026-12-16: 13 detect-only rows appended from the PortWatch VI tracked ranking (victory-nvidia, port-gellhorn, dexnom, kelvaroq, nvictory, zettrox, sixth-star, revive, victory-gta6, vitoriabr, tequesta, xcl, lnx-victory); no launch blocks, no pins, official source status in each note; xcl is family=false (Wine-style layer). PortWatch marvis is covered by the existing victory row.",
+ "profiles": [
+  {
+   "id": "larpcity",
+   "display": "LarpCity",
+   "launcher_names": [
+    "larp"
+   ],
+   "exe_stems": [
+    "larp-city",
+    "larpcity",
+    "larp"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T2",
+   "family": true,
+   "launch": "direct",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:larp"
+   ],
+   "vicehook": "supported",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\larp.exe",
+    "exe_names": [
+     "larp.exe"
+    ],
+    "env_prefix": "LARP_",
+    "env": {
+     "data_dir": "LARP_DATA_DIR",
+     "cache_dir": "LARP_CACHE_DIR",
+     "game_dir": null,
+     "input_script": "LARP_INPUT_SCRIPT",
+     "no_mods": "LARP_NO_MODS",
+     "frame_rate": "LARP_FRAME_RATE",
+     "dlss_path": "LARP_DLSS_PATH",
+     "fsr_path": "LARP_FSR_PATH",
+     "ds_triggers": "LARP_DS_TRIGGERS",
+     "prompts": "LARP_PROMPTS",
+     "trainer": "LARP_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "larp_gpu",
+      "larp_hle",
+      "victory_gpu",
+      "clancy_gpu",
+      "darner_gpu",
+      "jaxe_gpu"
+     ],
+     "grammar": [
+      "larp-canonical",
+      "fork-victory"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "larp",
+      "victory"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "larp",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}",
+     "--",
+     "-skipToIIS"
+    ],
+    "runtime_profile": "larp",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": null
+  },
+  {
+   "id": "larp-amd",
+   "display": "larp-amd",
+   "launcher_names": [
+    "larp"
+   ],
+   "exe_stems": [
+    "larp"
+   ],
+   "build_channels": [
+    "AMD"
+   ],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T2",
+   "family": true,
+   "launch": "direct",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:larp"
+   ],
+   "vicehook": "supported",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\larp.exe",
+    "exe_names": [
+     "larp.exe"
+    ],
+    "env_prefix": "LARP_",
+    "env": {
+     "data_dir": "LARP_DATA_DIR",
+     "cache_dir": "LARP_CACHE_DIR",
+     "game_dir": null,
+     "input_script": "LARP_INPUT_SCRIPT",
+     "no_mods": "LARP_NO_MODS",
+     "frame_rate": "LARP_FRAME_RATE",
+     "dlss_path": "LARP_DLSS_PATH",
+     "fsr_path": "LARP_FSR_PATH",
+     "ds_triggers": "LARP_DS_TRIGGERS",
+     "prompts": "LARP_PROMPTS",
+     "trainer": "LARP_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "larp_gpu",
+      "larp_hle",
+      "victory_gpu",
+      "clancy_gpu",
+      "darner_gpu",
+      "jaxe_gpu"
+     ],
+     "grammar": [
+      "larp-canonical",
+      "fork-victory"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "larp",
+      "victory"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "larp",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}",
+     "--",
+     "-skipToIIS"
+    ],
+    "runtime_profile": "larp",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": null
+  },
+  {
+   "id": "vodka",
+   "display": "VODKA",
+   "launcher_names": [
+    "VODKA Launcher"
+   ],
+   "exe_stems": [
+    "vodka"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "pe_launcher",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "run",
+   "mods_dir": "mods",
+   "portable_flag": "vodka-portable.txt",
+   "launcher_exe": "vodka-launcher.exe",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "roaming:app.skuza.vodka",
+    "local:larp"
+   ],
+   "vicehook": "untested",
+   "run_args": [
+    "run",
+    "{game}",
+    "--execute",
+    "--console",
+    "{console}"
+   ],
+   "launch_block": {
+    "exe": "vodka.exe",
+    "exe_names": [
+     "vodka.exe"
+    ],
+    "env_prefix": "LARP_",
+    "env": {
+     "data_dir": "LARP_DATA_DIR",
+     "cache_dir": "LARP_CACHE_DIR",
+     "game_dir": null,
+     "input_script": "LARP_INPUT_SCRIPT",
+     "no_mods": "LARP_NO_MODS",
+     "frame_rate": "LARP_FRAME_RATE",
+     "dlss_path": "LARP_DLSS_PATH",
+     "fsr_path": "LARP_FSR_PATH",
+     "ds_triggers": "LARP_DS_TRIGGERS",
+     "prompts": "LARP_PROMPTS",
+     "trainer": "LARP_TRAINER",
+     "resolution": "LARP_RESOLUTION"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "larp_gpu",
+      "larp_hle",
+      "victory_gpu",
+      "clancy_gpu",
+      "darner_gpu",
+      "jaxe_gpu"
+     ],
+     "grammar": [
+      "larp-canonical",
+      "fork-victory"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "larp",
+      "victory"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "larp",
+    "console_required": true,
+    "game_dir_source": "runner_launcher_config",
+    "mods_dirs": [
+     "mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}"
+    ],
+    "runtime_profile": "larp",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": null
+  },
+  {
+   "id": "vespera",
+   "display": "Vespera",
+   "launcher_names": [],
+   "exe_stems": [
+    "vespera"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:vespera"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:vespera",
+    "local:larp"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\vespera.exe",
+    "exe_names": [
+     "vespera.exe"
+    ],
+    "env_prefix": "LARP_",
+    "env": {
+     "data_dir": "LARP_DATA_DIR",
+     "cache_dir": "LARP_CACHE_DIR",
+     "game_dir": "LARP_GAME_DIR",
+     "input_script": "LARP_INPUT_SCRIPT",
+     "no_mods": "LARP_NO_MODS",
+     "frame_rate": "LARP_FRAME_RATE",
+     "dlss_path": "LARP_DLSS_PATH",
+     "fsr_path": "LARP_FSR_PATH",
+     "ds_triggers": "LARP_DS_TRIGGERS",
+     "prompts": "LARP_PROMPTS",
+     "trainer": "LARP_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "larp_gpu",
+      "larp_hle"
+     ],
+     "grammar": [
+      "larp-canonical",
+      "fork-victory"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "larp"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "larp",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods",
+     "bin\\mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}",
+     "--",
+     "-skipToIIS"
+    ],
+    "runtime_profile": "vespera",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P1: detect-only until pinned + live-tested (no pins). Renamed exe bin\\vespera.exe keeps LARP_* vars and larp folder layout (runtime profile vespera)."
+  },
+  {
+   "id": "kestrel",
+   "display": "Kestrel",
+   "launcher_names": [],
+   "exe_stems": [
+    "kestrel"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:kestrel"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:kestrel",
+    "local:larp"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\kestrel.exe",
+    "exe_names": [
+     "kestrel.exe"
+    ],
+    "env_prefix": "LARP_",
+    "env": {
+     "data_dir": "LARP_DATA_DIR",
+     "cache_dir": "LARP_CACHE_DIR",
+     "game_dir": null,
+     "input_script": "LARP_INPUT_SCRIPT",
+     "no_mods": "LARP_NO_MODS",
+     "frame_rate": "LARP_FRAME_RATE",
+     "dlss_path": "LARP_DLSS_PATH",
+     "fsr_path": "LARP_FSR_PATH",
+     "ds_triggers": "LARP_DS_TRIGGERS",
+     "prompts": "LARP_PROMPTS",
+     "trainer": "LARP_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "larp_gpu",
+      "larp_hle"
+     ],
+     "grammar": [
+      "larp-canonical",
+      "fork-victory"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "larp"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "larp",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods",
+     "bin\\mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}",
+     "--",
+     "-skipToIIS"
+    ],
+    "runtime_profile": "kestrel",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P1: detect-only until pinned + live-tested (no pins). kestrel.exe uses LARP_* vars (runtime profile kestrel)."
+  },
+  {
+   "id": "kestrel-next",
+   "display": "Kestrel Next",
+   "launcher_names": [
+    "Kestrel Next",
+    "kestrel-next"
+   ],
+   "exe_stems": [
+    "kestrel-next"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:kestrel-next"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:kestrel-next",
+    "local:larp"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\kestrel-next.exe",
+    "exe_names": [
+     "kestrel-next.exe"
+    ],
+    "env_prefix": "LARP_",
+    "env": {
+     "data_dir": "LARP_DATA_DIR",
+     "cache_dir": "LARP_CACHE_DIR",
+     "game_dir": null,
+     "input_script": "LARP_INPUT_SCRIPT",
+     "no_mods": "LARP_NO_MODS",
+     "frame_rate": "LARP_FRAME_RATE",
+     "dlss_path": "LARP_DLSS_PATH",
+     "fsr_path": "LARP_FSR_PATH",
+     "ds_triggers": "LARP_DS_TRIGGERS",
+     "prompts": "LARP_PROMPTS",
+     "trainer": "LARP_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "larp_gpu",
+      "larp_hle"
+     ],
+     "grammar": [
+      "larp-canonical",
+      "fork-victory"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "larp"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "larp",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods",
+     "bin\\mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}",
+     "--",
+     "-skipToIIS"
+    ],
+    "runtime_profile": "kestrel_next",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P1: detect-only until pinned + live-tested (no pins). kestrel-next.exe; runtime profile kestrel_next."
+  },
+  {
+   "id": "clancy",
+   "display": "Clancy",
+   "launcher_names": [
+    "Clancy"
+   ],
+   "exe_stems": [
+    "clancy"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:clancy"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:clancy"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\clancy.exe",
+    "exe_names": [
+     "clancy.exe"
+    ],
+    "env_prefix": "CLANCY_",
+    "env": {
+     "data_dir": "CLANCY_DATA_DIR",
+     "cache_dir": "CLANCY_CACHE_DIR",
+     "game_dir": "CLANCY_GAME_DIR",
+     "input_script": "CLANCY_INPUT_SCRIPT",
+     "no_mods": "CLANCY_NO_MODS",
+     "frame_rate": "CLANCY_FRAME_RATE",
+     "dlss_path": "CLANCY_DLSS_PATH",
+     "fsr_path": "CLANCY_FSR_PATH",
+     "ds_triggers": "CLANCY_DS_TRIGGERS",
+     "prompts": "CLANCY_PROMPTS",
+     "trainer": "CLANCY_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "clancy_gpu"
+     ],
+     "grammar": [
+      "larp-canonical"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "clancy"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "clancy",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods",
+     "bin\\mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}"
+    ],
+    "runtime_profile": "clancy",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P2: detect-only until pinned + live-tested (no pins). CLANCY_* env; clancy_gpu canonical meter; clancy header prints clancy build + gpu lines; mods loader root/exe/%LOCALAPPDATA%\\clancy\\mods; runtime profile clancy."
+  },
+  {
+   "id": "jaxe",
+   "display": "Jaxe",
+   "launcher_names": [
+    "Jaxe",
+    "JAXE"
+   ],
+   "exe_stems": [
+    "jaxe"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:jaxe"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:jaxe"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\jaxe.exe",
+    "exe_names": [
+     "jaxe.exe"
+    ],
+    "env_prefix": "JAXE_",
+    "env": {
+     "data_dir": "JAXE_DATA_DIR",
+     "cache_dir": "JAXE_CACHE_DIR",
+     "game_dir": "JAXE_GAME_DIR",
+     "input_script": "JAXE_INPUT_SCRIPT",
+     "no_mods": "JAXE_NO_MODS",
+     "frame_rate": "JAXE_FRAME_RATE",
+     "dlss_path": "JAXE_DLSS_PATH",
+     "fsr_path": "JAXE_FSR_PATH",
+     "ds_triggers": "JAXE_DS_TRIGGERS",
+     "prompts": "JAXE_PROMPTS",
+     "trainer": "JAXE_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "jaxe_gpu"
+     ],
+     "grammar": [
+      "larp-canonical"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "jaxe"
+     ],
+     "gpu_banner": false
+    },
+    "banner": "jaxe",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods",
+     "bin\\mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}"
+    ],
+    "runtime_profile": "jaxe",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P2: detect-only until pinned + live-tested (no pins). JAXE_* env; jaxe_gpu canonical meter; jaxe prints no header/banner (gpu_banner false); mods loader root/exe/%LOCALAPPDATA%\\jaxe\\mods; runtime profile jaxe."
+  },
+  {
+   "id": "yotikz",
+   "display": "Yotikz",
+   "launcher_names": [
+    "Yotikz"
+   ],
+   "exe_stems": [
+    "yotikz"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:yotikz"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:yotikz"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "thanos",
+   "display": "Thanos Larp",
+   "launcher_names": [
+    "Thanos Larp",
+    "Thanos"
+   ],
+   "exe_stems": [
+    "thanos larp",
+    "thanos",
+    "foolery"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:Thanos Larp"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:Thanos Larp"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\Thanos Larp.exe",
+    "exe_names": [
+     "Thanos Larp.exe",
+     "foolery-larp.exe"
+    ],
+    "env_prefix": "LARP_",
+    "env": {
+     "data_dir": "LARP_DATA_DIR",
+     "cache_dir": "LARP_CACHE_DIR",
+     "game_dir": null,
+     "input_script": "LARP_INPUT_SCRIPT",
+     "no_mods": "LARP_NO_MODS",
+     "frame_rate": "LARP_FRAME_RATE",
+     "dlss_path": "LARP_DLSS_PATH",
+     "fsr_path": "LARP_FSR_PATH",
+     "ds_triggers": "LARP_DS_TRIGGERS",
+     "prompts": "LARP_PROMPTS",
+     "trainer": "LARP_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "larp_gpu",
+      "larp_hle"
+     ],
+     "grammar": [
+      "larp-canonical",
+      "fork-victory"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "larp"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "larp",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods",
+     "bin\\mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}",
+     "--",
+     "-skipToIIS"
+    ],
+    "runtime_profile": "thanos",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P1: detect-only until pinned + live-tested (no pins). bin\\Thanos Larp.exe (built as foolery-larp.exe), larp 1.3.0 fork; THANOS_* tuning flags are outside the closed launcher var set, so LARP_* launcher vars are used (runtime profile thanos)."
+  },
+  {
+   "id": "larpslop",
+   "display": "LARPSLOP",
+   "launcher_names": [
+    "LARPSLOP",
+    "wizardslop"
+   ],
+   "exe_stems": [
+    "larpslop",
+    "wizardslop",
+    "larp"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:larpslop",
+    "local:wizardslop"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:larpslop",
+    "local:wizardslop"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\larp.exe",
+    "exe_names": [
+     "larp.exe"
+    ],
+    "env_prefix": "LARP_",
+    "env": {
+     "data_dir": "LARP_DATA_DIR",
+     "cache_dir": "LARP_CACHE_DIR",
+     "game_dir": null,
+     "input_script": "LARP_INPUT_SCRIPT",
+     "no_mods": "LARP_NO_MODS",
+     "frame_rate": "LARP_FRAME_RATE",
+     "dlss_path": "LARP_DLSS_PATH",
+     "fsr_path": "LARP_FSR_PATH",
+     "ds_triggers": "LARP_DS_TRIGGERS",
+     "prompts": "LARP_PROMPTS",
+     "trainer": "LARP_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "larp_gpu",
+      "larp_hle"
+     ],
+     "grammar": [
+      "larp-canonical",
+      "fork-victory"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "larp"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "larp",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods",
+     "bin\\mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}",
+     "--",
+     "-skipToIIS"
+    ],
+    "runtime_profile": "larpslop",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P1: detect-only until pinned + live-tested (no pins). %LOCALAPPDATA%\\larpslop data/logs/settings; runtime profile larpslop; legacy folder name wizardslop added to roots."
+  },
+  {
+   "id": "minixs",
+   "display": "MiniXS",
+   "launcher_names": [
+    "MiniXS Launcher",
+    "MiniXS"
+   ],
+   "exe_stems": [
+    "minixs",
+    "minivi"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:MiniXS",
+    "local:MiniXS Launcher",
+    "local:minivi-launcher"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:MiniXS",
+    "local:larp",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "MiniXS.exe",
+    "exe_names": [
+     "MiniXS.exe"
+    ],
+    "env_prefix": "LARP_",
+    "env": {
+     "data_dir": "LARP_DATA_DIR",
+     "cache_dir": "LARP_CACHE_DIR",
+     "game_dir": null,
+     "input_script": "LARP_INPUT_SCRIPT",
+     "no_mods": "LARP_NO_MODS",
+     "frame_rate": "LARP_FRAME_RATE",
+     "dlss_path": "LARP_DLSS_PATH",
+     "fsr_path": "LARP_FSR_PATH",
+     "ds_triggers": "LARP_DS_TRIGGERS",
+     "prompts": "LARP_PROMPTS",
+     "trainer": "LARP_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "larp_gpu",
+      "larp_hle",
+      "victory_gpu"
+     ],
+     "grammar": [
+      "larp-canonical",
+      "fork-victory"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "larp"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "larp",
+    "console_required": true,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods"
+    ],
+    "run_args": [
+     "play",
+     "{game}",
+     "{console_flag}"
+    ],
+    "runtime_profile": "minixs",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P3: detect-only until pinned + live-tested (no pins). play verb template play {game} {console_flag} (closed {console_flag} placeholder extension; --series-s/--series-x); LARP_* env with VICTORY_* fallback; logs minivi-play-*.log; runtime profile minixs (exe name only; larp lineage). Official source no longer available (PortWatch 2026-12-16 #38, score 5.6; larp fork)."
+  },
+  {
+   "id": "cnf",
+   "display": "CNF",
+   "launcher_names": [
+    "CNF",
+    "CNF-Larp"
+   ],
+   "exe_stems": [
+    "cnf-larp",
+    "cnf",
+    "larp"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:CNF-Larp",
+    "local:CNF-Larp-Community",
+    "local:CNF-Larp-AMD"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:CNF-Larp",
+    "local:CNF-Larp-Community",
+    "local:CNF-Larp-AMD"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\larp.exe",
+    "exe_names": [
+     "larp.exe"
+    ],
+    "env_prefix": "LARP_",
+    "env": {
+     "data_dir": "LARP_DATA_DIR",
+     "cache_dir": "LARP_CACHE_DIR",
+     "game_dir": "LARP_GAME_DIR",
+     "input_script": "LARP_INPUT_SCRIPT",
+     "no_mods": "LARP_NO_MODS",
+     "frame_rate": "LARP_FRAME_RATE",
+     "dlss_path": "LARP_DLSS_PATH",
+     "fsr_path": "LARP_FSR_PATH",
+     "ds_triggers": "LARP_DS_TRIGGERS",
+     "prompts": "LARP_PROMPTS",
+     "trainer": "LARP_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "larp_gpu",
+      "larp_hle"
+     ],
+     "grammar": [
+      "larp-canonical",
+      "fork-victory"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "larp"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "larp",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods",
+     "bin\\mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}",
+     "--",
+     "-skipToIIS"
+    ],
+    "runtime_profile": "larp",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P1: detect-only until pinned + live-tested (no pins). Shares larp.json (bin\\larp.exe, LARP_*); LARP_GAME_DIR evidenced."
+  },
+  {
+   "id": "gimzzy",
+   "display": "Gimzzy",
+   "launcher_names": [
+    "Gimzzy"
+   ],
+   "exe_stems": [
+    "gimzzy-larp",
+    "gimzzy",
+    "larp"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "roaming:GimzzyLarp"
+   ],
+   "data_roots": [
+    "exe:",
+    "roaming:GimzzyLarp",
+    "local:larp"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "larpcity-neo",
+   "display": "LarpCity Neo",
+   "launcher_names": [
+    "LarpCity Neo",
+    "larpcity-neo"
+   ],
+   "exe_stems": [
+    "larpcity-neo",
+    "larp-neo",
+    "larp"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:larp-neo"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:larp-neo"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\larp.exe",
+    "exe_names": [
+     "larp.exe"
+    ],
+    "env_prefix": "LARP_",
+    "env": {
+     "data_dir": "LARP_DATA_DIR",
+     "cache_dir": "LARP_CACHE_DIR",
+     "game_dir": null,
+     "input_script": "LARP_INPUT_SCRIPT",
+     "no_mods": "LARP_NO_MODS",
+     "frame_rate": "LARP_FRAME_RATE",
+     "dlss_path": "LARP_DLSS_PATH",
+     "fsr_path": "LARP_FSR_PATH",
+     "ds_triggers": "LARP_DS_TRIGGERS",
+     "prompts": "LARP_PROMPTS",
+     "trainer": "LARP_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "larp_gpu",
+      "larp_hle"
+     ],
+     "grammar": [
+      "larp-canonical",
+      "fork-victory"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "larp"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "larp",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods",
+     "bin\\mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}",
+     "--",
+     "-skipToIIS"
+    ],
+    "runtime_profile": "larp_neo",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P1: detect-only until pinned + live-tested (no pins). bin\\larp.exe with LARP_*; third mods folder %LOCALAPPDATA%\\larp-neo\\mods (runtime profile larp_neo)."
+  },
+  {
+   "id": "delusion",
+   "display": "Delusion",
+   "launcher_names": [
+    "Delusion"
+   ],
+   "exe_stems": [
+    "delusion",
+    "delusion-larp",
+    "larp"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:Delusion"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:Delusion",
+    "local:larp"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\larp.exe",
+    "exe_names": [
+     "larp.exe"
+    ],
+    "env_prefix": "LARP_",
+    "env": {
+     "data_dir": "LARP_DATA_DIR",
+     "cache_dir": "LARP_CACHE_DIR",
+     "game_dir": "LARP_GAME_DIR",
+     "input_script": "LARP_INPUT_SCRIPT",
+     "no_mods": "LARP_NO_MODS",
+     "frame_rate": "LARP_FRAME_RATE",
+     "dlss_path": "LARP_DLSS_PATH",
+     "fsr_path": "LARP_FSR_PATH",
+     "ds_triggers": "LARP_DS_TRIGGERS",
+     "prompts": "LARP_PROMPTS",
+     "trainer": "LARP_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "larp_gpu",
+      "larp_hle"
+     ],
+     "grammar": [
+      "larp-canonical",
+      "fork-victory"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "larp"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "larp",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods",
+     "bin\\mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}",
+     "--",
+     "-skipToIIS"
+    ],
+    "runtime_profile": "larp",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P1: detect-only until pinned + live-tested (no pins). Shares larp.json (bin\\larp.exe, LARP_*); LARP_GAME_DIR evidenced; search root local:Delusion added."
+  },
+  {
+   "id": "larpception",
+   "display": "Larpception",
+   "launcher_names": [
+    "larp"
+   ],
+   "exe_stems": [
+    "larpception"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:larpception"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "legend",
+   "display": "Legend",
+   "launcher_names": [],
+   "exe_stems": [
+    "legend"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:legend"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "frontier",
+   "display": "Frontier",
+   "launcher_names": [],
+   "exe_stems": [
+    "frontier"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:frontier"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "bandaid",
+   "display": "bandaid",
+   "launcher_names": [],
+   "exe_stems": [
+    "bandaid"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:bandaid"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "popstar-rr",
+   "display": "Popstar RR",
+   "launcher_names": [],
+   "exe_stems": [
+    "popstar",
+    "rr"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:popstar-rr"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "nerr",
+   "display": "Nerr",
+   "launcher_names": [],
+   "exe_stems": [
+    "nerr"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:nerr"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "vibox",
+   "display": "VIbox",
+   "launcher_names": [],
+   "exe_stems": [
+    "vibox"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:vibox"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "dilih",
+   "display": "dilih",
+   "launcher_names": [],
+   "exe_stems": [
+    "dilih"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:dilih"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "winner",
+   "display": "Winner",
+   "launcher_names": [],
+   "exe_stems": [
+    "winner"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:winner"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "sunset",
+   "display": "Sunset",
+   "launcher_names": [],
+   "exe_stems": [
+    "sunset"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:sunset"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "darner",
+   "display": "Darner",
+   "launcher_names": [
+    "Darner"
+   ],
+   "exe_stems": [
+    "darner"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:darner"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:darner",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "bin\\darner.exe",
+    "exe_names": [
+     "darner.exe"
+    ],
+    "env_prefix": "DARNER_",
+    "env": {
+     "data_dir": "DARNER_DATA_DIR",
+     "cache_dir": "DARNER_CACHE_DIR",
+     "game_dir": "DARNER_GAME_DIR",
+     "input_script": "DARNER_INPUT_SCRIPT",
+     "no_mods": "DARNER_NO_MODS",
+     "frame_rate": "DARNER_FRAME_RATE",
+     "dlss_path": "DARNER_DLSS_PATH",
+     "fsr_path": "DARNER_FSR_PATH",
+     "ds_triggers": "DARNER_DS_TRIGGERS",
+     "prompts": "DARNER_PROMPTS",
+     "trainer": "DARNER_TRAINER"
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "darner_gpu"
+     ],
+     "grammar": [
+      "larp-canonical"
+     ],
+     "world_layout": "semicolon",
+     "crash_prefixes": [
+      "darner"
+     ],
+     "gpu_banner": true
+    },
+    "banner": "darner",
+    "console_required": false,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods",
+     "bin\\mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}"
+    ],
+    "runtime_profile": "darner",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P2: detect-only until pinned + live-tested (no pins). DARNER_* env; darner_gpu canonical meter; darner header prints darner build + gpu lines; mods loader root/exe/%LOCALAPPDATA%\\darner\\mods; runtime profile darner."
+  },
+  {
+   "id": "justcity",
+   "display": "JustCity",
+   "launcher_names": [
+    "JustCity"
+   ],
+   "exe_stems": [
+    "justcity"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:JustCity"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:JustCity",
+    "local:darner"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "leila",
+   "display": "Leila",
+   "launcher_names": [
+    "Leila"
+   ],
+   "exe_stems": [
+    "leila"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:Leila"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:Leila"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "victory",
+   "display": "VIctory",
+   "launcher_names": [
+    "VIctory",
+    "Victory"
+   ],
+   "exe_stems": [
+    "victory"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:victory"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "victory.exe",
+    "exe_names": [
+     "victory.exe"
+    ],
+    "env_prefix": "VICTORY_",
+    "env": {
+     "data_dir": "VICTORY_DATA_DIR",
+     "cache_dir": "VICTORY_CACHE_DIR",
+     "game_dir": "VICTORY_GAME_DIR",
+     "input_script": null,
+     "no_mods": "VICTORY_NO_MODS",
+     "frame_rate": null,
+     "dlss_path": null,
+     "fsr_path": null,
+     "ds_triggers": null,
+     "prompts": "VICTORY_PROMPTS",
+     "trainer": null
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "victory_gpu"
+     ],
+     "grammar": [
+      "fork-victory"
+     ],
+     "world_layout": "comma",
+     "crash_prefixes": [],
+     "gpu_banner": false
+    },
+    "banner": "victory",
+    "console_required": true,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}"
+    ],
+    "runtime_profile": "victory",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P3: detect-only until pinned + live-tested (no pins). VICTORY_* evidenced vars only (input_script/frame_rate/dlss/fsr/ds_triggers/trainer null); always --console; fork-victory comma layout; no banner/gpu/hw/crash lines; mods loader/hand-off not verified in local docs -> T0-only candidate; shares runtime profile victory. Official source no longer available (PortWatch 2026-12-16 #20, score 50.3)."
+  },
+  {
+   "id": "foxhound",
+   "display": "FoxHound",
+   "launcher_names": [
+    "FoxHound"
+   ],
+   "exe_stems": [
+    "foxhound",
+    "victory"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "sandbar",
+   "display": "SandBar",
+   "launcher_names": [
+    "SandBar",
+    "Sandbar"
+   ],
+   "exe_stems": [
+    "sandbar",
+    "victory"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "victory.exe",
+    "exe_names": [
+     "victory.exe"
+    ],
+    "env_prefix": "VICTORY_",
+    "env": {
+     "data_dir": "VICTORY_DATA_DIR",
+     "cache_dir": "VICTORY_CACHE_DIR",
+     "game_dir": "VICTORY_GAME_DIR",
+     "input_script": null,
+     "no_mods": "VICTORY_NO_MODS",
+     "frame_rate": null,
+     "dlss_path": null,
+     "fsr_path": null,
+     "ds_triggers": null,
+     "prompts": "VICTORY_PROMPTS",
+     "trainer": null
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "victory_gpu"
+     ],
+     "grammar": [
+      "fork-victory"
+     ],
+     "world_layout": "comma",
+     "crash_prefixes": [],
+     "gpu_banner": false
+    },
+    "banner": "victory",
+    "console_required": true,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}"
+    ],
+    "runtime_profile": "victory",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P3: detect-only until pinned + live-tested (no pins). victory run template from AGENTS.md; VICTORY_* evidenced vars only; always --console; fork-victory comma layout; mods loader/hand-off not verified -> T0-only candidate; shares runtime profile victory."
+  },
+  {
+   "id": "revictory",
+   "display": "ReVIctory",
+   "launcher_names": [
+    "ReVIctory",
+    "Revictory"
+   ],
+   "exe_stems": [
+    "revictory",
+    "victory"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:revictory"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:revictory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "victory.exe",
+    "exe_names": [
+     "victory.exe"
+    ],
+    "env_prefix": "VICTORY_",
+    "env": {
+     "data_dir": "VICTORY_DATA_DIR",
+     "cache_dir": "VICTORY_CACHE_DIR",
+     "game_dir": "VICTORY_GAME_DIR",
+     "input_script": null,
+     "no_mods": "VICTORY_NO_MODS",
+     "frame_rate": null,
+     "dlss_path": null,
+     "fsr_path": null,
+     "ds_triggers": null,
+     "prompts": "VICTORY_PROMPTS",
+     "trainer": null
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "victory_gpu"
+     ],
+     "grammar": [
+      "fork-victory"
+     ],
+     "world_layout": "comma",
+     "crash_prefixes": [],
+     "gpu_banner": false
+    },
+    "banner": "victory",
+    "console_required": true,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}"
+    ],
+    "runtime_profile": "victory",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P3: detect-only until pinned + live-tested (no pins). Native mods\\ loader is off unless VICTORY_MODS=1 (not representable in the closed launch block; launch switch VICTORY_MODS=1 documented for live run); VICTORY_* evidenced vars only; shares runtime profile victory; T0-only candidate until live probe of mods loader/hand-off."
+  },
+  {
+   "id": "oceandrive",
+   "display": "OceanDrive",
+   "launcher_names": [
+    "OceanDrive"
+   ],
+   "exe_stems": [
+    "oceandrive"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:",
+    "local:oceandrive"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": null
+  },
+  {
+   "id": "bogdy",
+   "display": "VIctory-Bogdy",
+   "launcher_names": [
+    "VIctory-Bogdy"
+   ],
+   "exe_stems": [
+    "victory-amd",
+    "bogdy"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:VIctoryBogdy"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:VIctoryBogdy"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": {
+    "exe": "victory-amd.exe",
+    "exe_names": [
+     "victory-amd.exe",
+     "victory.exe"
+    ],
+    "env_prefix": "VICTORY_",
+    "env": {
+     "data_dir": "VICTORY_DATA_DIR",
+     "cache_dir": "VICTORY_CACHE_DIR",
+     "game_dir": "VICTORY_GAME_DIR",
+     "input_script": null,
+     "no_mods": "VICTORY_NO_MODS",
+     "frame_rate": null,
+     "dlss_path": null,
+     "fsr_path": null,
+     "ds_triggers": null,
+     "prompts": "VICTORY_PROMPTS",
+     "trainer": null
+    },
+    "log": {
+     "path": "logs\\play.log",
+     "meter_targets": [
+      "victory_gpu"
+     ],
+     "grammar": [
+      "fork-victory"
+     ],
+     "world_layout": "comma",
+     "crash_prefixes": [],
+     "gpu_banner": false
+    },
+    "banner": "bogdy",
+    "console_required": true,
+    "game_dir_source": "package",
+    "mods_dirs": [
+     "mods"
+    ],
+    "run_args": [
+     "run",
+     "{game}",
+     "--execute",
+     "--console",
+     "{console}"
+    ],
+    "runtime_profile": "bogdy",
+    "settings_ini": "data\\7952987A\\settings.ini"
+   },
+   "note": "P3: detect-only until pinned + live-tested (no pins). victory-amd.exe; VICTORY_* evidenced vars only; always --console; fork-victory comma layout; mods\\ holds bundled Bogdy Menu but mods loader/hand-off not verified -> T0-only candidate; runtime profile bogdy."
+  },
+  {
+   "id": "xmem",
+   "display": "VIctory-xmem",
+   "launcher_names": [
+    "VIctory-xmem"
+   ],
+   "exe_stems": [
+    "victory-xmem",
+    "xmem"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [],
+   "data_roots": [
+    "exe:"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "P3: Linux-only fork (xmem); no Windows launch path; detect-only (T0), no launch block, runtime profile none."
+  },
+  {
+   "id": "donpollo",
+   "display": "larp-donpollo",
+   "launcher_names": [
+    "larp-donpollo",
+    "DonPollo"
+   ],
+   "exe_stems": [
+    "larp-donpollo",
+    "donpollo",
+    "larp"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "build_txt",
+    "pe"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:donpollo",
+    "local:larp-donpollo"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:donpollo",
+    "local:larp"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "P1: detect-only; official source not found (local evidence only); needs a web-capable follow-up before any launch work. No download URL listed."
+  },
+  {
+   "id": "victory-nvidia",
+   "display": "VIctory-NVIDIA",
+   "launcher_names": [
+    "VIctory-NVIDIA",
+    "victory-nvidia"
+   ],
+   "exe_stems": [
+    "victory-nvidia"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:VIctory-NVIDIA"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:VIctory-NVIDIA",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #2 tracked, score 90.0 (playable). Official source no longer available. NVIDIA fork of VIctory on foxhound; no local source clone -> detect-only, no launch block, no pins."
+  },
+  {
+   "id": "port-gellhorn",
+   "display": "Port Gellhorn",
+   "launcher_names": [
+    "Port Gellhorn",
+    "port-gellhorn"
+   ],
+   "exe_stems": [
+    "port-gellhorn"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:Port Gellhorn",
+    "local:port-gellhorn"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:Port Gellhorn",
+    "local:port-gellhorn",
+    "local:larp"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #8 tracked, score 79.3 (playable). Official repo luannzin/port-gellhorn (GitHub reachable; v0.13.1 launcher + engine zip). Launcher/performance patch on larp 0.13.1 (larp-family); no local source clone -> detect-only, no launch block, no pins."
+  },
+  {
+   "id": "dexnom",
+   "display": "DexNom",
+   "launcher_names": [
+    "DexNom",
+    "DexNom Runtime"
+   ],
+   "exe_stems": [
+    "dexnom"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:DexNom"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:DexNom",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #9 tracked, score 77.4 (playable). Official source no longer available. AMD Radeon fork of VIctory; no local source clone -> detect-only, no launch block, no pins."
+  },
+  {
+   "id": "kelvaroq",
+   "display": "Kelvaroq",
+   "launcher_names": [
+    "Kelvaroq",
+    "Kelvaroq Launcher"
+   ],
+   "exe_stems": [
+    "kelvaroq",
+    "kelvaroq-engine"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:Kelvaroq"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:Kelvaroq",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #11 tracked, score 68.8 (playable). Official source https://kelvaroq.eu (Stellarr Studio SAS); the GitHub repository is no longer available. Exes Kelvaroq.exe / native\\kelvaroq-engine.exe (VICTORY_LAUNCHER_V2=0 VIctory layout). Public zip announced, link not traceable; v0.2.0 zip needs user OK; detect-only, no launch block, no pins."
+  },
+  {
+   "id": "nvictory",
+   "display": "NVIctory",
+   "launcher_names": [
+    "NVIctory",
+    "nvictory"
+   ],
+   "exe_stems": [
+    "nvictory"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:NVIctory"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:NVIctory",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #12 tracked, score 68.3 (playable). Official repo n-romanovich/NVIctory (GitHub reachable 2026-12-16; no releases, source only). NVIDIA Rust fork of VIctory; no local source clone -> detect-only, no launch block, no pins."
+  },
+  {
+   "id": "zettrox",
+   "display": "ZETTROX",
+   "launcher_names": [
+    "ZETTROX",
+    "Zettrox"
+   ],
+   "exe_stems": [
+    "zettrox",
+    "ztrx"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:ZETTROX",
+    "local:ztrx"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:ZETTROX",
+    "local:ztrx",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #13 tracked, score 64.2 (playable). Official source no longer available. VIctory-based build for NVIDIA; no local source clone -> detect-only, no launch block, no pins."
+  },
+  {
+   "id": "sixth-star",
+   "display": "Sixth Star",
+   "launcher_names": [
+    "Sixth Star",
+    "sixth-star"
+   ],
+   "exe_stems": [
+    "sixth-star"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:Sixth Star",
+    "local:sixth-star"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:Sixth Star",
+    "local:sixth-star",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #14 tracked, score 61.8 (playable). Official repo ihaterockstargames/sixth-star (GitHub reachable 2026-12-16; no releases, source only). Rust fork of VIctory; self-reported results; no local source clone -> detect-only, no launch block, no pins."
+  },
+  {
+   "id": "revive",
+   "display": "Project ReVIve",
+   "launcher_names": [
+    "Project ReVIve",
+    "ReVIve",
+    "VictoryX",
+    "revive"
+   ],
+   "exe_stems": [
+    "revive"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:VictoryX"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:VictoryX\\game",
+    "local:VictoryX"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #15 tracked, score 60.0 (playable); duplicate entry victoryx (20.0) is the same repo. Official repo VictoryX-dev/Revive (GitHub reachable; prerelease dev builds). Formerly VictoryX, fork of VIctory; no local source clone -> detect-only, no launch block, no pins."
+  },
+  {
+   "id": "victory-gta6",
+   "display": "hyphennn",
+   "launcher_names": [
+    "hyphennn",
+    "victory-gta6",
+    "victory-fork"
+   ],
+   "exe_stems": [
+    "victory-gta6",
+    "hyphennn"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:hyphennn",
+    "local:victory-fork"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:hyphennn",
+    "local:victory-fork",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #16 tracked, score 59.8 (playable). Official source no longer available. Fork of VIctory; no local source clone -> detect-only, no launch block, no pins."
+  },
+  {
+   "id": "vitoriabr",
+   "display": "VItoriaBr",
+   "launcher_names": [
+    "VItoriaBr",
+    "Uilian",
+    "vitoriabr"
+   ],
+   "exe_stems": [
+    "vitoriabr",
+    "vitoria-br"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:VItoriaBr",
+    "local:vitoriabr"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:VItoriaBr",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #17 tracked, score 59.6 (playable). Official source no longer available. NVIDIA build on a VIctory fork; no local source clone -> detect-only, no launch block, no pins."
+  },
+  {
+   "id": "tequesta",
+   "display": "Tequesta",
+   "launcher_names": [
+    "Tequesta",
+    "tequesta"
+   ],
+   "exe_stems": [
+    "tequesta"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:Tequesta"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:Tequesta",
+    "local:victory"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #19 tracked, score 56.3 (playable). Official repo 0v3rr/Tequesta (GitHub reachable; prerelease v0.1.9-beta.3 portable zip + installer). Rust fork of VIctory/foxhound with launcher; no local source clone -> detect-only, no launch block, no pins."
+  },
+  {
+   "id": "xcl",
+   "display": "XCL",
+   "launcher_names": [
+    "XCL"
+   ],
+   "exe_stems": [
+    "xcl"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": false,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:XCL",
+    "local:xcl"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:XCL",
+    "local:xcl"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #21 tracked, score 35.0 (menu). Official source no longer available. Wine-style layer outside the VIctory/larp family (family=false); no local source clone -> detect-only, no launch block, no pins."
+  },
+  {
+   "id": "lnx-victory",
+   "display": "LNX-xsp (LNX-victory)",
+   "launcher_names": [
+    "LNX-xsp",
+    "LNX-victory",
+    "LNX"
+   ],
+   "exe_stems": [
+    "lnx-xsp",
+    "lnx-victory"
+   ],
+   "build_channels": [],
+   "version_sources": [
+    "pe",
+    "build_txt"
+   ],
+   "tier": "T0",
+   "family": true,
+   "launch": "detect",
+   "mods_dir": "mods",
+   "search_roots": [
+    "local:LNX-xsp",
+    "local:LNX-victory"
+   ],
+   "data_roots": [
+    "exe:",
+    "local:LNX-xsp",
+    "local:LNX-victory",
+    "local:larp"
+   ],
+   "vicehook": "untested",
+   "run_args": [],
+   "launch_block": null,
+   "note": "PortWatch 2026-12-16 #26 tracked, score 10.0 (loads). Official repo Linox-IDK/LNX-xsp (GitHub reachable; v1.2.0 zip). Forks Gimzzy Larp + fixes from Vodka, LarpCity and MiniXS (larp-family); no local source clone -> detect-only, no launch block, no pins."
+  }
+ ]
+}

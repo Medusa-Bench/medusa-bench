@@ -1,0 +1,40 @@
+schema = "lbench-scenepack/1"
+
+# v0.2 night city drive: 22:00 clear night variant of packs/v02-drive-city (scene drive-city), reworked from the
+# 2026-12-15 night live feedback (pace, steering smoothness, lane transitions). Same anchors, clock, spawn and population.
+# The Director drives a sedan along a 1.9 km route on the recorded city lane at up to 17 m/s (populated, 3x density), 90 s
+# window, slowing in turns and on grades as before. The route has 96 waypoints (20 m apart, was 93 at 25 m) with a smooth lateral
+# pre-compensation through the grade climb: on a grade the Director holds the heading (writes only every 4th batch above
+# 0.08 rad), so the old line drifted the car ~3.5 m left toward the barrier; the pre-steered line keeps it on the lane.
+# The player is invincible while seated (restored at the teardown); a stuck car (no progress for 10 s) ends the scene
+# cleanly instead of measuring a parked car.
+# Exit note: the teardown unseat places the player 2.5 m to the driver side (a Director/probe behaviour); the pack format
+# has no stop/exit control, so the scene cannot pick a safer stop spot or exit side.
+# Runs only with: --probe vs-drive --spawn. Coordinates: see anchors.toml and paths/ (UNSCOUTED; approve with screenshots).
+[pack]
+id = "v02-night-city-drive"
+version = "0.2.0"
+title = "Benchmark v0.2 night: night city drive"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "spawn-vehicle"]
+order = ["drive-city"]
+warmup = "none"
+
+[[scene]]
+id = "drive-city"
+title = "Seated night drive through busy city streets, heavy traffic"
+class = "probe"
+tags = ["night", "local-lights", "emissive", "headlights", "vehicles", "live-population", "streaming"]
+bottleneck_hint = "mixed"
+anchor = "city-dr-r1"
+route = "paths/city-downtown.toml"
+requires = { backend = ["teleport", "clock", "weather", "spawn-vehicle"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, population = "populated", population_level = 3.0 }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 10, settle_max_s = 45, window_s = 90, warm = true }
+measure = { primary = "rendered_fps" }
+events = [
+  { at_frame = 0, action = "spawn-vehicle", at = "car-c1", model = "sedan-a" },
+]
+vehicle = { mode = "drive" }

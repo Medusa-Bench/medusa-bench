@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "idx": 0,
+      "masked_sha256": "14be21ab91808df9a42ac8034e392b3e8d26068da5d6b74f512e53b4ee8bf882",
+      "source": "lbench sweep pins-capture (user-confirmed capture, V1-1G)"
+    },
+    {
+      "idx": 1,
+      "masked_sha256": "d3e13b2504c3bc1c13f4eff671a26a4a22821327df94e5511bc7c1e8c2c5978d",
+      "source": "lbench sweep pins-capture (user-confirmed capture, V1-1G)"
+    }
+  ],
+  "schema": "lbench-sweep-pins/1",
+  "source": "lbench sweep pins-capture (user-confirmed capture, V1-1G)"
+}

@@ -1,0 +1,4 @@
+# lbench vh-script/1 id=x10-expl.restore pin=61ea9b7 results-from=17 pred=x10-expl pred-sha256=fb14fd324ff57982c9736271d469b75ded1fb3aa7dbde9b7d77aecb6012c1378
+SET_ENTITY_INVINCIBLE me false
+SET_MAX_WANTED_LEVEL 5
+GET_GAME_TIMER

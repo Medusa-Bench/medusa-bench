@@ -1,0 +1,255 @@
+# Draft release from a pushed tag v* (or manual workflow_dispatch).
+# Creates a DRAFT GitHub Release with the portable zip and SHA256SUMS only. It NEVER publishes:
+# the owner reviews the draft, signs SHA256SUMS offline with minisign when a key exists, then
+# clicks Publish in the GitHub UI (docs/RELEASE-CHECKLIST.md, docs/PUBLIC-REPO-CUTOVER.md).
+#
+# Job environment: `release` (configure required reviewer = owner in repo settings).
+# Pinned bundle inputs (fail-closed; values are never printed; make-bundle.ps1 / make-release.ps1
+# re-verify every file against its pinned size and SHA-256). Configure one source per file:
+#   Owner artifact URLs (environment variables; recommended because GitHub secrets are limited to
+#   48 KB and the binaries are larger):
+#     MBENCH_BUNDLE_VICEHOOK_URL   https URL of ViceHook.dll            (required)
+#     MBENCH_BUNDLE_DIRECTOR_URL   https URL of lbench-director.asi    (required)
+#     MBENCH_BUNDLE_PRESENTMON_URL https URL of PresentMon-2.6.1-x64.exe (optional; official pinned URL)
+#     MBENCH_BUNDLE_FETCH_TOKEN    optional environment secret: bearer token for owner URLs (never printed)
+#   Or base64 environment secrets (only for payloads under the 48 KB secret limit):
+#     MBENCH_BUNDLE_VICEHOOK_B64, MBENCH_BUNDLE_DIRECTOR_B64, MBENCH_BUNDLE_PRESENTMON_B64
+# Without inputs the job fails with the missing env var names; the owner can package locally instead
+# (docs/PUBLIC-REPO-CUTOVER.md section 4).
+name: Draft release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to package (e.g. v0.1.0-rc1)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  draft-release:
+    runs-on: windows-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      CARGO_INCREMENTAL: "0"
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Verify tag, version and changelog
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:TAG
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            Write-Host "REFUSED: tag must look like vX.Y.Z or vX.Y.Z-rcN (got '$tag')"
+            exit 1
+          }
+          $tagNoV = $tag.Substring(1)
+          $tagBase = $tagNoV.Split('-')[0]
+          $inWorkspace = $false
+          $cargoVer = $null
+          foreach ($line in (Get-Content -LiteralPath Cargo.toml)) {
+            if ($line -match '^\s*\[(.+)\]\s*$') {
+              $inWorkspace = ($Matches[1] -eq 'workspace.package')
+            } elseif ($inWorkspace -and $line -match '^\s*version\s*=\s*"([^"]+)"\s*$') {
+              $cargoVer = $Matches[1]
+              break
+            }
+          }
+          if (-not $cargoVer) { Write-Host 'REFUSED: Cargo.toml has no [workspace.package] version'; exit 1 }
+          if ($tagBase -ne $cargoVer) {
+            Write-Host "REFUSED: tag $tag does not match workspace version $cargoVer (v + Cargo.toml version, optional -rcN suffix)"
+            exit 1
+          }
+          $changelog = Get-Content -Raw -LiteralPath CHANGELOG.md
+          if ($changelog -notmatch ('(?m)^##\s+' + [regex]::Escape($tagNoV) + '(\s|$)')) {
+            Write-Host "REFUSED: CHANGELOG.md has no '## $tagNoV' entry for $tag"
+            exit 1
+          }
+          & git fetch -q origin "refs/tags/${tag}:refs/tags/${tag}" 2>$null
+          $tagSha = (& git rev-parse "$tag^{commit}" 2>$null)
+          $headSha = (& git rev-parse HEAD)
+          if ($LASTEXITCODE -ne 0 -or -not $tagSha -or ($tagSha.Trim() -ne $headSha.Trim())) {
+            Write-Host "REFUSED: checkout HEAD is not the tag $tag"
+            exit 1
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value "MBENCH_BUILD_TAG=$tag"
+          Write-Host "OK: tag $tag matches workspace version $cargoVer and CHANGELOG entry $tagNoV"
+
+      - name: Install Rust 1.100.1
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt --no-self-update
+          rustup default 1.100.1
+          rustc --version
+          cargo --version
+
+      - name: Build (release, locked)
+        shell: pwsh
+        run: cargo build --release --locked -j 4
+
+      - name: Clippy
+        shell: pwsh
+        run: cargo clippy --workspace --all-targets --locked -j 4 -- -D warnings
+
+      - name: Tests
+        shell: pwsh
+        run: cargo test --workspace --no-fail-fast --exclude mbench-sweep --locked -j 4
+
+      - name: Obtain pinned bundle inputs
+        shell: pwsh
+        env:
+          VICEHOOK_B64: ${{ secrets.MBENCH_BUNDLE_VICEHOOK_B64 }}
+          DIRECTOR_B64: ${{ secrets.MBENCH_BUNDLE_DIRECTOR_B64 }}
+          PRESENTMON_B64: ${{ secrets.MBENCH_BUNDLE_PRESENTMON_B64 }}
+          VICEHOOK_URL: ${{ vars.MBENCH_BUNDLE_VICEHOOK_URL || secrets.MBENCH_BUNDLE_VICEHOOK_URL }}
+          DIRECTOR_URL: ${{ vars.MBENCH_BUNDLE_DIRECTOR_URL || secrets.MBENCH_BUNDLE_DIRECTOR_URL }}
+          PRESENTMON_URL: ${{ vars.MBENCH_BUNDLE_PRESENTMON_URL || secrets.MBENCH_BUNDLE_PRESENTMON_URL }}
+          FETCH_TOKEN: ${{ secrets.MBENCH_BUNDLE_FETCH_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'mbench-bundle-inputs'
+          if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+          [void](New-Item -ItemType Directory -Path $dir)
+          function Write-B64([string]$name, [string]$varName, [string]$value) {
+            if ([string]::IsNullOrWhiteSpace($value)) { return $null }
+            try {
+              $bytes = [Convert]::FromBase64String($value)
+            } catch {
+              Write-Host "REFUSED: secret $varName is not valid base64"
+              exit 1
+            }
+            $path = Join-Path $dir $name
+            [System.IO.File]::WriteAllBytes($path, $bytes)
+            Write-Host "decoded $name ($($bytes.Length) bytes) from environment secret $varName"
+            return $path
+          }
+          function Get-OwnerArtifact([string]$name, [string]$url, [string]$urlVar, [string]$defaultUrl) {
+            $u = if (-not [string]::IsNullOrWhiteSpace($url)) { $url } else { $defaultUrl }
+            if ([string]::IsNullOrWhiteSpace($u)) { return $null }
+            if ($u -notmatch '^https://') {
+              Write-Host "REFUSED: $urlVar must be an https URL"
+              exit 1
+            }
+            $path = Join-Path $dir $name
+            if ([string]::IsNullOrWhiteSpace($defaultUrl)) {
+              Write-Host "downloading $name from the configured owner artifact URL ($urlVar)"
+            } else {
+              Write-Host "downloading $name from the official pinned release URL"
+            }
+            $headers = @{}
+            if ([string]::IsNullOrWhiteSpace($defaultUrl) -and -not [string]::IsNullOrWhiteSpace($env:FETCH_TOKEN)) {
+              $headers['Authorization'] = "Bearer $($env:FETCH_TOKEN)"
+            }
+            try {
+              Invoke-WebRequest -Uri $u -OutFile $path -Headers $headers
+            } catch {
+              Write-Host "REFUSED: could not download $name`: $($_.Exception.Message)"
+              exit 1
+            }
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              Write-Host "REFUSED: download of $name failed"
+              exit 1
+            }
+            Write-Host "downloaded $name ($((Get-Item -LiteralPath $path).Length) bytes)"
+            return $path
+          }
+          $vh = Write-B64 'ViceHook.dll' 'MBENCH_BUNDLE_VICEHOOK_B64' $env:VICEHOOK_B64
+          if (-not $vh) { $vh = Get-OwnerArtifact 'ViceHook.dll' $env:VICEHOOK_URL 'MBENCH_BUNDLE_VICEHOOK_URL' $null }
+          if (-not $vh) {
+            Write-Host 'REFUSED: no ViceHook input. Set the release environment variable MBENCH_BUNDLE_VICEHOOK_URL (owner artifact URL) or secret MBENCH_BUNDLE_VICEHOOK_B64; see docs/PUBLIC-REPO-CUTOVER.md.'
+            exit 1
+          }
+          $dirAsi = Write-B64 'lbench-director.asi' 'MBENCH_BUNDLE_DIRECTOR_B64' $env:DIRECTOR_B64
+          if (-not $dirAsi) { $dirAsi = Get-OwnerArtifact 'lbench-director.asi' $env:DIRECTOR_URL 'MBENCH_BUNDLE_DIRECTOR_URL' $null }
+          if (-not $dirAsi) {
+            Write-Host 'REFUSED: no Director input. Set the release environment variable MBENCH_BUNDLE_DIRECTOR_URL (owner artifact URL) or secret MBENCH_BUNDLE_DIRECTOR_B64; see docs/PUBLIC-REPO-CUTOVER.md.'
+            exit 1
+          }
+          $pm = Write-B64 'PresentMon-2.6.1-x64.exe' 'MBENCH_BUNDLE_PRESENTMON_B64' $env:PRESENTMON_B64
+          if (-not $pm) {
+            $pm = Get-OwnerArtifact 'PresentMon-2.6.1-x64.exe' $env:PRESENTMON_URL 'MBENCH_BUNDLE_PRESENTMON_URL' 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe'
+          }
+          if (-not $pm) { Write-Host 'REFUSED: could not obtain PresentMon input'; exit 1 }
+          Add-Content -Path $env:GITHUB_ENV -Value "MBENCH_BUNDLE_VICEHOOK=$vh"
+          Add-Content -Path $env:GITHUB_ENV -Value "MBENCH_BUNDLE_DIRECTOR=$dirAsi"
+          Add-Content -Path $env:GITHUB_ENV -Value "MBENCH_BUNDLE_PRESENTMON=$pm"
+
+      - name: Build release zip and checksums
+        shell: pwsh
+        run: |
+          & ./tools/release/make-release.ps1 -Tag "$env:TAG" -OutputDir "release-out"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Prepare release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:TAG
+          $tagNoV = $tag.Substring(1)
+          $body = New-Object System.Collections.Generic.List[string]
+          $found = $false
+          foreach ($line in (Get-Content -LiteralPath CHANGELOG.md)) {
+            if ($line -match '^##\s+(\S+)') {
+              if ($found) { break }
+              if ($Matches[1] -eq $tagNoV) { $found = $true; continue }
+            } elseif ($found) {
+              $body.Add($line)
+            }
+          }
+          if (-not $found) { Write-Host "REFUSED: no CHANGELOG section for $tagNoV"; exit 1 }
+          $out = New-Object System.Collections.Generic.List[string]
+          $out.Add("# Medusa Bench $tag")
+          $out.Add("")
+          $out.Add("Official builds come only from this repository's Releases page. Verify the zip against ``SHA256SUMS``.")
+          $out.Add("")
+          $out.AddRange($body)
+          $out.Add("")
+          $out.Add("## Verify")
+          $out.Add("")
+          $out.Add("- ``SHA256SUMS`` holds the SHA-256 of ``mbench-$tag-windows-x64.zip``.")
+          $out.Add("- Verify: ``Get-FileHash .\mbench-$tag-windows-x64.zip -Algorithm SHA256`` (or ``sha256sum`` / ``certutil -hashfile``).")
+          $out.Add("- The executables are not code-signed yet; Windows SmartScreen may warn on first run.")
+          $out.Add("- Not affiliated with Rockstar Games, Take-Two or any launcher project. This release ships no game files.")
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'release-notes.md'), (($out -join "`n") + "`n"), $utf8)
+          Write-Host "OK: wrote release-notes.md ($($out.Count) lines)"
+
+      - name: Create DRAFT GitHub Release (never publishes)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:TAG
+          $zipName = "mbench-$tag-windows-x64.zip"
+          $zip = Join-Path 'release-out' $zipName
+          $sums = Join-Path 'release-out' 'SHA256SUMS'
+          foreach ($p in @($zip, $sums)) {
+            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
+              Write-Host "REFUSED: missing release asset $p"
+              exit 1
+            }
+          }
+          & gh release create $tag --draft --verify-tag --title "Medusa Bench $tag" --notes-file release-notes.md $zip $sums
+          if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: gh release create exited with $LASTEXITCODE"; exit 1 }
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $size = (Get-Item -LiteralPath $zip).Length
+          $summary = "Draft release **$tag** created (NOT published).`n`n- Asset: $zipName ($size bytes)`n- Zip SHA-256: $hash`n- Also attached: SHA256SUMS`n`nReview the draft notes and assets, sign SHA256SUMS offline with minisign if a key exists, then publish manually."
+          if ($env:GITHUB_STEP_SUMMARY) { Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary }
+          Write-Host "OK: draft release created for $tag (NOT published)"

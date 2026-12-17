@@ -1,0 +1,9 @@
+; larp settings synthetic fixture (lbench V1-1 tests; not a user file)
+[picture]
+; upscaler: default, dlss, fsr, dittosr, off
+upscaler = dlss
+upscaler_mode = balanced
+frame_rate = default
+
+[untested]
+graphics_quality_preset = default

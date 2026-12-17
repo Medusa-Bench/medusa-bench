@@ -1,0 +1,10 @@
+{
+  "schema": "lbench-pmwindows/1",
+  "low_method": "low1 = 1000/p99, low01 = 1000/p99.9 of frame times, nearest rank",
+  "flags": [],
+  "windows": [
+    { "scene": 0, "status": "OK", "rendered": { "frames": 600, "intervals": 599, "avg_fps": 60.0, "low1_fps": 50.0, "low01_fps": 40.0, "p50_ms": 16.6, "p99_ms": 20.0, "longest_ms": 30.0, "hitch_50": 0, "hitch_100": 0 }, "displayed": null, "meter_fps": null, "meter_delta_pct": null, "meter_disagree": false },
+    { "scene": 1, "status": "OK", "rendered": { "frames": 600, "intervals": 599, "avg_fps": 40.0, "low1_fps": 20.0, "low01_fps": 15.0, "p50_ms": 25.0, "p99_ms": 50.0, "longest_ms": 80.0, "hitch_50": 0, "hitch_100": 0 }, "displayed": null, "meter_fps": null, "meter_delta_pct": null, "meter_disagree": false },
+    { "scene": 1, "status": "PM_WINDOW_UNCOVERED", "rendered": null, "displayed": null, "meter_fps": null, "meter_delta_pct": null, "meter_disagree": false }
+  ]
+}

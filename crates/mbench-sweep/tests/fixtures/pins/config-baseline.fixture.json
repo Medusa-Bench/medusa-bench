@@ -1,0 +1,16 @@
+{
+  "schema": "lbench-sweep-pins/1",
+  "source": "V1-1 tests: masked hashes of the synthetic fixture files under tests/fixtures/pkg (test-only; never production)",
+  "entries": [
+    {
+      "idx": 0,
+      "masked_sha256": "970551686e4a0172b24118b64839eb758d912ab41932ae1268d7f8f719f7ae86",
+      "source": "tests/fixtures/pkg/bin/OptiScaler.ini.fixture"
+    },
+    {
+      "idx": 1,
+      "masked_sha256": "de1c63a20400832ebcd933297048e1e5033e473856f150d11339715c9747b453",
+      "source": "tests/fixtures/pkg/data/7952987A/settings.ini.fixture"
+    }
+  ]
+}

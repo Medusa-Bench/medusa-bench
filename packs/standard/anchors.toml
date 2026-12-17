@@ -1,0 +1,55 @@
+# PLACEHOLDER (V1-5a): synthetic numbers, not game locations. V1-5b replaces this file.
+
+[[anchor]]
+id = "base-01-home"
+pos = [1103.125, -1907.375, 120.625]
+heading_deg = 47.5
+region_class = "inland-vista"
+
+[[anchor]]
+id = "city-01-home"
+pos = [-1314.375, 2080.625, 133.875]
+heading_deg = 78.75
+region_class = "city-core"
+
+[[anchor]]
+id = "city-03-home"
+pos = [1525.625, 2253.875, 146.125]
+heading_deg = 110.0
+region_class = "city-core"
+
+[[anchor]]
+id = "wat-01-home"
+pos = [-1736.875, -2426.125, 159.375]
+heading_deg = 141.25
+region_class = "open-water"
+
+[[anchor]]
+id = "fol-01-home"
+pos = [1947.125, 2599.375, 172.625]
+heading_deg = 172.5
+region_class = "inland-vista"
+
+[[anchor]]
+id = "fx-01-home"
+pos = [-2158.375, 2772.625, 185.875]
+heading_deg = 203.75
+region_class = "port-industrial"
+
+[[anchor]]
+id = "ngt-01-home"
+pos = [2369.625, -2945.875, 198.125]
+heading_deg = 235.0
+region_class = "city-coast"
+
+[[anchor]]
+id = "str-02-home"
+pos = [-2580.875, 3118.125, 211.375]
+heading_deg = 266.25
+region_class = "highway"
+
+[[anchor]]
+id = "base-02-home"
+pos = [2791.125, 3291.375, 224.625]
+heading_deg = 297.5
+region_class = "open-water"

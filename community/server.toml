@@ -1,0 +1,928 @@
+# Medusa Bench community server layout (Fluxer).
+# Read by community/plan_server.py (`plan` prints, `apply` talks to the Fluxer bot API).
+# Permission names are Fluxer's documented bit names (docs.fluxer.com/http-api/permissions/).
+# Own design; VODKA's server was only a reference for what communities need.
+#
+# Link placeholders (fill once at migration to the clean public repo; owner task):
+#   <SITE_URL>          site URL, for example https://medusabench.com
+#   <PUBLIC_REPO_URL>   clean public repository URL
+#   <RELEASES_URL>      <PUBLIC_REPO_URL>/releases
+#   <CHANGELOG_URL>     <PUBLIC_REPO_URL>/blob/main/CHANGELOG.md
+#   <FLUXER_INVITE_URL> server invite URL
+# Also set [site] base_url = "<SITE_URL>" when the results-site bridge is switched on.
+# Placeholders keep the config valid offline. `apply` and `sync --post` refuse to post any message that still has one,
+# `sync` leaves channel topics with one unchanged, and the bot never posts config text that has one.
+
+[server]
+name = "Medusa Bench"
+description = "Automated GTA VI PC benchmark: help, results, development."
+verification_level = "medium"
+content_filter = "all_members"
+default_notifications = "mentions"
+mfa_for_staff = true
+channel_emoji_prefix = true   # channel display name = "<emoji>・<name>"; apply may fall back if Fluxer normalises it away
+nickname_convention = "GPU | CPU | RAM"   # example: 9070 XT | 9800X3D | 32GB
+# Rules gate (only when [rules_gate] rules_gate = true; default OFF): every category WITHOUT `public = true` hides itself
+# from @everyone and shows itself to this role instead. The bot grants the role when someone reacts on the rules message
+# (also while rules_gate = false if the live server still hides those categories: log code MB_GATE_DRIFT).
+gate_role = "Member"
+
+# ---------------------------------------------------------------- roles (top = highest)
+[[roles]]
+name = "Owner"
+color = "#FF7A45"
+hoist = true
+permissions = ["ADMINISTRATOR"]
+
+[[roles]]
+name = "Maintainer"
+color = "#FF3D7F"
+hoist = true
+mentionable = true
+permissions = ["MANAGE_CHANNELS", "MANAGE_MESSAGES", "MANAGE_WEBHOOKS", "MANAGE_ROLES", "MODERATE_MEMBERS", "KICK_MEMBERS", "VIEW_AUDIT_LOG", "PIN_MESSAGES", "BYPASS_SLOWMODE", "MENTION_EVERYONE", "MOVE_MEMBERS", "MUTE_MEMBERS", "MANAGE_NICKNAMES"]
+
+[[roles]]
+name = "Moderator"
+color = "#C2307D"
+hoist = true
+permissions = ["MANAGE_MESSAGES", "MODERATE_MEMBERS", "KICK_MEMBERS", "VIEW_AUDIT_LOG", "PIN_MESSAGES", "BYPASS_SLOWMODE", "MOVE_MEMBERS", "MUTE_MEMBERS", "MANAGE_NICKNAMES"]
+
+[[roles]]
+name = "Helper"
+color = "#8E6BD1"
+hoist = true
+permissions = []
+note = "Trusted community helper, staff-assigned. No extra permissions."
+
+[[roles]]
+name = "Medusa Bot"
+color = "#6B2A9A"
+hoist = false
+permissions = ["VIEW_CHANNEL", "SEND_MESSAGES", "READ_MESSAGE_HISTORY", "EMBED_LINKS", "ATTACH_FILES", "ADD_REACTIONS", "MANAGE_ROLES", "MANAGE_CHANNELS", "MANAGE_WEBHOOKS", "PIN_MESSAGES"]
+note = "The bot's own role (needed for reaction roles, tickets, counters and messages). Must sit ABOVE the self-assignable roles in the role list."
+
+[[roles]]
+name = "Tester"
+color = "#54CC86"
+hoist = true
+permissions = []
+note = "Hand-picked by Maintainers. NOT self-assignable. Opens #testers channels and pre-release test requests."
+
+[[roles]]
+name = "Member"
+color = "#9AA0B4"
+hoist = false
+permissions = []
+note = "Granted by the bot when someone reacts on the rules message (only when rules_gate = true). Unlocks every non-public category except role-gated channels. Keep the bot role ABOVE it."
+
+[[roles]]
+name = "NVIDIA"
+color = "#76B900"
+self_assignable = true
+permissions = []
+
+[[roles]]
+name = "AMD"
+color = "#ED1C24"
+self_assignable = true
+permissions = []
+
+[[roles]]
+name = "Intel"
+color = "#0071C5"
+self_assignable = true
+permissions = []
+
+[[roles]]
+name = "Windows"
+color = "#4C9BE8"
+self_assignable = true
+permissions = []
+
+[[roles]]
+name = "Linux"
+color = "#E8C34C"
+self_assignable = true
+permissions = []
+
+[[roles]]
+name = "LarpCity"
+color = "#3FA7D6"
+self_assignable = true
+permissions = []
+note = "Uses the LarpCity launcher."
+
+[[roles]]
+name = "VODKA"
+color = "#B8B8D1"
+self_assignable = true
+permissions = []
+note = "Uses the VODKA launcher."
+
+[[roles]]
+name = "Release Pings"
+color = "#F2C14E"
+self_assignable = true
+mentionable = true
+permissions = []
+
+[[roles]]
+name = "News Pings"
+color = "#F79256"
+self_assignable = true
+mentionable = true
+permissions = []
+
+[[roles]]
+name = "@everyone"
+permissions = ["VIEW_CHANNEL", "SEND_MESSAGES", "READ_MESSAGE_HISTORY", "ADD_REACTIONS", "CHANGE_NICKNAME", "CONNECT", "SPEAK", "USE_VAD"]
+note = "View/read/send/react (+ voice basics) only. No attach, embeds, external emoji, mention-everyone or manage: channels re-allow what they need."
+
+# ---------------------------------------------------------------- permission profiles
+# A profile is the allow/deny overwrite a role gets in a channel/category.
+[profiles.members]
+allow = ["VIEW_CHANNEL", "SEND_MESSAGES", "READ_MESSAGE_HISTORY", "ADD_REACTIONS", "EMBED_LINKS"]
+deny  = ["ATTACH_FILES", "MENTION_EVERYONE"]
+
+[profiles.members_files]
+allow = ["VIEW_CHANNEL", "SEND_MESSAGES", "READ_MESSAGE_HISTORY", "ADD_REACTIONS", "EMBED_LINKS", "ATTACH_FILES"]
+deny  = ["MENTION_EVERYONE"]
+
+[profiles.read_only]
+allow = ["VIEW_CHANNEL", "READ_MESSAGE_HISTORY"]
+deny  = ["SEND_MESSAGES", "ADD_REACTIONS", "ATTACH_FILES"]
+
+[profiles.read_only_react]
+allow = ["VIEW_CHANNEL", "READ_MESSAGE_HISTORY", "ADD_REACTIONS"]
+deny  = ["SEND_MESSAGES", "ATTACH_FILES"]
+
+[profiles.hidden]
+allow = []
+deny  = ["VIEW_CHANNEL"]
+
+[profiles.staff]
+allow = ["VIEW_CHANNEL", "SEND_MESSAGES", "READ_MESSAGE_HISTORY", "ADD_REACTIONS", "EMBED_LINKS", "ATTACH_FILES", "MANAGE_MESSAGES", "PIN_MESSAGES", "BYPASS_SLOWMODE"]
+deny  = []
+
+[profiles.bot]
+allow = ["VIEW_CHANNEL", "SEND_MESSAGES", "READ_MESSAGE_HISTORY", "ADD_REACTIONS", "EMBED_LINKS", "ATTACH_FILES"]
+deny  = []
+
+[profiles.stat_voice]
+allow = ["VIEW_CHANNEL"]
+deny  = ["CONNECT", "SPEAK"]
+
+[profiles.voice]
+allow = ["VIEW_CHANNEL", "CONNECT", "SPEAK", "USE_VAD", "STREAM"]
+deny  = []
+
+[profiles.voice_mod]
+allow = ["VIEW_CHANNEL", "CONNECT", "SPEAK", "USE_VAD", "STREAM", "MUTE_MEMBERS", "MOVE_MEMBERS", "PRIORITY_SPEAKER"]
+deny  = []
+
+# Presets: role -> profile. Owner has ADMINISTRATOR and bypasses overwrites.
+[presets]
+public_chat     = { "@everyone" = "members",         "Moderator" = "staff", "Maintainer" = "staff", "Medusa Bot" = "bot" }
+public_files    = { "@everyone" = "members_files",   "Moderator" = "staff", "Maintainer" = "staff", "Medusa Bot" = "bot" }
+read_only       = { "@everyone" = "read_only",       "Moderator" = "staff", "Maintainer" = "staff", "Medusa Bot" = "bot" }
+read_only_react = { "@everyone" = "read_only_react", "Moderator" = "staff", "Maintainer" = "staff", "Medusa Bot" = "bot" }
+maintainer_post = { "@everyone" = "read_only",       "Moderator" = "read_only", "Maintainer" = "staff", "Medusa Bot" = "bot" }
+tester_only     = { "@everyone" = "hidden", "Tester" = "members_files", "Moderator" = "staff", "Maintainer" = "staff", "Medusa Bot" = "bot" }
+staff_only      = { "@everyone" = "hidden", "Moderator" = "staff", "Maintainer" = "staff", "Medusa Bot" = "bot" }
+archive         = { "@everyone" = "read_only", "Moderator" = "read_only", "Maintainer" = "read_only", "Medusa Bot" = "read_only" }
+live_stats      = { "@everyone" = "stat_voice", "Moderator" = "stat_voice", "Maintainer" = "stat_voice", "Medusa Bot" = "voice_mod" }
+voice_public    = { "@everyone" = "voice", "Moderator" = "voice_mod", "Maintainer" = "voice_mod", "Medusa Bot" = "voice_mod" }
+
+# ---------------------------------------------------------------- categories and channels
+# type: text | announcement | voice | forum | media. Channel `access` entries override the category preset per role.
+# `role_gate = "Role"` (or a list of roles) on a category or channel hides it from @everyone and grants the listed
+# roles the profile @everyone would have had (staff and bot entries from the preset stay). Channel role_gate overrides
+# the category one; `role_gate = []` opts out. Role gates apply whether rules_gate is on or off.
+
+[[categories]]
+name = "Start Here"
+emoji = "📌"
+preset = "read_only"
+public = true   # visible to @everyone (not gated)
+
+  [[categories.channels]]
+  name = "welcome"
+  emoji = "👋"
+  type = "text"
+  purpose = "Welcome message and how the server works. Read-only."
+  pinned_message = "welcome"
+
+  [[categories.channels]]
+  name = "onboarding"
+  remove = true   # folded into #welcome
+  emoji = "🧭"
+  type = "text"
+  purpose = "Three steps: role (what you do), team (the GPU you test on), tier (the hardware you bring). Read-only."
+
+  [[categories.channels]]
+  name = "rules"
+  emoji = "📜"
+  type = "text"
+  preset = "read_only_react"
+  purpose = "Read the numbered rules and the Punishments section. Official downloads only from <RELEASES_URL>. Read-only."
+  pinned_message = "rules"
+
+  [[categories.channels]]
+  name = "roles"
+  emoji = "🎭"
+  type = "text"
+  preset = "read_only_react"
+  purpose = "React to get a role, remove the reaction to drop it. Tester is hand-picked."
+  reaction_roles = true
+
+  [[categories.channels]]
+  name = "announcements"
+  emoji = "📣"
+  type = "announcement"
+  preset = "maintainer_post"
+  purpose = "Project news and community announcements. Maintainers only."
+
+  [[categories.channels]]
+  name = "releases"
+  emoji = "🚀"
+  type = "announcement"
+  preset = "maintainer_post"
+  purpose = "New versions, changelog summary, SHA-256 of every release file. Official downloads only from <RELEASES_URL>. Posted by the release webhook."
+  webhook = "releases"
+  pinned_message = "release_guide"
+
+  [[categories.channels]]
+  name = "how-scoring-works"
+  remove = true   # merged into #guides
+  emoji = "🧮"
+  type = "text"
+  purpose = "Read-only summary of the Medusa Bench METHOD: what is measured, validity line, comparability. No hidden weights."
+  pinned_message = "how_scoring"
+
+  [[categories.channels]]
+  name = "file-hashes"
+  remove = true   # SHA-256 goes inside each #releases post
+  emoji = "🔐"
+  type = "text"
+  preset = "maintainer_post"
+  purpose = "SHA-256 of every release file with copy-paste verify commands. Hashes are for verification, not downloads. Posted with each release."
+  pinned_message = "hashes_verify"
+
+  [[categories.channels]]
+  name = "guides-faq"
+  remove = true   # merged into #guides
+  emoji = "📚"
+  type = "text"
+  purpose = "Setup guides, bug-bundle how-to, FAQ. Read-only; edited by Maintainers."
+  pinned_message = "guides_index"
+
+[[categories]]
+name = "Community"
+emoji = "💬"
+preset = "public_chat"
+
+  [[categories.channels]]
+  name = "general"
+  emoji = "💬"
+  type = "text"
+  slowmode_seconds = 3
+  purpose = "Chat. Benchmark and hardware talk welcome. No spoilers."
+
+  [[categories.channels]]
+  name = "off-topic"
+  emoji = "🎲"
+  type = "text"
+  slowmode_seconds = 5
+  purpose = "Anything else, still no spoilers, no piracy."
+
+  [[categories.channels]]
+  name = "help"
+  emoji = "🙋"
+  type = "text"
+  slowmode_seconds = 10
+  purpose = "General setup and run questions. Start with the pinned help line (GPU + VRAM | Driver | Medusa version | Resolution | What went wrong | What I tried). Attach the bug bundle, not screenshots of logs."
+  pinned_message = "help_line"
+
+[[categories]]
+name = "Results"
+emoji = "📊"
+preset = "public_files"
+
+  [[categories.channels]]
+  name = "leaderboard"
+  emoji = "🏆"
+  type = "text"
+  preset = "maintainer_post"
+  purpose = "Read-only leaderboard of validated results, fed by the bot. Maintainers can post too."
+  # The bot keeps the leaderboard message here in step ([site] bridge, or the local results inbox while the site is off).
+
+  [[categories.channels]]
+  name = "guides"
+  emoji = "📚"
+  type = "text"
+  preset = "maintainer_post"
+  purpose = "Read-only: how scoring works (method, validity line, comparability), setup guides, bug-bundle how-to, FAQ, SHA-256 verify commands. Edited by Maintainers."
+  pinned_message = "guides_index"
+
+  [[categories.channels]]
+  name = "share-results"
+  emoji = "📈"
+  type = "text"
+  slowmode_seconds = 30
+  purpose = "Share your .lbshare share file and PNG result card. Add the validity line. Hardware in your nickname: GPU | CPU | RAM. Testing rule is pinned: reports that break it are refused."
+  pinned_message = "testing_rule"
+
+  [[categories.channels]]
+  name = "settings-by-spec"
+  emoji = "⚙️"
+  type = "forum"
+  slowmode_seconds = 60
+  purpose = "Settings that work, by hardware. SEARCH YOUR GPU FIRST: reply to a matching post. Title: GPU / CPU / RAM / resolution / target FPS / OS."
+  tags = ["NVIDIA", "AMD", "Intel Arc", "6 GB", "8 GB", "10-12 GB", "16 GB+", "Laptop", "Handheld", "60 fps+", "30-60 fps", "Best visuals", "Frame gen", "Custom build", "Help", "Working well"]
+  guidelines_template = "settings_by_spec"
+
+  [[categories.channels]]
+  name = "evidence"
+  emoji = "🔬"
+  type = "text"
+  slowmode_seconds = 30
+  purpose = "Evidence for external test labs (e.g. PortWatch Lab): frame-time log plus hardware fingerprint. One line format: launcher + version | GPU | CPU | RAM | profile | RT/FG."
+
+  [[categories.channels]]
+  name = "result-cards"
+  remove = true   # merged into #share-results
+  emoji = "🖼️"
+  type = "media"
+  slowmode_seconds = 60
+  purpose = "Gallery of PNG result cards only. Title: GPU, CPU, resolution, preset."
+
+[[categories]]
+name = "Support"
+emoji = "🛠️"
+preset = "public_files"
+
+  [[categories.channels]]
+  name = "open-a-ticket"
+  emoji = "🎫"
+  type = "text"
+  preset = "read_only_react"
+  purpose = "React to open a private ticket with the staff. No 'hi' or 'test' tickets: abuse earns a timeout."
+  pinned_message = "ticket"
+
+  [[categories.channels]]
+  name = "nvidia"
+  emoji = "🟩"
+  type = "text"
+  slowmode_seconds = 10
+  role_gate = "NVIDIA"   # visible with the NVIDIA role (self-assigned in #roles), staff and bot
+  purpose = "NVIDIA GPU questions: drivers, DLSS, Reflex, frame generation."
+
+  [[categories.channels]]
+  name = "amd"
+  emoji = "🟥"
+  type = "text"
+  slowmode_seconds = 10
+  role_gate = "AMD"      # visible with the AMD role, staff and bot
+  purpose = "AMD GPU questions: drivers, FSR, XeFG/OptiScaler, frame generation."
+
+  [[categories.channels]]
+  name = "intel"
+  emoji = "🟦"
+  type = "text"
+  slowmode_seconds = 10
+  role_gate = "Intel"    # visible with the Intel role, staff and bot
+  purpose = "Intel Arc questions: drivers, XeSS."
+
+  [[categories.channels]]
+  name = "larpcity"
+  emoji = "🏙️"
+  type = "text"
+  slowmode_seconds = 10
+  role_gate = "LarpCity" # visible with the LarpCity role, staff and bot
+  purpose = "Launcher-specific: Medusa Bench with the LarpCity launcher."
+
+  [[categories.channels]]
+  name = "vodka"
+  emoji = "🍸"
+  type = "text"
+  slowmode_seconds = 10
+  role_gate = "VODKA"    # visible with the VODKA role, staff and bot
+  purpose = "Launcher-specific: Medusa Bench with the VODKA launcher."
+
+  [[categories.channels]]
+  name = "compatibility"
+  emoji = "🧩"
+  type = "text"
+  slowmode_seconds = 15
+  purpose = "Compatibility reports: OS, driver, overlay/anti-cheat conflicts, mods and tools. One line per setup."
+
+  [[categories.channels]]
+  name = "help-forum"
+  emoji = "🆘"
+  type = "forum"
+  slowmode_seconds = 60
+  purpose = "Setup help, one post per problem. When fixed, add the Solved tag and post the fix."
+  tags = ["Installation", "Launcher", "Overlay", "Graphics", "Other", "Solved"]
+  moderated_tags = ["Solved"]
+  guidelines_template = "help_post"
+
+  [[categories.channels]]
+  name = "bug-reports"
+  emoji = "🐛"
+  type = "forum"
+  slowmode_seconds = 60
+  purpose = "One post per bug. Title: short issue - GPU - Medusa version. Use the template; attach the bug bundle."
+  tags = ["Crash", "Graphics", "Performance", "Controls", "Wrong result", "Overlay", "Install", "Launcher", "UI", "AMD", "NVIDIA", "Intel", "Other", "Needs info", "Confirmed", "Fixed", "Duplicate"]
+  moderated_tags = ["Needs info", "Confirmed", "Fixed", "Duplicate"]
+  guidelines_template = "bug_report"
+
+[[categories]]
+name = "Development"
+emoji = "🧪"
+preset = "public_chat"
+
+  [[categories.channels]]
+  name = "suggestions"
+  emoji = "💡"
+  type = "forum"
+  slowmode_seconds = 60
+  purpose = "One idea per post: problem, change, who benefits, example."
+  tags = ["Feature", "Scene/Route", "Overlay UI", "Metrics", "Compatibility", "Other", "Planned", "Under review", "Declined", "Implemented"]
+  moderated_tags = ["Planned", "Under review", "Declined", "Implemented"]
+  guidelines_template = "idea"
+
+  [[categories.channels]]
+  name = "testers"
+  emoji = "🔒"
+  type = "text"
+  preset = "tester_only"
+  purpose = "Pre-release builds and test requests. Tester role only. Feedback on those builds only."
+
+  [[categories.channels]]
+  name = "testers-announcements"
+  emoji = "📢"
+  type = "text"
+  preset = "maintainer_post"
+  access = { "@everyone" = "hidden", "Tester" = "read_only" }
+  purpose = "Pre-release build notices for Testers. Read-only."
+
+  [[categories.channels]]
+  name = "tester-log-files-only"
+  emoji = "🗂️"
+  type = "text"
+  preset = "tester_only"
+  slowmode_seconds = 10
+  purpose = "Tester log files and bug bundles ONLY (attach, with build version in the message). Discussion goes in #testers."
+
+  [[categories.channels]]
+  name = "dev-log"
+  emoji = "🧾"
+  type = "text"
+  preset = "maintainer_post"
+  purpose = "Short development updates from the team. Read-only."
+
+[[categories]]
+name = "Media"
+emoji = "🎬"
+preset = "public_files"
+
+  [[categories.channels]]
+  name = "clips-and-trailer"
+  emoji = "🎞️"
+  type = "media"
+  slowmode_seconds = 60
+  purpose = "Benchmark clips, Medusa Bench trailer, overlay captures. NO spoilers: no story, mission or map content."
+
+  [[categories.channels]]
+  name = "screenshots"
+  emoji = "📸"
+  type = "media"
+  slowmode_seconds = 30
+  purpose = "Screenshots of the Medusa Bench UI, overlay and result screens. NO spoilers."
+
+[[categories]]
+name = "Voice"
+emoji = "🔊"
+preset = "voice_public"
+
+  [[categories.channels]]
+  name = "Create Voice Channel"
+  emoji = "➕"
+  type = "voice"
+  purpose = "Join-to-create hub. Temporary rooms are not built yet: until then this is a normal room."
+  join_to_create = true
+
+  [[categories.channels]]
+  name = "Lounge"
+  emoji = "🛋️"
+  type = "voice"
+  purpose = "Hang out."
+
+  [[categories.channels]]
+  name = "Help Room"
+  emoji = "🆘"
+  type = "voice"
+  purpose = "Live setup help. Moderators and Maintainers can move people in."
+
+[[categories]]
+name = "Live Stats"
+emoji = "📡"
+preset = "live_stats"
+note = "Counter channels: nobody can join; while the bot runs it renames them (e.g. 'Members: 123', 'Results: 456') every stats_interval_seconds (at least 10 minutes) when the number changes. Until then they show the placeholder names."
+
+  [[categories.channels]]
+  name = "Members: 0"
+  emoji = "👥"
+  type = "voice"
+  purpose = "Live member counter, renamed by the bot."
+  live_stat = "members"
+
+  [[categories.channels]]
+  name = "Results: 0"
+  emoji = "📈"
+  type = "voice"
+  purpose = "Live count of validated results shared, renamed by the bot."
+  live_stat = "results"
+
+[[categories]]
+name = "Staff"
+emoji = "🛡️"
+preset = "staff_only"
+
+  [[categories.channels]]
+  name = "staff-chat"
+  emoji = "🗨️"
+  type = "text"
+  purpose = "Staff discussion. Ladder: Owner, Maintainer, Moderator, Helper, Tester. Decisions are final once announced."
+  pinned_message = "staff_ladder"
+
+  [[categories.channels]]
+  name = "mod-log"
+  emoji = "📋"
+  type = "text"
+  purpose = "Moderation actions and notes. Never paste tokens or personal data."
+
+  [[categories.channels]]
+  name = "release-prep"
+  emoji = "🧰"
+  type = "text"
+  purpose = "Release checklist coordination and announcement drafts. Staff release template is pinned."
+  pinned_message = "release_template"
+
+  [[categories.channels]]
+  name = "bot-log"
+  emoji = "🤖"
+  type = "text"
+  purpose = "Bot status and apply-script results."
+
+[[categories]]
+name = "Archive"
+emoji = "🗃️"
+preset = "archive"
+role_gate = ["Moderator", "Maintainer"]   # staff read-only; hidden from regular members
+
+  [[categories.channels]]
+  name = "archive-start"
+  emoji = "🗄️"
+  type = "text"
+  purpose = "Read-only. Old channels are moved here instead of deleted."
+
+# ---------------------------------------------------------------- reaction roles
+# One message in #roles; apply posts it and seeds the reactions. The bot's gateway client
+# grants the role when a reaction is added and removes it when the reaction is removed; see community/README.md.
+[reaction_roles]
+channel = "roles"
+intro = "**Pick your roles.** React to get a role, remove your reaction to drop it. **Tester** is hand-picked by the team and cannot be self-assigned."
+note = "GPU and launcher support channels appear after you pick the matching role."
+
+  [[reaction_roles.groups]]
+  title = "Pings"
+  entries = [
+    { emoji = "🚀", role = "Release Pings", blurb = "new version released" },
+    { emoji = "📣", role = "News Pings",    blurb = "project news and announcements" },
+  ]
+
+  [[reaction_roles.groups]]
+  title = "Your OS"
+  entries = [
+    { emoji = "🪟", role = "Windows", blurb = "Windows" },
+    { emoji = "🐧", role = "Linux",   blurb = "Linux" },
+  ]
+
+  [[reaction_roles.groups]]
+  title = "Your GPU"
+  entries = [
+    { emoji = "🟩", role = "NVIDIA", blurb = "NVIDIA" },
+    { emoji = "🟥", role = "AMD",    blurb = "AMD" },
+    { emoji = "🟦", role = "Intel",  blurb = "Intel" },
+  ]
+
+  [[reaction_roles.groups]]
+  title = "Your launcher"
+  entries = [
+    { emoji = "🏙️", role = "LarpCity", blurb = "LarpCity" },
+    { emoji = "🍸", role = "VODKA",    blurb = "VODKA" },
+  ]
+
+# ---------------------------------------------------------------- rules gate (bot)
+# The bot finds the rules message in this channel (by its first line), adds the emoji itself, and grants `role`
+# to anyone who reacts. Un-reacting does NOT remove the role.
+# `rules_gate` is the master switch. false (default): sync keeps every non-staff category visible to @everyone (no Member
+# needed) and the bot does not gate, unless the live permissions still hide member categories (then it keeps granting the
+# role and logs MB_GATE_DRIFT until `sync --execute` has opened them). true: non-public categories are hidden from
+# @everyone and shown to `gate_role`.
+# Channel/category `role_gate` visibility is separate and applies in both states.
+[rules_gate]
+rules_gate = false
+channel = "rules"
+message = "rules"
+emoji = "✅"
+role = "Member"
+
+# ---------------------------------------------------------------- tickets (bot)
+# React with the emoji on the ticket message (or type !ticket) -> private channel for opener + staff roles.
+# !close (opener or staff) locks it; it is deleted `delete_after_hours` later. One open ticket per user.
+[tickets]
+channel = "open-a-ticket"
+message = "ticket"
+emoji = "🎫"
+log_channel = "mod-log"
+staff_roles = ["Owner", "Maintainer", "Moderator", "Helper"]
+deny_roles = ["Member"]   # explicit VIEW deny so the Support category's Member access never leaks ticket channels
+cooldown_seconds = 300
+delete_after_hours = 24
+template = """Hi {mention}, this is your private ticket. Only you and staff (Owner, Maintainer, Moderator, Helper) can see it.
+Say what you need (privacy problem, member report, appeal). Staff will answer here.
+
+{staff}
+
+Type `!close` when done: the channel is locked and deleted after 24 hours."""
+
+# ---------------------------------------------------------------- bot behaviour (medusa_bot.py)
+[bot]
+stats_interval_seconds = 600   # re-read member/results counts (min 600); each counter is renamed at most once per 10 min, only when it changed
+welcome_on_join = false        # post a short welcome in `welcome_channel` when someone joins
+welcome_channel = "welcome"
+welcome_text = "Welcome {mention}! Read {rules}, then pick your roles in {roles}."
+
+# ---------------------------------------------------------------- results (bot)
+# #share-results / #leaderboard posting. inbox_dir: drop result JSON files here for manual posting (relative to bot_state.json).
+[results]
+leaderboard_channel = "leaderboard"
+share_channel = "share-results"
+inbox_dir = "results_inbox"
+inbox_poll_seconds = 15
+
+# ---------------------------------------------------------------- forum automation (bot)
+[forums.bug_reports]
+channel = "bug-reports"
+needs_info_tag = "Needs info"
+close_after_days = 7
+
+[forums.settings_by_spec]
+channel = "settings-by-spec"
+auto_tag = true
+
+[forums.help_forum]
+channel = "help-forum"
+solved_tag = "Solved"
+
+# ---------------------------------------------------------------- results site bridge (bot)
+# Off while base_url is empty. When set, the bot polls GET {base_url}/api/v1/bot/events every poll_seconds,
+# posts accepted results to #share-results, refreshes #leaderboard, reads the Results counter from /api/v1/stats
+# and answers the site-backed !mb commands. The bot token is read ONLY from the env var named by token_env
+# (the site stores its SHA-256 as BOT_TOKEN_SHA256). It is never written to a file or a log.
+[site]
+base_url = ""                  # deployed Worker URL (fill <SITE_URL> at migration); empty = site features off
+poll_seconds = 30
+token_env = "MBENCH_BOT_TOKEN"
+min_n = 1                      # must match the site's MIN_N_PUBLIC (only used for wording)
+backfill = false               # false: on first start, skip events already on the site instead of posting history
+leaderboard_query = ""         # fixed #leaderboard group, e.g. "pack_id=v02&preset=series-x&frame_gen=0"; empty = group of the latest change
+
+# ---------------------------------------------------------------- message texts
+[messages.welcome]
+channel = "welcome"
+text = """
+**Welcome to Medusa Bench.**
+
+Medusa Bench is an automated GTA VI PC benchmark. This server is for help, sharing results, and development.
+
+1. Read #rules (no spoilers, no game files, no piracy).
+2. Pick your roles in #roles: pings, OS, GPU vendor, launcher.
+3. Put your rig in your nickname: `GPU | CPU | RAM`, for example `9070 XT | 9800X3D | 32GB`.
+4. Need help? Use the channel for your GPU vendor or launcher under Support, and attach the bug bundle (see #guides).
+5. Found a bug? Open a post in #bug-reports using the template.
+6. Share results in #share-results with your `.lbshare` file and PNG card.
+
+Site: <SITE_URL> · Downloads: <RELEASES_URL>
+Invite: <FLUXER_INVITE_URL>
+"""
+
+[messages.rules]
+channel = "rules"
+text = """
+**Rules**
+
+1. **No spoilers.** No story, mission, character or map details, in text, images, clips or filenames. Benchmark data and settings only. Do not post it at all.
+2. **No game files or saves.** No game executables, assets, extracted data, keys or save files. Not even in DMs from this server.
+3. **No piracy.** No links to cracked copies, no help with cracks or key bypasses. Removed on sight and timed out.
+4. **Privacy.** Do not post your real name, address, serial numbers, account names or full file paths. Check your bug bundle before posting; moderators remove bundles with personal data and ask for a fresh one. Medusa Bench collects nothing without your action.
+5. **No leaks or leak links.** No links to leaked builds, datamines or leaker sites.
+6. **Be decent.** No harassment, hate or personal attacks. Disagree about results, not people.
+7. **Results are honest.** Post unedited result cards from validated runs. State the validity line and your settings. No fabricated results, no edited screenshots.
+8. **No unsafe files.** No `.exe`, `.dll`, `.bat`, `.msi` or archives with executables, from anyone except staff. Share files are `.lbshare`/`.json`/PNG only.
+9. **Use the right channel.** One bug per post; GPU or launcher issues go to their Support channel.
+10. **No ads, no invites to other servers, no mass pings.**
+
+Also: follow the Fluxer community guidelines, stay on topic, do not play moderator (report to staff instead).
+
+**Punishments.** Harsher on repeat offences: warning, 24 h timeout, ban. Serious offences (game files, piracy, malware, attacks on the server or bots) skip straight to a ban.
+
+**Notice.** Staff act at their discretion and their decisions are final.
+
+**Official downloads only** from <RELEASES_URL>. Copied builds can carry malware: never run a build posted anywhere else.
+"""
+
+[messages.guides_index]
+channel = "guides"
+fold = ["how_scoring", "hashes_verify"]   # `sync --post` appends these messages' text to the #guides message
+text = """
+**Guides and FAQ**
+
+- Getting started and first run: <SITE_URL> · <PUBLIC_REPO_URL>
+- How scoring works (below) and the full METHOD document: <PUBLIC_REPO_URL>/blob/main/docs/METHOD.md
+- How to create and review a bug bundle (Create bug bundle in the launcher)
+- Reading your result card and the validity line
+- Frame generation and upscaler notes per GPU vendor
+- Launcher notes: LarpCity, VODKA. More on <SITE_URL>.
+"""
+
+[messages.how_scoring]
+# folded into guides_index (shown in #guides)
+text = """
+**How scoring works (summary)**
+
+- A Medusa Bench run is a fixed, repeatable route; the score comes from measured frame times, not opinions.
+- Every result carries a **validity line**: whether the run met the method (fixed settings, no overlay interference, thermals, complete route). Invalid runs are shown but not ranked.
+- Results are only comparable within the same **comparability class**: same preset, resolution, upscaler and frame-generation setting. Frame generation is reported separately and never mixed into the non-FG score.
+- Reference test preset for outside labs: 1440p upscaled to 4K, frame generation OFF.
+- The `.lbshare` file contains hardware fingerprint, settings and frame-time summary. It contains no personal data and no game content.
+- If this summary and the METHOD disagree, the METHOD wins.
+"""
+
+[messages.settings_by_spec]
+template = """
+**Search your GPU first.** If a post already matches your hardware, reply there instead of opening a new one.
+
+New post title: `GPU | CPU | RAM | resolution | preset`.
+- Medusa Bench version and launcher:
+- Upscaler / frame generation setting:
+- Average and 1% low fps, or attach the `.lbshare` share file or PNG card:
+- What works well, what does not:
+
+Pick tags: GPU vendor, VRAM class, fps band, laptop/handheld, frame gen. No spoilers.
+"""
+
+[messages.bug_report]
+template = """
+**Before posting:** search the existing posts. One bug per post. No spoilers.
+
+**Title:** `short issue - GPU - Medusa version`, e.g. `Crash at preset load - 9070 XT - 0.1.0`.
+
+**Template (copy this):**
+- Medusa Bench version:
+- Launcher (LarpCity / VODKA / other) and its version:
+- OS and build:
+- GPU and driver version:
+- CPU / RAM:
+- What you expected:
+- What happened:
+- Steps to reproduce (every time / sometimes / once):
+- **Bug bundle attached?** In the app: Create bug bundle, review it, attach the file. Bundles with personal paths or names are removed.
+
+**Required:** the Medusa Bench version AND the bug bundle. Posts without both are tagged Needs info and closed after 7 days.
+
+Do not paste tokens, serial numbers, or screenshots of logs: attach the bundle instead.
+"""
+
+[messages.help_post]
+template = """
+**One problem per post.** Title: `short problem - GPU - Medusa version`. When fixed, add the **Solved** tag and post the fix so others can find it.
+
+Use the help line: `GPU + VRAM | Driver | Medusa version | Resolution | What went wrong | What I tried`
+(the launcher's **Copy report info** button fills the first four parts).
+"""
+
+[messages.release_template]
+channel = "release-prep"
+text = """
+**Release post template (staff)**
+
+`Medusa Bench vX.Y.Z - <headline>`
+Status line: `stable`, `rc` or `test`. For normal use stay on the last stable version.
+
+**New** / **Changed** / **Fixes**: at most three bullets in total.
+**Known issues**
+
+**Download:** <RELEASES_URL>/tag/vX.Y.Z
+**SHA-256:** one line per file, directly under the download.
+**Changelog:** <CHANGELOG_URL>
+
+Official downloads only from <RELEASES_URL>. Not affiliated with Rockstar Games, Take-Two or any launcher project.
+"""
+
+[messages.release_guide]
+channel = "releases"
+text = """
+**Releases**
+
+New versions are posted here with a short changelog, the download link and the SHA-256 of every release file. Official downloads only from <RELEASES_URL>.
+
+Full changelog: <CHANGELOG_URL>. Questions: #help. Bugs: #bug-reports.
+"""
+
+[messages.hashes_verify]
+# folded into guides_index (shown in #guides)
+text = """
+**Verify your download.** Hashes are for verification, not downloads. Replace the file name and paste the hash from the release post:
+```
+(Get-FileHash MedusaBench.zip -Algorithm SHA256).Hash -eq "<hash from the post>"
+```
+`True` means the file matches. Anything else: delete it and download again from <RELEASES_URL> only.
+"""
+
+[messages.testing_rule]
+channel = "share-results"
+text = """
+**Testing rule (reports that break it are refused)**
+
+> **Important:** fixed output resolution and a fixed upscaler preset. State both.
+> **Warning:** frame generation OFF, or always declare it. It is never mixed into the non-FG score.
+> **Note:** ray tracing state declared. Run settings are recorded by Medusa Bench itself; do not retype them.
+
+Post the .lbshare share file or the PNG result card with the validity line. Do not edit cards. Official downloads only from <RELEASES_URL>.
+"""
+
+[messages.help_line]
+channel = "help"
+text = """
+**Ask like this (copy and fill in):**
+`GPU + VRAM | Driver | Medusa version | Resolution | What went wrong | What I tried`
+
+In the launcher, press **Copy report info**: it fills the first four parts. Attach the bug bundle, not screenshots of logs.
+Site and guides: <SITE_URL> · <PUBLIC_REPO_URL>
+"""
+
+[messages.ticket]
+channel = "open-a-ticket"
+text = """
+**React to open a private ticket with the staff.**
+
+Use it for things that cannot be public: privacy problems, a report about a member, a moderation appeal. No "hi" or "test" tickets: abuse of tickets earns a timeout. Support questions belong in #help.
+"""
+
+[messages.staff_ladder]
+channel = "staff-chat"
+text = """
+**Staff ladder**
+
+Owner > Maintainer > Moderator > Helper > Tester.
+- Owner: server and project.
+- Maintainer: releases, roles, webhooks.
+- Moderator: messages, timeouts, kicks.
+- Helper: answers support (no permissions beyond members).
+- Tester: hand-picked, access to pre-release channels.
+
+Escalate to the next rung rather than overruling a colleague. Never paste tokens or personal data.
+"""
+
+[messages.idea]
+template = """
+**One idea per post.** Start with the problem you have, then the idea, then who else would benefit.
+- Problem:
+- Idea:
+- Alternatives you considered:
+- Anything related (scene, overlay, `.lbshare` share file, launcher):
+
+No spoilers. Maintainers tag ideas Planned / Under review / Declined / Implemented.
+"""
+
+# ---------------------------------------------------------------- moderation and auto-mod
+# Fluxer auto-mod rules are not confirmed in the API docs: these are manual / bot-handler rules.
+[moderation]
+notes = [
+  "Slow-mode values per channel (seconds, 0-21600); Moderator, Maintainer and Owner bypass it (BYPASS_SLOWMODE).",
+  "Auto-mod (bot handler or manual): delete messages matching spoiler keyword lists and leak-site domains; list lives with the staff, not in git.",
+  "Auto-mod: delete any attachment ending .exe .dll .bat .cmd .msi .scr .ps1 .jar .zip .7z .rar unless the author is staff (Moderator/Maintainer/Owner).",
+  "Attachments are only allowed in Results, Support, Media and #testers; everywhere else ATTACH_FILES is denied by permission.",
+  "Delete and warn for spoilers; repeat offences get a 24 h timeout, then a ban.",
+  "No links to cracked game copies or piracy help. Remove and timeout.",
+  "Bug bundles are checked by the privacy scanner before posting; remove anything with personal paths or names.",
+  "No @everyone pings except Maintainer for release notices; release pings use the Release Pings role.",
+  "Staff accounts must have 2FA before any elevated permission is granted (Fluxer also requires 2FA for channel/role changes through the API).",
+  "Bug-report posts must contain a version and a bundle attachment: forum posts cannot be validated by permissions, so a bot/moderator tags Needs info when missing.",
+  "Live Stats voice channels cannot be joined (CONNECT denied); the bot renames them.",
+  "Tester is granted by Maintainers by hand; remove on request or inactivity.",
+  "Vendor/launcher support channels (#nvidia, #amd, #intel, #larpcity, #vodka) and the archive are role-gated: hidden from @everyone and visible to the matching role, staff and bot. Tester channels stay Tester-only; staff channels stay staff-only.",
+]

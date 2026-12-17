@@ -1,0 +1,23 @@
+# R21 drive pack anchors. base-01-r1 and str-02-r1 are copied verbatim from packs/v01/anchors.toml
+# (both reached in the 2026-12-13 live run). Every other anchor is UNSCOUTED (see its comment).
+# Never log or print these values.
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.200, 7141.200, 162.200]
+heading_deg = 177.0
+region_class = "inland-vista"
+
+# cp-start: the player start on the road, path m 4285 of the recording. UNSCOUTED: on the VIrage fast-drive recording (road), z = recorded z - 10 m + 1 m; approve with screenshots.
+[[anchor]]
+id = "cp-start"
+pos = [-1469.241, -1743.267, 14.623]
+heading_deg = 351.0
+region_class = "city-coast"
+
+# car-c1: the spawn point 15 m ahead along the road. UNSCOUTED: on the VIrage fast-drive recording (road), z = recorded z - 10 m + 1 m; approve with screenshots.
+[[anchor]]
+id = "car-c1"
+pos = [-1466.895, -1728.453, 14.536]
+heading_deg = 349.2
+region_class = "city-coast"

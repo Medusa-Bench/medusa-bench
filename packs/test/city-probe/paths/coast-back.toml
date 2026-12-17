@@ -1,0 +1,60 @@
+# R21 S6 route candidate 1 (fallback): backward along the recording, away from the core (0.6 km).
+# UNSCOUTED: derived from the VIrage fast-drive recording (research/src/VIrage-bench__VIrage/
+# tracks/zones/fast-drive.toml, MIT; the game drove this road itself, the camera was recorded
+# 10 m above it): one point every 50 m along the recording, z = recorded z - 10 m + 1 m.
+# Needs screenshots at the start and mid-route before it is trusted. Never log or print these values.
+kind = "route"
+bucket = "all"
+repeat = 1
+
+[[point]]
+pos = [-1472.333, -1768.074, 14.703]
+speed_mps = 14.0
+
+[[point]]
+pos = [-1475.610, -1817.955, 14.546]
+speed_mps = 14.0
+
+[[point]]
+pos = [-1476.460, -1867.947, 13.820]
+speed_mps = 14.0
+
+[[point]]
+pos = [-1476.935, -1917.944, 13.028]
+speed_mps = 14.0
+
+[[point]]
+pos = [-1477.881, -1967.935, 12.759]
+speed_mps = 14.0
+
+[[point]]
+pos = [-1478.948, -2017.924, 12.778]
+speed_mps = 14.0
+
+[[point]]
+pos = [-1479.836, -2067.916, 13.117]
+speed_mps = 14.0
+
+[[point]]
+pos = [-1481.035, -2117.901, 14.189]
+speed_mps = 14.0
+
+[[point]]
+pos = [-1483.458, -2167.837, 15.766]
+speed_mps = 14.0
+
+[[point]]
+pos = [-1490.335, -2217.331, 16.908]
+speed_mps = 14.0
+
+[[point]]
+pos = [-1502.852, -2265.716, 16.711]
+speed_mps = 14.0
+
+[[point]]
+pos = [-1518.869, -2313.077, 15.310]
+speed_mps = 14.0
+
+[[point]]
+pos = [-1535.819, -2360.117, 13.733]
+speed_mps = 14.0

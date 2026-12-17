@@ -1,0 +1,12 @@
+# V1-0 A7: one provenance line per grammar fixture in tests/corpus (read by explicit name).
+# Format: <fixture> | format-string | <owner>/<repo>@<commit> <path>:<line>[; <path>:<line>...] | <licence>
+#     or: <fixture> | public-excerpt | <https URL> | <licence>
+# The fixtures are synthetic lines written to these format strings (numbers invented, no real log).
+assembly.txt | format-string | larpcity-xyz/larp@491a9eb2 crates/larp-gpu/src/host.rs:14835; crates/larp-gpu/src/host.rs:15163; crates/larp-gpu/src/host.rs:2264 | GPL-3.0
+canonical_window.txt | format-string | larpcity-xyz/larp@491a9eb2 crates/larp-gpu/src/host.rs:14835; crates/larp-gpu/src/host.rs:15163; crates/larp-gpu/src/host.rs:2264 | GPL-3.0
+crlf_ansi.txt | format-string | larpcity-xyz/larp@491a9eb2 crates/larp-gpu/src/host.rs:15163; crates/larp-gpu/src/pipeline/make.rs:1269 | GPL-3.0
+misc.txt | format-string | Slaktarn700/SlaktarnVI@d9fe8b1 crates/larp-gpu/src/frame.rs:73; crates/larp-hle/src/modules/dstorage/store.rs:350 | GPL-3.0
+optiscaler.txt | format-string | optiscaler/OptiScaler@37171d1 OptiScaler/dllmain.cpp:1813; OptiScaler/framegen/IFGFeature.cpp:17 | GPL-3.0
+pipeline.txt | format-string | larpcity-xyz/larp@491a9eb2 crates/larp-gpu/src/pipeline/manifest.rs:210; crates/larp-gpu/src/pipeline/make.rs:1269; crates/larp-gpu/src/pipeline/make.rs:2031 | GPL-3.0
+sessionwatch.txt | format-string | ka1qux/clancy-larp@d2a26a9 crates/clancy-gpu/src/sessionwatch.rs:275; crates/clancy-gpu/src/sessionwatch.rs:316 | GPL-3.0
+victory.txt | format-string | ByBogdy/victory-bogdy@2c60dc6 runtime/crates/victory-gpu/src/host.rs:8841 | GPL-3.0

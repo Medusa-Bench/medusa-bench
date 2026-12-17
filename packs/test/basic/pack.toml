@@ -1,0 +1,59 @@
+schema = "lbench-scenepack/1"
+
+[pack]
+id = "basic"
+version = "1.0.0"
+title = "Synthetic pack with gate, controlled and spectacle scenes"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "explosion", "spawn-ped"]
+order = ["base-01", "ent-01", "fx-01", "base-01"]
+anchor_scene = "base-01"
+warmup = "pass"
+
+[[scene]]
+id = "base-01"
+title = "Anchor, static camera"
+class = "gate"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "a01"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear" }
+camera = { type = "static", path = "paths/cam-a.toml" }
+timeline = { settle_min_s = 10, settle_max_s = 20, window_s = 30, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "ent-01"
+title = "Two frozen spawns"
+class = "controlled"
+tags = ["crowd", "entities-static"]
+bottleneck_hint = "cpu"
+anchor = "a02"
+requires = { backend = ["spawn-ped"] }
+setup = { time = "09:15" }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 5, settle_max_s = 10, window_s = 40, warm = true }
+measure = { primary = "rendered_fps" }
+events = [
+  { at_frame = 0, action = "spawn-ped", at = "a02", model = "ped-a" },
+  { at_frame = 720, action = "spawn-ped", at = "a02", model = "ped-b" },
+]
+
+[[scene]]
+id = "fx-01"
+title = "Four explosions"
+class = "spectacle"
+tags = ["explosions", "particles"]
+bottleneck_hint = "mixed"
+anchor = "a02"
+requires = { backend = ["explosion"] }
+setup = { time = "14:00" }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 5, settle_max_s = 10, window_s = 45, warm = true }
+measure = { primary = "rendered_fps" }
+# MO-4: legacy explosion events are replaced by the scene fx block (FX_RULE).
+events = [
+  { at_frame = 100, action = "clear-area", at = "a02", radius_m = 50.0 },
+]

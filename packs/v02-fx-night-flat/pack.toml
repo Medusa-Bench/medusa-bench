@@ -1,0 +1,33 @@
+schema = "lbench-scenepack/1"
+
+# v0.2 night flat wide explosions and fire (opt-in: `--probe vs-fx --fx`).
+# Night clone of the packs/v01-fx wide fx scene: the 14 m high static camera path cam-fx and the
+# port-industrial anchor fx-01-r2 with the event ring fx-p1..fx-p3 and fire point fx-f1 are copied
+# verbatim from packs/v01-fx. The wide, high camera sees the whole ring (every point 66..86 m from
+# the camera and 65..85 m from the carrier, so no pushback and no local rise occludes the blasts),
+# with one fire point and 8 explosions 5 s apart. Sterile, clear_area 150, wanted 0; compiles only
+# under `--probe vs-fx` with `--fx` and stays last/separate.
+[pack]
+id = "v02-fx-night-flat"
+version = "0.1.0"
+title = "Benchmark v0.2 night: flat wide explosions and fire"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "explosion", "fire"]
+order = ["fx-port"]
+warmup = "none"
+fx_opt_in = true
+
+[[scene]]
+id = "fx-port"
+title = "Open industrial ground, wide night explosions and fire"
+class = "probe"
+tags = ["night", "local-lights", "explosions", "fire", "particles", "smoke"]
+bottleneck_hint = "mixed"
+anchor = "fx-01-r2"
+requires = { backend = ["teleport", "clock", "weather", "explosion", "fire"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-fx.toml" }
+timeline = { settle_min_s = 10, settle_max_s = 45, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+fx = { kind = "both", start_s = 3, rate_s = 5, max_events = 8, points = ["fx-p1", "fx-p2", "fx-p3"], tags = ["grenade", "car", "bullet"], fire_points = ["fx-f1"] }

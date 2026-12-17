@@ -1,0 +1,20 @@
+[package]
+name = "mbench-detect"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mbench-core = { version = "0.1.0", path = "../mbench-core" }
+# V1-0: the compiled-in runtime profile (larp-specific names).
+mbench-runtime = { version = "0.1.0", path = "../mbench-runtime" }
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_System_Environment", "Win32_System_WindowsProgramming", "Win32_System_Performance", "Win32_System_IO"] }
+
+[dev-dependencies]
+mbench-testkit = { path = "../mbench-testkit" }
+tempfile = "3.27.0"

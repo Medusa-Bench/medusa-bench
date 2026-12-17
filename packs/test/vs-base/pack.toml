@@ -1,0 +1,30 @@
+schema = "lbench-scenepack/1"
+
+# V1-5b.VS vertical-slice pack: one real anchor scene (R15 base-01 rank 1), a static
+# script camera 3 m above the anchor facing its heading, a 60 s settle and a 60 s window.
+# The compiler needs 2..64 order positions: the one scene runs twice (two windows).
+# Compiles under the VsBase probe step only (`--probe vs-base`). Real coordinates live in
+# anchors.toml and paths/cam-base-01.toml only; never log or print them.
+[pack]
+id = "vs-base"
+version = "1.0.0"
+title = "V1-5b.VS vertical slice, one inland vista"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather"]
+order = ["base-01", "base-01"]
+anchor_scene = "base-01"
+warmup = "none"
+
+[[scene]]
+id = "base-01"
+title = "Inland vista, static script camera, clear midday"
+class = "probe"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0 }
+camera = { type = "static", path = "paths/cam-base-01.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

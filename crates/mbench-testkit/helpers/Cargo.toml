@@ -1,0 +1,16 @@
+[package]
+name = "mbench-testkit-helpers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# S5b/S5c test helper executables (spawn probe, sleeper, fake PresentMon,
+# R5-3 present-probe). Test
+# artifacts only: built on demand by `mbench_testkit::helper_exe` into their
+# own target dir, never a dependency of mbench.exe.
+
+[dependencies]
+mbench-testkit = { path = ".." }
+serde_json = "1.0.157"
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader"] }

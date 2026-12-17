@@ -1,0 +1,20 @@
+# v0.2 skyline night anchors: base-01-r1, city-01-r2 and city-01-r1 are copied verbatim
+# from packs/v01/anchors.toml. Never log or print these values.
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.2, 7141.2, 162.2]
+heading_deg = 177.0
+region_class = "inland-vista"
+
+[[anchor]]
+id = "city-01-r2"
+pos = [-400.0, 0.0, 4.1]
+heading_deg = 0.0
+region_class = "city-core"
+
+[[anchor]]
+id = "city-01-r1"
+pos = [-765.245, -810.482, 3.82]
+heading_deg = 349.4
+region_class = "city-core"

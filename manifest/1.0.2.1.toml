@@ -1,0 +1,1327 @@
+# Per-build native manifest (PLAN-V1 V1-3 §2, SECV13-1/-13). The ONLY source
+# of native ids for game build 1.0.2.1. Packs never carry ids: the compiler
+# maps closed pack actions to the entries below.
+#
+# Proof levels (SECV13-1):
+#   in_game    shown to work in game by one of OUR launch steps or a cited
+#              [code]/[doc] record; needs a non-empty proof_source.
+#   table_only id exists in both native tables (R11 §5.1) but is unproven in
+#              game by us; usable only in a `probe` scene under ProbeMode::On.
+#   disputed   never encodable; left out of the executable table and the C
+#              header; kept here for the record with its reason.
+# Raising an entry to in_game is a reviewed manifest edit (no verb changes
+# this file). Initial in_game set: EMPTY (fail closed; see V1-3 report).
+#
+# Arg shapes (SECV1-4): i32 LO HI | f32 LO HI (finite) | bool | enum LIST |
+# model LIST | handle KIND (Director-owned) | buffer KIND (Director-owned).
+# V1-5b.1 (D1): entity KIND (2 Director-owned cells, lo then hi; both plan
+# cells zero; only for a [[handle]] with cells = 2) | v3 DOMAIN (one value in
+# 2 cells: x bits | y bits << 32, then z bits with bytes 4..8 zero; DOMAIN is
+# world, rot or (V1-8) vel, compiled in; rotkey is the key-only path domain)
+# | rad (one f32 in [-2pi, 2pi]). `handle KIND` is
+# only for a [[handle]] with cells = 1. Args are counted in CELLS wherever a
+# count sets the layout (K, MAX_ARGS, nargs). Every row's cell layout matches
+# the pinned ViceHook native_table.inc (parity test crates/lbench/tests/
+# v15b1.rs). `returns` (optional on a [[native]], default none): none | i32 |
+# bool | v3 | handle KIND | entity KIND.
+#
+# V1-4 (SECV14-2): `[[director_native]]` lists every native the Director
+# calls on its own (never from a plan record), and every enum/model list
+# value carries the exact `key` passed to the game, each with its proof.
+# Both are in `lbench-manifest-table/1`, so `manifest_hash` covers them.
+# A director_native whose proof is not in_game runs only inside a probe
+# step whose compiled-in set names it (SECV14-5); else PROOF_TOO_LOW.
+
+schema = "lbench-manifest/1"
+
+[game_build]
+version = "1.0.2.1"
+pe_timestamp = 1794606036
+source = "R11 §4: 1.0.2.1 = PE timestamp 1794606036 = 0x6AF783D4 [doc]"
+
+[[native]]
+action = "teleport"
+name = "SET_ENTITY_COORDS"
+id = "0xF9F5FD94F97BC258"
+args = ["entity player", "v3 world", "bool", "bool", "bool", "bool", "f32 -1 0"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Teleport: place (SHVI verified-medium; 9 cells); V1-5b.1: pinned VH native_table.inc:968 evbbbbf [code]"
+
+[[native]]
+action = "clock"
+name = "SET_CLOCK_TIME"
+id = "0x04D21127C5AD3A60"
+args = ["i32 0 23", "i32 0 59", "i32 0 59", "bool"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Time (SHVI verified-high; 4 cells) [data]"
+
+[[native]]
+action = "wanted_max"
+name = "SET_MAX_WANTED_LEVEL"
+id = "0x11DC91E6D75B42D3"
+args = ["i32 0 5"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Wanted (SHVI verified-high; 1 cell) [data]"
+
+[[native]]
+action = "weather"
+name = "SET_WEATHER_TYPE"
+id = "0x01F6A4A5A6E8B0E5"
+args = ["enum weather", "bool", "bool", "bool", "f32 0 0", "bool", "bool"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Weather (SHVI verified-high; 7 cells); V1-5b.1: pinned VH native_table.inc:1235 hbbbfbb [code]"
+
+[[native]]
+action = "clear_area"
+name = "CLEAR_AREA"
+id = "0x15882A4EC477D569"
+args = ["v3 world", "f32 0 500", "i32 0 0"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Clear area (corroborated; 4 cells); V1-5b.1: pinned VH native_table.inc:57 vfi [code]"
+
+[[native]]
+action = "density_peds"
+name = "SET_PED_DENSITY_MULTIPLIER_THIS_FRAME"
+id = "0x20E10293D13ADD21"
+args = ["f32 0 3"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Traffic / crowd density (inferred-medium; 1 cell; every frame) [data]; MO-3 SECMO3-9: f32 0 3, unclamped per R19 A.5 / VISE ped-spawning-population-1.0.2.1.md:36 [doc]"
+
+[[native]]
+action = "density_vehicles"
+name = "SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME"
+id = "0x03D84ECC9F9C8B14"
+args = ["f32 0 3"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Traffic / crowd density (corroborated; 1 cell; every frame) [data]; MO-3 SECMO3-9: f32 0 3 (above 1.0 only with density_cap, VISE ped-spawning-population-1.0.2.1.md:34) [doc]"
+
+[[native]]
+action = "cam_create"
+name = "CREATE_CAMERA"
+id = "0x15B993B9A8320786"
+args = ["enum cam_type", "bool"]
+returns = "i32"
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Camera create (corroborated; 2 cells; owner-only) [data]"
+
+[[native]]
+action = "cam_coord"
+name = "SET_CAM_COORD"
+id = "0x611B6219061182BE"
+args = ["handle camera", "v3 world", "bool"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Camera move (corroborated; 4 cells); V1-5b.1: pinned VH native_table.inc:914 ivb [code]"
+
+[[native]]
+action = "cam_rot"
+name = "SET_CAM_ROT"
+id = "0xF52878E69C20597E"
+args = ["handle camera", "v3 rot", "i32 0 2", "bool"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Camera move (corroborated; 5 cells); V1-5b.1: pinned VH native_table.inc:920 ivib, radians [code]"
+
+[[native]]
+action = "cam_fov"
+name = "SET_CAM_FOV"
+id = "0x77262BD6D89991A6"
+args = ["handle camera", "f32 5 130"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Camera move (corroborated; 2 cells) [data]"
+
+[[native]]
+action = "render_cams"
+name = "RENDER_SCRIPT_CAMS"
+id = "0x1B6BD1B0CCD7EE98"
+args = ["bool", "bool", "i32 0 10000", "bool", "bool", "i32 0 1"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Camera render (corroborated; 6 cells); V1-5b.1: pinned VH native_table.inc:844 bbibbi [code]"
+
+[[native]]
+action = "explosion"
+name = "ADD_EXPLOSION"
+id = "0x6256DACF8290A709"
+args = ["v3 world", "enum explosion_tag", "f32 1 1", "bool", "bool", "f32 0 0"]
+budget = "explosion"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Explosions (corroborated; 7 cells; budgeted); pinned VH native_table.inc:6 vifbbf; MO-4 SECMO4-5: tag enum {0,5,12} (decoder-checked), damage pinned 1.0 (R15 4.2), shake 0 [code]"
+
+[[native]]
+action = "fire"
+name = "START_SCRIPT_FIRE"
+id = "0xFBAFC777947C9E81"
+args = ["v3 world", "f32 0 0", "i32 0 0", "f32 1 1", "i32 0 0"]
+returns = "i32"
+budget = "fire"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Fire (corroborated; 6 cells); V1-5b.1: pinned VH native_table.inc:1265 vfafi -> i; arg 2 is a string pointer, pinned 0; MO-4 SECMO4-5: max_children pinned 0; R23 find 4: VISE combat-weapons-law:269-272 agrees [code]"
+
+[[native]]
+action = "spawn_ped"
+name = "REQUEST_MODEL"
+id = "0x9DB903CF05D701C5"
+args = ["model peds", "bool"]
+budget = "spawn"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Models (corroborated; 2 cells); the hook-specific spawn after load is V1-4's [data]"
+
+[[native]]
+action = "spawn_vehicle"
+name = "REQUEST_MODEL"
+id = "0x9DB903CF05D701C5"
+args = ["model vehicles", "bool", "v3 world", "rad"]
+budget = "spawn"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Models (2 cells); R20 S3a (SECST-1, -10): never issued as a native; the Director spawns through the pinned ViceHook spawnVehicle export: model key, pose in cells 2..4 (v3 world, rad); parity: args 0..1 only (pinned row hb) [data]"
+
+[[native]]
+action = "nearby_peds"
+name = "GET_PED_NEARBY_PEDS"
+id = "0x8173B594DC070A03"
+args = ["entity player", "buffer nearby_peds", "i32 -1 -1"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Entity counts (corroborated; 4 cells; likely needs a script context); V1-5b.1: pinned VH native_table.inc:359 eai [code]"
+
+[[native]]
+action = "hud_hide"
+name = "_0xE51744387071BD00"
+id = "0xE51744387071BD00"
+args = ["bool"]
+budget = "none"
+proof = "disputed"
+proof_source = ""
+source = "R11 §5.1 HUD off: unnamed in SHVI, VISE example only [doc]; disputed (plan V1-3 prerequisites)"
+
+[[native]]
+action = "wanted_clear"
+name = "CLEAR_PLAYER_WANTED_LEVEL"
+id = "0x6D738559B1B46693"
+args = ["entity player"]
+budget = "none"
+proof = "disputed"
+proof_source = ""
+source = "R11 §5.1 Wanted: 2 cells, the player argument shape is unverified [data]; disputed"
+
+[[native]]
+action = "load_scene_stop"
+name = "NEW_LOAD_SCENE_STOP"
+id = "0x63C1863CA574FEE6"
+args = []
+budget = "none"
+proof = "disputed"
+proof_source = ""
+source = "R11 §5.1 load-scene stop: SHVI and VISE disagree on the name [data + doc]; disputed until a behaviour test"
+
+[[native]]
+action = "ocean_scale"
+name = "_OVERRIDE_OCEAN_BEAUFORT_SCALE"
+id = "0x077EC09603F21411"
+args = ["i32 -1 12", "bool"]
+budget = "none"
+proof = "disputed"
+proof_source = ""
+source = "R11 §5.1 Water state: unnamed in SHVI, VISE doc only [doc]; disputed"
+
+[[native]]
+action = "heading"
+name = "SET_ENTITY_HEADING"
+id = "0xBA3B9AE430D463F9"
+args = ["entity player", "rad"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "V1-5b.1: pinned VH native_table.inc:973 SET_ENTITY_HEADING ef (3 cells) [code]; issued right after teleport"
+
+[[native]]
+action = "cam_active"
+name = "SET_CAM_ACTIVE"
+id = "0x9EC7FF3778D6A435"
+args = ["handle camera", "bool"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "V1-5b.1: pinned VH native_table.inc:911 SET_CAM_ACTIVE ib (2 cells) [code]; between cam_create and render_cams"
+
+# ---- MO-3 (SECMO3-1, -9): the scene-class density natives. Ids copied from the
+# pinned ViceHook native_table.inc (61ea9b7); R19-00 A.5 hashes are cross-checks
+# only and agree for every row. Per-native domains (SECMO3-9): the reduction-only
+# and unproven-range setters are f32 0 1; the cap is f32 1 3 and is emitted only
+# when a multiplier is above 1 (compiler rule). Issued every tick from the end of
+# STAGE through MEASURE_CLOSE (every_frames 1); the cap once at STAGE.
+
+[[native]]
+action = "density_random_vehicles"
+name = "SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME"
+id = "0x6F1E15F3E06E2BBB"
+args = ["f32 0 1"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "MO-3 SECMO3-1: pinned VH native_table.inc:1123 f (corroborated); R19-00 A.5 0x6F1E15F3E06E2BBB agrees; 0 1 (no range evidence above 1) [code]"
+
+[[native]]
+action = "density_parked"
+name = "SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME"
+id = "0xC729E2B501205689"
+args = ["f32 0 1"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "MO-3 SECMO3-1: pinned VH native_table.inc:1030 f (corroborated); R19-00 A.5 0xC729E2B501205689 agrees; 0 1 (no range evidence above 1) [code]"
+
+[[native]]
+action = "density_scenario"
+name = "SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME"
+id = "0x5E3FC76785AA9EBC"
+args = ["f32 0 1"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "MO-3 SECMO3-1: pinned VH native_table.inc:1127 f (corroborated); R19-00 A.5 0x5E3FC76785AA9EBC agrees; reduction-only 0 1 [code]"
+
+[[native]]
+action = "density_ambient_peds"
+name = "_SET_AMBIENT_PED_DENSITY_MULTIPLIER_THIS_FRAME"
+id = "0x1DF591DA54F2AAC0"
+args = ["f32 0 1"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "MO-3 SECMO3-1: pinned VH native_table.inc:6660 f (guide); R19-00 A.5 0x1DF591DA54F2AAC0 agrees (VISE: wandering, reduction-only 0 1) [code]"
+
+[[native]]
+action = "density_cap"
+name = "_0x5500241FDEFFE663"
+id = "0x5500241FDEFFE663"
+args = ["f32 1 3"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "MO-3 SECMO3-1/-9: pinned VH native_table.inc:3096 f (unnamed); R19-00 A.5 _SET_VEHICLE_DENSITY_MULTIPLIER_CAP agrees; persistent, restored to 1.0 at teardown [code]"
+
+# ---- R21 S4a/S4b/S5 (SECDR-4, -8; SECST-4, -5, -12): the vehicle-mode carriers.
+# Neither is ever issued as a native: `seat_vehicle` carries the spawn scene's
+# vehicle mode (0 seat and hold, 1 drive, 2 route probe) and opts the plan into
+# the Director's own seat/unseat natives (fixed args, never plan cells); each
+# `drive_point` carries one route point (v3 world, target speed in m/s within the
+# carvel xy limit, route candidate index 0..7) that the Director's closed-loop
+# controller steers to. Carrier ids = the Director native that consumes them
+# (veh_seat, veh_velocity), so no new id becomes callable. Parity: carriers push
+# no arg (crates/lbench/tests/v15b1.rs CARRIERS).
+
+[[native]]
+action = "seat_vehicle"
+name = "SET_PED_INTO_VEHICLE"
+id = "0x61E3F9C208A4F29D"
+args = ["i32 0 2"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R21 S4a SECDR-4: carrier of the vehicle mode; never issued (the Director seats through veh_seat); pinned VH native_table.inc:1078 SET_PED_INTO_VEHICLE eei [code]"
+
+[[native]]
+action = "drive_point"
+name = "SET_ENTITY_VELOCITY"
+id = "0x91692E90E3664484"
+args = ["v3 world", "f32 2 20", "i32 0 7"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R21 S4b/S5 SECDR-8: carrier of one route point (position, target speed, candidate); never issued (the Director steers through veh_velocity / veh_heading); pinned VH native_table.inc:990 SET_ENTITY_VELOCITY ev [code]"
+
+# ---- G1 (BUILD-LOOP-2): combat gunfire and the player's walk. Plan natives, issued at their
+# window time (budget none; the compiler caps and spaces them, the Director guards the player).
+
+[[native]]
+action = "gunfire"
+name = "SHOOT_SINGLE_BULLET_BETWEEN_COORDS"
+id = "0x389F90D37989AB34"
+args = ["v3 world", "v3 world", "i32 0 0", "bool", "enum weapon", "entity nobody", "bool", "f32 -1 -1", "bool"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "G1: pinned VH native_table.inc:1242 vvibhebfb (12 cells); jaxe-coop game.rs:2024-2040: (from, to, 0, true, weapon, EntityRef([0,0]), true, -1.0, false), damage 0, no owner (an owned bullet is never fired) [code]"
+
+[[native]]
+action = "walk"
+name = "TASK_GO_STRAIGHT_TO_COORD"
+id = "0xB0E190742894A84B"
+args = ["entity player", "f32 -20000 20000", "f32 -20000 20000", "f32 -2000 5000", "f32 1 1", "i32 20000 60000", "i32 0 0", "i32 0 0", "f32 0 1", "f32 0 0", "i32 0 0"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "G3: pinned VH native_table.inc:1340 effffaiaffi (12 cells); jaxe-coop: (ped, x, y, z, speed, Any(20000), 0, Any(0), 0.5, 0.0, 0); speed pinned 1.0 (walk); args 5 and 7 are the Any cells (timeout ms, 0) [code]"
+
+# ---- N13 (combat camera v2, run-6 review: "close third person", "can't tell if the player is
+# shooting"): the over-the-shoulder camera and the visible weapon. Plan natives compiled only under
+# --probe vs-combat (table_only). cam_attach and cam_point go with the scene's other camera records at
+# STAGE (after cam_create, HANDLE_ORDER otherwise); weapon in the window at 1 s. The offset is in the
+# closed `camoff` domain (x -1.5..1.5, y -5..-2, z 0..2.5 m, always behind the player); the entity is
+# the player only (manifest check, decoder: Director-owned cells; issue: ZERO_HANDLE without a player).
+
+[[native]]
+action = "cam_attach"
+name = "ATTACH_CAM_TO_ENTITY"
+id = "0x904F5A6D023F2080"
+args = ["handle camera", "entity player", "v3 camoff", "bool"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "N13: pinned VH native_table.inc:32 ATTACH_CAM_TO_ENTITY ievb (6 cells, corroborated); simplecameraVI camera.cpp:265 (cam, ped, offset, TRUE): relative offset x right, y forward, z up [code]"
+
+[[native]]
+action = "cam_point"
+name = "POINT_CAM_AT_COORD"
+id = "0xE3C5BF3D6B74C6CB"
+args = ["handle camera", "v3 world"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "N13: pinned VH native_table.inc:789 POINT_CAM_AT_COORD iv (3 cells, corroborated); the attached camera looks at the pack's look_at anchor (the fight ahead) [code]"
+
+[[native]]
+action = "weapon"
+name = "SET_CURRENT_PED_WEAPON"
+id = "0xAB6883F352096D4D"
+args = ["entity player", "enum weapon", "bool", "i32 0 0", "bool", "bool", "i32 0 0"]
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "N13: pinned VH native_table.inc:932 SET_CURRENT_PED_WEAPON ehbibbi (8 cells, corroborated); Kerosene weapons.cpp:168 (ped, weapon, TRUE, 0, FALSE, FALSE, 0); a weapon the player does not carry is not given (no inventory native) [code]"
+
+# ---- R26 S8: the crowd readback ("how busy"). One never-issued carrier per scene (compiled only
+# under the v01, vs-drive and vs-combat probe steps); its presence makes the Director count the
+# peds and vehicles within 50 m of the player at 1 Hz in the scene's window (CROWD line). The
+# count goes through a game-owned item set (CREATE_ITEMSET / _GET_ENTITIES_NEAR_POINT /
+# GET_ITEMSET_SIZE / DESTROY_ITEMSET): only int cells cross the boundary, no Director buffer and
+# no game pointer is ever read. GET_PED_NEARBY_PEDS (above) stays refused (SECV14-6: it writes a
+# pointer to the game's own array, Kerosene game.cpp:695-812).
+
+[[native]]
+action = "crowd"
+name = "_GET_ENTITIES_NEAR_POINT"
+id = "0xF9ACE1E1A64A83B4"
+args = []
+budget = "none"
+proof = "table_only"
+proof_source = ""
+source = "R26 S8: carrier of the crowd readback; never issued (the Director counts through crowd_near); pinned VH native_table.inc:6402 _GET_ENTITIES_NEAR_POINT vfii -> i [code]"
+
+[[buffer]]
+name = "nearby_peds"
+size_bytes = 8
+meaning = "out-param: pointer to a game-managed array, 8 bytes"
+proof = "table_only"
+proof_source = ""
+source = "R12 :147: GET_PED_NEARBY_* write a pointer to the game's own managed array [doc]"
+
+[[handle]]
+name = "player"
+cells = 2
+meaning = "the player ped, from the Director's own PLAYER_PED_ID call"
+
+[[handle]]
+name = "camera"
+cells = 1
+meaning = "the scripted camera the Director created for this scene"
+
+[[handle]]
+name = "vehicle"
+cells = 2
+meaning = "R20 S3a: the one vehicle the Director spawned through ViceHook spawnVehicle in the last scene"
+
+[[handle]]
+name = "nobody"
+cells = 2
+meaning = "G1: the null entity (both cells zero), the owner of an ownerless bullet; the Director pushes the zeros"
+
+[[handle]]
+name = "itemset"
+cells = 1
+meaning = "R26 S8: the item set the Director created for one crowd count (created, filled, sized and destroyed in one step)"
+
+[[buffer]]
+name = "vehicle_ref"
+size_bytes = 16
+meaning = "R20 S3a (SECST-3): Director-only 16-byte aligned copy of the spawned vehicle's 2 cells, passed by pointer to the delete natives"
+proof = "table_only"
+proof_source = ""
+source = "R19 A.5: DELETE_VEHICLE / DELETE_ENTITY take a pointer to the entity reference; pinned VH native_table.inc:112, :117 arg a [code]"
+
+[[list]]
+name = "weather"
+kind = "enum"
+source = "R12 §7.3 setup.weather: a vocabulary name; keys are JOAAT32 of the weather names (F04 §4.5)"
+
+[[list.value]]
+name = "clear"
+key = "0x36A83D84"
+proof = "table_only"
+proof_source = ""
+source = "joaat(clear) [F04 §4.5 computed]; NOT in the Kerosene settable list (only am_clear*) [code]"
+
+[[list.value]]
+name = "clouds"
+key = "0x30FDAF5C"
+proof = "table_only"
+proof_source = ""
+source = "joaat(clouds) [F04 §4.5 computed]; in the Kerosene settable list [code]"
+
+[[list.value]]
+name = "overcast"
+key = "0xBB898D2D"
+proof = "table_only"
+proof_source = ""
+source = "joaat(overcast) [F04 §4.5 computed]; NOT in the Kerosene settable list [code]"
+
+[[list.value]]
+name = "rain"
+key = "0x54A69840"
+proof = "table_only"
+proof_source = ""
+source = "joaat(rain) [F04 §4.5 computed]; in the Kerosene settable list; no rain showed on larp (F04 #25)"
+
+[[list.value]]
+name = "thunder"
+key = "0x7C1C4A13"
+proof = "table_only"
+proof_source = ""
+source = "joaat(thunderstorm) [F04 §4.5 computed]; in the Kerosene settable list [code]"
+
+[[list.value]]
+name = "fog"
+key = "0xD61BDE01"
+proof = "table_only"
+proof_source = ""
+source = "joaat(fog) [F04 §4.5 computed]; in the Kerosene settable list [code]"
+
+[[list]]
+name = "explosion_tag"
+kind = "enum"
+source = "MO-4 SECMO4-5: the R15 4.2 tag set; the key is the tag passed to ADD_EXPLOSION (VISE tag ids, R19-00 A.5); R23 combat: 14 (gas) added, only a combat fx block names it"
+
+[[list.value]]
+name = "grenade"
+key = "0x0"
+proof = "table_only"
+proof_source = ""
+source = "ADD_EXPLOSION tag 0 GRENADE (VISE, R19-00 A.5; R15 4.2 set) [doc]"
+
+[[list.value]]
+name = "car"
+key = "0x5"
+proof = "table_only"
+proof_source = ""
+source = "ADD_EXPLOSION tag 5 CAR (VISE, R19-00 A.5; R15 4.2 set; a tag, not a vehicle) [doc]"
+
+[[list.value]]
+name = "bullet"
+key = "0xC"
+proof = "table_only"
+proof_source = ""
+source = "ADD_EXPLOSION tag 12 BULLET (VISE, R19-00 A.5; R15 4.2 set) [doc]"
+
+[[list.value]]
+name = "gas"
+key = "0xE"
+proof = "table_only"
+proof_source = ""
+source = "ADD_EXPLOSION tag 14 GAS (VISE, R19-00 A.5); R23 combat scene only (fx combat = true); first use in game unproven [doc]"
+
+[[list]]
+name = "cam_type"
+kind = "enum"
+source = "R11 §5.1 CREATE_CAMERA type joaat DEFAULT_SCRIPTED_CAMERA"
+
+[[list.value]]
+name = "default-scripted"
+key = "0x019286A9"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1: joaat DEFAULT_SCRIPTED_CAMERA = 0x019286A9 [data]"
+
+[[list]]
+name = "peds"
+kind = "model"
+source = "placeholder names; no model key is known for them (V1-4 has no spawn scene)"
+
+[[list.value]]
+name = "ped-a"
+key = "0x0"
+proof = "disputed"
+proof_source = ""
+source = "placeholder: no 64-bit model key chosen; never passed to the game (spawns disabled in V1-4)"
+
+[[list.value]]
+name = "ped-b"
+key = "0x0"
+proof = "disputed"
+proof_source = ""
+source = "placeholder: no 64-bit model key chosen; never passed to the game (spawns disabled in V1-4)"
+
+[[list]]
+name = "vehicles"
+kind = "model"
+source = "veh-a, veh-b: placeholder names (no key); R20 S3a: sedan-a, the one proven key (SECST-10)"
+
+[[list.value]]
+name = "veh-a"
+key = "0x0"
+proof = "disputed"
+proof_source = ""
+source = "placeholder: no 64-bit model key chosen; never passed to the game (spawns disabled in V1-4)"
+
+[[list.value]]
+name = "veh-b"
+key = "0x0"
+proof = "disputed"
+proof_source = ""
+source = "placeholder: no 64-bit model key chosen; never passed to the game (spawns disabled in V1-4)"
+
+[[list.value]]
+name = "sedan-a"
+key = "0xDA58F0E6EFC40711"
+proof = "in_game"
+proof_source = "pinned ViceHook 61ea9b70 menu/spawnlist.h: the key of the first Cars sedan entry, equal to the low 64 bits of MurmurHash3 x64_128 (seed 0) of its lowercase model name (docs/SPAWNING.md 2.3), recomputed offline [code]"
+source = "R20 S3a (SECST-10): the one proven vehicle model key; the model name is not recorded here"
+
+[[list]]
+name = "weapon"
+kind = "enum"
+source = "G1: the gunfire weapon hash (SHOOT_SINGLE_BULLET_BETWEEN_COORDS arg 4); bullet weapons only (launcher weapons draw nothing, Riptide fun.cpp)"
+
+[[list.value]]
+name = "pistol"
+key = "0x9B877501"
+proof = "table_only"
+proof_source = ""
+source = "Vom Feuer VF5 pistol: x3QoL features.cpp:1014 (the weapon x3Vice's give test uses, seen given in game, x3QoL PLAN.md row 5); Kerosene weapons.cpp:421 lists it [code]"
+
+# ---- Director-internal natives (SECV14-2). `returns`: none | i32 | bool |
+# v3 | handle KIND | entity KIND. The Director's call set for a plan is fixed by rule
+# (FORMAT.md "Director call set"): always player_ped_id, game_timer and
+# entity_coords; clock_hours with any clock record; cam_render_off and
+# cam_destroy with any cam_create record; fire_stop with any fire record.
+
+[[director_native]]
+action = "player_ped_id"
+name = "PLAYER_PED_ID"
+id = "0x6471F11FF69D8A77"
+args = []
+returns = "entity player"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Player ref (SHVI verified-medium; 0 cells -> entity); V1-5b.1: both return cells kept [data]"
+
+[[director_native]]
+action = "game_timer"
+name = "GET_GAME_TIMER"
+id = "0x582C0998B0981713"
+args = []
+returns = "i32"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Clocks (SHVI verified-high; 0 cells) [data]"
+
+[[director_native]]
+action = "entity_coords"
+name = "GET_ENTITY_COORDS"
+id = "0x6C660BB25792A0F9"
+args = ["entity player", "bool"]
+returns = "v3"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Teleport readback (SHVI verified-medium; 3 cells -> v3); V1-5b.1: pinned VH native_table.inc:240 eb -> v [code]"
+
+[[director_native]]
+action = "clock_hours"
+name = "GET_CLOCK_HOURS"
+id = "0x3D4E6E6637D30DF7"
+args = []
+returns = "i32"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Time readback (SHVI verified-high; 0 cells -> i32) [data]"
+
+[[director_native]]
+action = "cam_render_off"
+name = "RENDER_SCRIPT_CAMS"
+id = "0x1B6BD1B0CCD7EE98"
+args = ["bool", "bool", "i32 0 10000", "bool", "bool", "i32 0 1"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Camera render, teardown form (0,0,0,1,0,0) (corroborated; 6 cells) [data]"
+
+[[director_native]]
+action = "cam_destroy"
+name = "DESTROY_CAM"
+id = "0x2802AEBAB1981F49"
+args = ["handle camera", "bool"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 DESTROY_CAM (corroborated; 2 cells; likely owner-only) [data]"
+
+[[director_native]]
+action = "fire_stop"
+name = "STOP_FIRE_IN_RANGE"
+id = "0x42BDE8F724C70DB8"
+args = ["v3 world", "f32 0 500"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R11 §5.1 Fire stop; pinned VH native_table.inc:1289 STOP_FIRE_IN_RANGE vf (corroborated); MO-4 SECMO4-1: table_only with a Director call site (teardown iff fx issued, one per distinct fx position, radius compiled in); R23 find 4: VISE combat-weapons-law:269-272 agrees [code]"
+
+[[director_native]]
+action = "freeze"
+name = "FREEZE_ENTITY_POSITION"
+id = "0x294E68AB82610485"
+args = ["entity player", "bool"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "V1-5b.VS load sequence: freeze before the teleport, unfreeze at teardown; pinned VH native_table.inc:183 eb (corroborated) [code]"
+
+[[director_native]]
+action = "request_collision"
+name = "REQUEST_COLLISION_AT_COORD"
+id = "0x9D5FCC36F5C8DF0E"
+args = ["v3 world"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "V1-5b.VS PRESTREAM/ARRIVE: the teleport target's 2 cells; pinned VH native_table.inc:850 v (corroborated) [code]"
+
+[[director_native]]
+action = "has_collision"
+name = "HAS_COLLISION_LOADED_AROUND_ENTITY"
+id = "0xAD4630A3414E9FF6"
+args = ["entity player"]
+returns = "bool"
+proof = "table_only"
+proof_source = ""
+source = "V1-5b.VS ARRIVE: true only if (uint32_t)ret[0] == 1; pinned VH native_table.inc:463 e -> b (corroborated) [code]"
+
+# ---- V1-8 (MO-1a, SECMO-2): the motion natives. Ids are copied from the
+# pinned ViceHook native_table.inc (61ea9b7); the research hashes (R15 §6.2,
+# R19-00 §A) are cross-checks only and agree for every row below.
+# GET_RENDERING_CAM is NOT in the pinned table (no row; no research hash
+# either), so it has no row here and IDLE_CAMERA is deferred (BUILD-DECISION).
+# Call-set rules (FORMAT.md "Director call set"): a path_header record adds
+# cam_rendering, final_cam_coord and frame_count; a header with focus = 1
+# adds focus_set and focus_clear. cam_set_active and cam_exists are pinned
+# and hashed but in no call set yet (a later reviewed rule adds them).
+
+[[director_native]]
+action = "cam_set_active"
+name = "SET_CAM_ACTIVE"
+id = "0x9EC7FF3778D6A435"
+args = ["handle camera", "bool"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "V1-8 SECMO-2: pinned VH native_table.inc:911 SET_CAM_ACTIVE ib; R15 6.2 / R19-00 A.1 0x9EC7FF3778D6A435 agree [code]"
+
+[[director_native]]
+action = "cam_exists"
+name = "DOES_CAM_EXIST"
+id = "0x89B028FBEAC52BA8"
+args = ["handle camera"]
+returns = "bool"
+proof = "table_only"
+proof_source = ""
+source = "V1-8 SECMO-2: pinned VH native_table.inc:135 DOES_CAM_EXIST i -> b; R15 6.2 / R19-00 A.1 0x89B028FBEAC52BA8 agree [code]"
+
+[[director_native]]
+action = "cam_rendering"
+name = "IS_CAM_RENDERING"
+id = "0x3AC92C60BBEA0759"
+args = ["handle camera"]
+returns = "bool"
+proof = "table_only"
+proof_source = ""
+source = "V1-8 SECMO-2: pinned VH native_table.inc:498 IS_CAM_RENDERING i -> b; readiness; R15 6.2 / R19-00 A.1 0x3AC92C60BBEA0759 agree [code]"
+
+[[director_native]]
+action = "final_cam_coord"
+name = "GET_FINAL_RENDERED_CAM_COORD"
+id = "0x13D4BE90ACAD1FDA"
+args = []
+returns = "v3"
+proof = "table_only"
+proof_source = ""
+source = "V1-8 SECMO-2: pinned VH native_table.inc:261 GET_FINAL_RENDERED_CAM_COORD -> v; readback; R15 6.2 / R19-00 A.1 0x13D4BE90ACAD1FDA agree [code]"
+
+[[director_native]]
+action = "frame_count"
+name = "GET_FRAME_COUNT"
+id = "0x030EFF3E882056A7"
+args = []
+returns = "i32"
+proof = "table_only"
+proof_source = ""
+source = "V1-8 SECMO-2: pinned VH native_table.inc:264 GET_FRAME_COUNT -> i; tick coverage; R15 6.2 / R19-00 A.2 0x030EFF3E882056A7 agree [code]"
+
+[[director_native]]
+action = "focus_set"
+name = "SET_FOCUS_POS_AND_VEL"
+id = "0x99BABF1DDA091077"
+args = ["v3 world", "v3 vel"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "V1-8 SECMO-2/-1: pinned VH native_table.inc:994 SET_FOCUS_POS_AND_VEL vv; vel in the vel domain; R15 6.2 / R19-00 A.2 0x99BABF1DDA091077 agree [code]"
+
+[[director_native]]
+action = "focus_clear"
+name = "CLEAR_FOCUS"
+id = "0x1B6C104179335083"
+args = []
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "V1-8 SECMO-2/-4: pinned VH native_table.inc:61 CLEAR_FOCUS; teardown iff focused; R15 6.2 / R19-00 A.2 0x1B6C104179335083 agree [code]"
+
+# ---- MO-3 (SECMO3-1, -5, -7, -8, -11, -12): readbacks and releases. Ids copied
+# from the pinned ViceHook native_table.inc (61ea9b7); R19-00 A.4/A.5 hashes agree.
+# Call-set rules (FORMAT.md "Director call set"): any clock record adds
+# clock_minutes; any weather record adds weather_next and weather_clear_persist;
+# any density_cap record adds density_cap_restore; any every-frame record adds
+# frame_count (the DENSITY tick coverage). PAUSE_CLOCK, _SET_MILLISECONDS_PER_GAME_MINUTE,
+# SET_TIME_SCALE and _SET_WEATHER_TYPE_FROZEN are outside MO-3 (no row).
+
+[[director_native]]
+action = "clock_minutes"
+name = "GET_CLOCK_MINUTES"
+id = "0x47DC2440B1E9DDCE"
+args = []
+returns = "i32"
+proof = "table_only"
+proof_source = ""
+source = "MO-3 SECMO3-12: pinned VH native_table.inc:206 GET_CLOCK_MINUTES -> i (verified-high); R19-00 A.4 0x47DC2440B1E9DDCE agrees [code]"
+
+[[director_native]]
+action = "weather_next"
+name = "GET_NEXT_WEATHER_TYPE_HASH_NAME"
+id = "0x09D5557CAEFDE2C9"
+args = []
+returns = "hash"
+proof = "table_only"
+proof_source = ""
+source = "MO-3 SECMO3-11: pinned VH native_table.inc:316 GET_NEXT_WEATHER_TYPE_HASH_NAME -> h (corroborated); R19-00 A.4 0x09D5557CAEFDE2C9 agrees; compared to the enum key [code]"
+
+[[director_native]]
+action = "weather_clear_persist"
+name = "CLEAR_WEATHER_TYPE_PERSIST"
+id = "0xECE1B51627A201A3"
+args = []
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "MO-3 SECMO3-7: pinned VH native_table.inc:79 CLEAR_WEATHER_TYPE_PERSIST (corroborated); R19-00 A.4 0xECE1B51627A201A3 agrees; teardown iff weather pinned [code]"
+
+[[director_native]]
+action = "density_cap_restore"
+name = "_0x5500241FDEFFE663"
+id = "0x5500241FDEFFE663"
+args = ["f32 1 1"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "MO-3 SECMO3-7: pinned VH native_table.inc:3096 f; teardown iff the cap was set, value 1.0 = the default cap per VISE ped-spawning-population-1.0.2.1.md:34 (single source; residual) [code]"
+
+# ---- MO-4 (SECMO4-1): the fire count readback after STOP_FIRE_IN_RANGE (FX line,
+# FIRE_LEFTOVER warning). Id from the pinned table; R19-00 A.5 agrees. Call-set rule:
+# any explosion or fire record adds fire_stop and fire_count.
+
+[[director_native]]
+action = "fire_count"
+name = "GET_NUMBER_OF_FIRES_IN_RANGE"
+id = "0x0519E1F7069E8439"
+args = ["v3 world", "f32 0 500"]
+returns = "i32"
+proof = "table_only"
+proof_source = ""
+source = "MO-4 SECMO4-1: pinned VH native_table.inc:319 GET_NUMBER_OF_FIRES_IN_RANGE vf -> i (corroborated); R19-00 A.5 0x0519E1F7069E8439 agrees; R23 find 4: VISE combat-weapons-law:269-272 agrees [code]"
+
+# ---- R20 S3a (SECST-1, -3, -4, -10): the spawned vehicle's teardown natives. Ids
+# copied from the pinned ViceHook native_table.inc (61ea9b70). Call-set rule
+# (FORMAT.md "Director call set"): a spawn_vehicle record adds all four. The
+# Director never calls them for the player: the vehicle cells come only from the
+# spawnVehicle result and differ from the player's.
+
+[[director_native]]
+action = "veh_mission"
+name = "SET_ENTITY_AS_MISSION_ENTITY"
+id = "0xF7D1A79123E63D77"
+args = ["entity vehicle", "bool", "bool"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R20 S3a SECST-3: pinned VH native_table.inc:960 SET_ENTITY_AS_MISSION_ENTITY ebb (corroborated); teardown, before the delete [code]"
+
+[[director_native]]
+action = "veh_exists"
+name = "DOES_ENTITY_EXIST"
+id = "0xD1F0E9882BD42914"
+args = ["entity vehicle"]
+returns = "bool"
+proof = "table_only"
+proof_source = ""
+source = "R20 S3a SECST-3/-4: pinned VH native_table.inc:138 DOES_ENTITY_EXIST e -> b (corroborated); teardown readback before and after each delete [code]"
+
+[[director_native]]
+action = "veh_delete"
+name = "DELETE_VEHICLE"
+id = "0x73B58F071DF56F62"
+args = ["buffer vehicle_ref"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R20 S3a SECST-3: pinned VH native_table.inc:117 DELETE_VEHICLE a (corroborated); the pointer to the Director-only aligned 2-cell buffer [code]"
+
+[[director_native]]
+action = "veh_delete_entity"
+name = "DELETE_ENTITY"
+id = "0x42E65B68B32C7387"
+args = ["buffer vehicle_ref"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R20 S3a SECST-3: pinned VH native_table.inc:112 DELETE_ENTITY a (corroborated); the one retry when DOES_ENTITY_EXIST still reads true after DELETE_VEHICLE [code]"
+
+# ---- R21 S4a (SECDR-2..-7, -9, -10, -12): seat, unseat and their positive
+# readbacks; S4b/S5: the drive writes and the vehicle readback; SECST-6: the
+# wanted cap read, restore and level readback. Ids copied from the pinned
+# ViceHook native_table.inc (61ea9b70); args are compiled in (no plan cell ever
+# supplies an entity or a seat index). Call-set rules (FORMAT.md "Director call
+# set"): a seat_vehicle record adds veh_seat, veh_in, on_foot and unseat; with a
+# wanted_max record also wanted_get_max, wanted_restore and wanted_level; a
+# drive_point record (only with a seat_vehicle record) adds veh_coords,
+# veh_velocity, veh_heading, veh_stop and veh_freeze.
+
+[[director_native]]
+action = "veh_seat"
+name = "SET_PED_INTO_VEHICLE"
+id = "0x61E3F9C208A4F29D"
+args = ["entity player", "entity vehicle", "i32 -1 -1"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R21 S4a SECDR-4/-6: pinned VH native_table.inc:1078 SET_PED_INTO_VEHICLE eei (corroborated); driver seat -1 (ViceHook menu.cpp:149, Kerosene vehicles.cpp:428) [code]"
+
+[[director_native]]
+action = "veh_in"
+name = "IS_PED_IN_VEHICLE"
+id = "0xD86446245C11B5F8"
+args = ["entity player", "entity vehicle", "bool", "bool", "bool"]
+returns = "bool"
+proof = "table_only"
+proof_source = ""
+source = "R21 S4a SECDR-2: pinned VH native_table.inc:615 IS_PED_IN_VEHICLE eebbb -> b (corroborated); the three bools 0 (assumption, SECDR not verified) [code]"
+
+[[director_native]]
+action = "on_foot"
+name = "IS_PED_ON_FOOT"
+id = "0x4C80A64DFE011982"
+args = ["entity player"]
+returns = "bool"
+proof = "table_only"
+proof_source = ""
+source = "R21 S4a SECDR-2/-12: pinned VH native_table.inc:623 IS_PED_ON_FOOT e -> b (corroborated); Riptide sh_powers.cpp:1134 [code]"
+
+[[director_native]]
+action = "unseat"
+name = "CLEAR_PED_TASKS_IMMEDIATELY"
+id = "0x834CDF67555CB075"
+args = ["entity player", "bool", "bool"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R21 S4a SECDR-3: pinned VH native_table.inc:71 CLEAR_PED_TASKS_IMMEDIATELY ebb (corroborated); Kerosene vehicles.cpp:471 before deleting an occupied car [code]"
+
+[[director_native]]
+action = "leave"
+name = "TASK_LEAVE_ANY_VEHICLE"
+id = "0xC090DDB8AFB2AB20"
+args = ["entity player", "i32 0 0", "i32 0 0"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "D6 (run-6 review: no teleport out): pinned VH native_table.inc:1358 TASK_LEAVE_ANY_VEHICLE eii (corroborated); (player, 0, 0): the normal exit, issued once on the stopped car before the unseat; out confirmed as the unseat, else after LB_LEAVE_WAIT_MS the unseat and its fallback as before [code]"
+
+# ---- R23 find 1 (car exit fix): the unseat is confirmed with IS_PED_IN_ANY_VEHICLE == 0
+# and the driver seat no longer holding the player (VISE never reads IS_PED_ON_FOOT in
+# game; letilav0/VISE trainer.cpp:2453-2462, MIT); the bounded forced-out fallback of
+# VISE trainer.cpp:6195-6205 (unfreeze, collision on, CLEAR_PED_TASKS_IMMEDIATELY,
+# SET_ENTITY_COORDS_NO_OFFSET +0.05 z, SET_ENTITY_HEADING; every 2 steps, at most 12
+# steps). Ids copied from the pinned ViceHook native_table.inc; the VISE ids agree.
+# Call-set rule: a seat_vehicle record adds ped_in_any, ped_collision, ped_place,
+# ped_heading and freeze; a spawn_vehicle record adds seat_ped (the teardown seat scan).
+
+[[director_native]]
+action = "ped_in_any"
+name = "IS_PED_IN_ANY_VEHICLE"
+id = "0xE2DA35F466854298"
+args = ["entity player", "bool", "bool", "bool"]
+returns = "bool"
+proof = "table_only"
+proof_source = ""
+source = "R23 find 1: pinned VH native_table.inc:609 IS_PED_IN_ANY_VEHICLE ebbb -> b (corroborated); the unseat confirm (== 0, the three bools 0) [code]"
+
+[[director_native]]
+action = "seat_ped"
+name = "GET_PED_IN_VEHICLE_SEAT"
+id = "0x8F49AC9944BF22DD"
+args = ["entity vehicle", "i32 -1 2"]
+returns = "entity player"
+proof = "table_only"
+proof_source = ""
+source = "R23 find 1/2: pinned VH native_table.inc:351 GET_PED_IN_VEHICLE_SEAT ei -> e (corroborated); seats -1..2 as VISE trainer.cpp:2453-2462; the unseat confirm (driver seat) and the teardown seat scan [code]"
+
+[[director_native]]
+action = "ped_collision"
+name = "SET_ENTITY_COLLISION"
+id = "0xF6BAC47309907DF6"
+args = ["entity player", "bool", "bool", "bool"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R23 find 1: pinned VH native_table.inc:966 SET_ENTITY_COLLISION ebbb (corroborated); the unseat fallback, (player, 1, 1, 0) as VISE trainer.cpp:6198 [code]"
+
+[[director_native]]
+action = "ped_place"
+name = "SET_ENTITY_COORDS_NO_OFFSET"
+id = "0x53E25C7ADC65CCAE"
+args = ["entity player", "v3 world", "bool", "bool", "bool", "f32 0 0"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R23 find 1: pinned VH native_table.inc:969 SET_ENTITY_COORDS_NO_OFFSET evbbbf (corroborated); the unseat fallback, +0.05 z, bools 0 as VISE trainer.cpp:6200-6203; the trailing f pinned 0 [code]"
+
+[[director_native]]
+action = "ped_heading"
+name = "SET_ENTITY_HEADING"
+id = "0xBA3B9AE430D463F9"
+args = ["entity player", "rad"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R23 find 1: pinned VH native_table.inc:973 SET_ENTITY_HEADING ef (corroborated); the unseat fallback, the vehicle's last heading as VISE trainer.cpp:6204 [code]"
+
+[[director_native]]
+action = "wanted_get_max"
+name = "GET_MAX_WANTED_LEVEL"
+id = "0x1D4867B52FB3052E"
+args = []
+returns = "i32"
+proof = "table_only"
+proof_source = ""
+source = "R21 SECDR-9/SECST-6: pinned VH native_table.inc:307 GET_MAX_WANTED_LEVEL -> i (corroborated); read before the first wanted_max of a scene [code]"
+
+[[director_native]]
+action = "wanted_restore"
+name = "SET_MAX_WANTED_LEVEL"
+id = "0x11DC91E6D75B42D3"
+args = ["i32 0 5"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R21 SECDR-9/SECST-6: pinned VH native_table.inc:1011 SET_MAX_WANTED_LEVEL i (verified-high); teardown restore of the value read before the set [code]"
+
+[[director_native]]
+action = "wanted_level"
+name = "GET_PLAYER_WANTED_LEVEL"
+id = "0xF6740262543ACD06"
+args = ["entity player"]
+returns = "i32"
+proof = "table_only"
+proof_source = ""
+source = "R21 SECDR-9/SECST-6: pinned VH native_table.inc:378 GET_PLAYER_WANTED_LEVEL e -> i (verified-medium); 1 Hz, > 0 sets DRIVE_WANTED [code]"
+
+# ---- R21 S4b/S5 (SECDR-7, -8; SECST-4, -5): the closed-loop drive writes and
+# readbacks on the spawned vehicle (args compiled in; the vehicle cells come
+# from the Director, never a plan cell). Writes are at least 200 ms apart, each
+# batch after the positive checks (vehicle exists, player unchanged and
+# seated); velocity in the carvel v3 domain, heading change at most 0.35 rad
+# per write. Teardown: forward speed 0, vehicle frozen, a stillness wait, then
+# the unseat (SECDR-7).
+
+[[director_native]]
+action = "veh_coords"
+name = "GET_ENTITY_COORDS"
+id = "0x6C660BB25792A0F9"
+args = ["entity vehicle", "bool"]
+returns = "v3"
+proof = "table_only"
+proof_source = ""
+source = "R21 S4b SECDR-2/-8: pinned VH native_table.inc:240 GET_ENTITY_COORDS eb -> v (verified-medium); the vehicle pose for the controller and the stillness wait [code]"
+
+[[director_native]]
+action = "veh_velocity"
+name = "SET_ENTITY_VELOCITY"
+id = "0x91692E90E3664484"
+args = ["entity vehicle", "v3 carvel"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R21 S4b SECDR-8/SECST-5: pinned VH native_table.inc:990 SET_ENTITY_VELOCITY ev (corroborated); carvel domain xy <= 20, z +-5 m/s; >= 200 ms apart [code]"
+
+[[director_native]]
+action = "veh_heading"
+name = "SET_ENTITY_HEADING"
+id = "0xBA3B9AE430D463F9"
+args = ["entity vehicle", "rad"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R21 S4b SECDR-8: pinned VH native_table.inc:973 SET_ENTITY_HEADING ef (corroborated); rad as the plan's heading row; <= 0.15 rad change per write (H1), only when the turn needs it or at 1 Hz [code]"
+
+[[director_native]]
+action = "veh_stop"
+name = "SET_VEHICLE_FORWARD_SPEED"
+id = "0x60ED09180606D50B"
+args = ["entity vehicle", "f32 0 20", "bool"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R21 S4b SECDR-7, H1: pinned VH native_table.inc:1188 SET_VEHICLE_FORWARD_SPEED efb (corroborated); speed 0 for the teardown stop, 0..20 m/s (carvel xy bound) for the drive (H1: forward speed instead of velocity writes, no vertical push), >= 200 ms apart; bool 0 (meaning not verified) [code]"
+
+[[director_native]]
+action = "veh_freeze"
+name = "FREEZE_ENTITY_POSITION"
+id = "0x294E68AB82610485"
+args = ["entity vehicle", "bool"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R21 S4b SECDR-7: pinned VH native_table.inc:183 FREEZE_ENTITY_POSITION eb (corroborated); the vehicle frozen before the unseat (Kerosene vehicles.cpp:390, :432) [code]"
+
+# ---- R21 player guard (all scenes with a teleport): at each window open and
+# 1 Hz in the window, the player is dead, has health 0, is in water, or fell
+# more than 20 m: the window is excluded (PLAYER <s> <u>; codes PLAYER_DEAD,
+# PLAYER_HEALTH0, PLAYER_WATER, PLAYER_FALL). Read-only natives on the
+# Director's own player handle; a faulted health readback reads 0 (fails
+# closed); a faulted dead/water readback reads 0 and the host's ViceHook.log
+# fault scan invalidates the run.
+
+[[director_native]]
+action = "player_dead"
+name = "IS_ENTITY_DEAD"
+id = "0x18AFB44582A4E077"
+args = ["entity player"]
+returns = "bool"
+proof = "table_only"
+proof_source = ""
+source = "R21 player guard: pinned VH native_table.inc:523 IS_ENTITY_DEAD e -> b (corroborated) [code]"
+
+[[director_native]]
+action = "player_health"
+name = "GET_ENTITY_HEALTH"
+id = "0x158C3F087DC97878"
+args = ["entity player"]
+returns = "i32"
+proof = "table_only"
+proof_source = ""
+source = "R21 player guard: pinned VH native_table.inc:243 GET_ENTITY_HEALTH e -> i (verified-high); <= 0 sets PLAYER_HEALTH0 [code]"
+
+[[director_native]]
+action = "player_water"
+name = "IS_ENTITY_IN_WATER"
+id = "0x53BB98DC221A3EDA"
+args = ["entity player"]
+returns = "bool"
+proof = "table_only"
+proof_source = ""
+source = "R21 player guard: pinned VH native_table.inc:526 IS_ENTITY_IN_WATER e -> b (corroborated) [code]"
+
+# ---- R23 find 3 (world restore after scenes): VISE scripts/examples/world_director.luau:181-188
+# (MIT, (c) 2026 letilav0) restores the weather override, the weather freeze, the wind, the
+# time scale and the clock pause (and LOD lights: DISABLE_LODLIGHTS has no pinned ViceHook
+# row, so no row here). Ids from the pinned table; args compiled in (the VISE values). Call-set
+# rule: any weather record adds all five; the Director issues them once at the teardown of a
+# scene whose weather record was issued (the flag set immediately before that native).
+
+[[director_native]]
+action = "weather_override_clear"
+name = "CLEAR_OVERRIDE_WEATHER"
+id = "0x9001C33C7F5C670E"
+args = []
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R23 find 3: pinned VH native_table.inc:63 CLEAR_OVERRIDE_WEATHER (corroborated); VISE world_director.luau:182 [code]"
+
+[[director_native]]
+action = "weather_unfreeze"
+name = "_SET_WEATHER_TYPE_FROZEN"
+id = "0x247EEB5028B53208"
+args = ["bool"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R23 find 3: pinned VH native_table.inc:6753 _SET_WEATHER_TYPE_FROZEN b (guide); always 0 (unfrozen) as VISE world_director.luau:184 [code]"
+
+[[director_native]]
+action = "wind_reset"
+name = "SET_WIND_SPEED"
+id = "0x23FB56602FF3D27D"
+args = ["f32 -1 -1"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R23 find 3: pinned VH native_table.inc:1238 SET_WIND_SPEED f (corroborated); -1.0 (the default wind) as VISE world_director.luau:186 [code]"
+
+[[director_native]]
+action = "time_scale_reset"
+name = "SET_TIME_SCALE"
+id = "0xAF7AB7A9697D509F"
+args = ["f32 1 1"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R23 find 3: pinned VH native_table.inc:1144 SET_TIME_SCALE f (corroborated); 1.0 as VISE world_director.luau:187 (never 0: the g_TimeScaleLocked trap, :129) [code]"
+
+[[director_native]]
+action = "clock_unpause"
+name = "PAUSE_CLOCK"
+id = "0x6D40C881B2E5A6F3"
+args = ["bool", "bool"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R23 find 3: pinned VH native_table.inc:776 PAUSE_CLOCK bb (corroborated); (0, 0) unpaused as VISE world_director.luau:188 (one bool there; the pinned row has two) [code]"
+
+# ---- R23 find 4 (fire natives, corroborated): VISE docs/re-shards/combat-weapons-law-1.0.2.1.md:269-272
+# (MIT, (c) 2026 letilav0) reads START_SCRIPT_FIRE, START_ENTITY_FIRE and STOP_FIRE_IN_RANGE from the
+# 1.0.2.1 handlers. START_SCRIPT_FIRE is the `fire` plan native, STOP_FIRE_IN_RANGE the `fire_stop`
+# teardown. START_ENTITY_FIRE and STOP_ENTITY_FIRE are pinned and hashed here but in no call set: the
+# only Director-owned entity they could take is the spawned vehicle, and a spawn pack has no fx scene
+# (a later reviewed rule adds them; their f32/i32/bool meanings are not verified).
+
+[[director_native]]
+action = "veh_fire"
+name = "START_ENTITY_FIRE"
+id = "0x5BB297DD3B238BE7"
+args = ["entity vehicle", "f32 1 1", "i32 0 0", "i32 0 0"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R23 find 4: pinned VH native_table.inc:1260 START_ENTITY_FIRE efii (corroborated); VISE combat-weapons-law-1.0.2.1.md:269 h,f32,i32,i32 (16B handle resolved); in no call set [code]"
+
+[[director_native]]
+action = "veh_fire_stop"
+name = "STOP_ENTITY_FIRE"
+id = "0x3BF3E1677C6F8AE2"
+args = ["entity vehicle", "bool", "bool"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R23 find 4: pinned VH native_table.inc:1288 STOP_ENTITY_FIRE ebb (corroborated); VISE combat-weapons-law-1.0.2.1.md:271 h,b,b; in no call set [code]"
+
+# ---- R23 combat scene (v02-combat): the player is the camera subject (gameplay camera) with
+# explosions 8-25 m away, so the Director makes the player invincible for every fx scene and
+# restores it at the teardown. Id from the pinned table. Call-set rule: any explosion or fire
+# record adds player_invincible.
+
+[[director_native]]
+action = "player_invincible"
+name = "SET_ENTITY_INVINCIBLE"
+id = "0x3BD903475A3C78C9"
+args = ["entity player", "bool"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R23 combat: pinned VH native_table.inc:975 SET_ENTITY_INVINCIBLE eb (verified-medium); (player, 1) before the first fx native of a scene (the flag first), (player, 0) at its teardown [code]"
+
+# ---- R26 S8: the crowd readback. Ids from the pinned table (61ea9b70); args compiled in (the
+# Director's own player position, radius 50 m, type 1 peds / 2 vehicles: VISE luau-cookbook
+# 1.0.2.1 uses type 2 for vehicles in game, Cron avatar3d.cpp:477 type 3 for objects in game;
+# 1 = peds follows the same entity-type order [inferred]). Call-set rule: a crowd record adds
+# all four. Per count: CREATE_ITEMSET(1) -> a handle > 0 or no count; _GET_ENTITIES_NEAR_POINT
+# into it; GET_ITEMSET_SIZE (0..LB_CROWD_MAX, else the sample is dropped); DESTROY_ITEMSET
+# always after a created set, in the same step (nothing outlives the step).
+
+[[director_native]]
+action = "crowd_set_new"
+name = "CREATE_ITEMSET"
+id = "0xCCDFF9A55E50E9F7"
+args = ["bool"]
+returns = "handle itemset"
+proof = "table_only"
+proof_source = ""
+source = "R26 S8: pinned VH native_table.inc:86 CREATE_ITEMSET b -> i (corroborated); (1) as Cron avatar3d.cpp:471 in game [code]"
+
+[[director_native]]
+action = "crowd_near"
+name = "_GET_ENTITIES_NEAR_POINT"
+id = "0xF9ACE1E1A64A83B4"
+args = ["v3 world", "f32 50 50", "handle itemset", "i32 1 2"]
+returns = "i32"
+proof = "table_only"
+proof_source = ""
+source = "R26 S8: pinned VH native_table.inc:6402 _GET_ENTITIES_NEAR_POINT vfii -> i (guide); in game on 1.0.2.1: VISE luau-cookbook:1304 (type 2), Cron avatar3d.cpp:477 (type 3) [code]"
+
+[[director_native]]
+action = "crowd_size"
+name = "GET_ITEMSET_SIZE"
+id = "0x539FE756AA0D1C8A"
+args = ["handle itemset"]
+returns = "i32"
+proof = "table_only"
+proof_source = ""
+source = "R26 S8: pinned VH native_table.inc:295 GET_ITEMSET_SIZE i -> i (corroborated); the count, 0..LB_CROWD_MAX or the sample is dropped [code]"
+
+[[director_native]]
+action = "crowd_set_free"
+name = "DESTROY_ITEMSET"
+id = "0xEFAB646D8ED43960"
+args = ["handle itemset"]
+returns = "none"
+proof = "table_only"
+proof_source = ""
+source = "R26 S8: pinned VH native_table.inc:120 DESTROY_ITEMSET i (corroborated); always right after the size readback of a created set [code]"
+
+# ---- F7 (recording review: seated vehicles airborne at spawn): after the seat is confirmed
+# the Director places the vehicle on the ground once, then holds the camera and the window
+# until the vehicle's z speed (from veh_coords samples) stays under 0.2 m/s for 0.5 s (at most 3 s).
+
+[[director_native]]
+action = "veh_ground"
+name = "SET_VEHICLE_ON_GROUND_PROPERLY"
+id = "0xFE1F80AD8D9CCCDA"
+args = ["entity vehicle", "bool", "i32 0 0", "bool"]
+returns = "bool"
+proof = "table_only"
+proof_source = ""
+source = "F7: pinned VH native_table.inc:1213 SET_VEHICLE_ON_GROUND_PROPERLY ebib -> b (corroborated; the three extra params are unnamed in the NativeDB, the Director passes 0, 0, 0); issued once on the seated, confirmed vehicle before the settle hold [code]"

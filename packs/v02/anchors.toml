@@ -1,0 +1,27 @@
+# V0.2 benchmark pack anchors. fly-* are camera-flight starts (UNSCOUTED: not read back in game); base-01-r1 is the unscored sanity vista
+# copied verbatim from packs/v01. Never log or print these values.
+
+[[anchor]]
+id = "fly-hwy-r1"
+pos = [-2054.644, -5476.835, 2.679]
+heading_deg = 355.805
+region_class = "highway"
+
+[[anchor]]
+id = "fly-city-r1"
+pos = [-2301.294, -3000.520, 15.892]
+heading_deg = 339.226
+region_class = "inland-town"
+
+# fly-sq-r1 (Loop 7 T4): the far end of the recorded dense streets, where flight 4 starts its street-level run back out (z = camera z - 10 m, the fly-* rule).
+[[anchor]]
+id = "fly-sq-r1"
+pos = [-396.149, 2315.714, 18.024]
+heading_deg = 144.265
+region_class = "city-core"
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.2, 7141.2, 162.2]
+heading_deg = 177.0
+region_class = "inland-vista"

@@ -1,0 +1,47 @@
+schema = "lbench-scenepack/1"
+
+# Synthetic R20 S3a spawn probe pack (SECST-1..-4, -10, -11, -13): an anchor
+# scene, the anchor again, then the spawn scene last (sterile, wanted 0, static
+# camera): one vehicle of the proven model key at a named anchor 6..30 m from
+# the scene anchor, spawned by the Director at STAGE through the pinned
+# ViceHook spawnVehicle export and deleted in teardown. Compiles only under
+# `--probe vs-spawn` with `--spawn`. FAKE anchors and paths (not game locations).
+[pack]
+id = "spawn-a"
+version = "1.0.0"
+title = "Synthetic vehicle spawn probe pack"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "spawn-vehicle"]
+order = ["base-01", "base-01", "car-01"]
+anchor_scene = "base-01"
+warmup = "none"
+
+[[scene]]
+id = "base-01"
+title = "Anchor, static script camera"
+class = "probe"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "a01"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-a.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "car-01"
+title = "One spawned vehicle, static wide"
+class = "probe"
+tags = ["vehicles"]
+bottleneck_hint = "mixed"
+anchor = "a02"
+requires = { backend = ["teleport", "clock", "weather", "spawn-vehicle"] }
+setup = { time = "14:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-car.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+events = [
+  { at_frame = 0, action = "spawn-vehicle", at = "car-p1", model = "sedan-a" },
+]

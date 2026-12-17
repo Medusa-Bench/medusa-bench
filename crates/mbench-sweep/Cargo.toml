@@ -1,0 +1,40 @@
+[package]
+name = "mbench-sweep"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# PLAN-V1 V1-1: the T0 sweep runner (spec, allowlist table, INI writer for
+# the two allowlisted test-copy files, durable marker and journal, Job-object
+# spawn of the launch tool, comparison table). Every dependency is already in
+# Cargo.lock (no new lock package).
+[dependencies]
+mbench-core = { version = "0.1.0", path = "../mbench-core" }
+mbench-detect = { version = "0.1.0", path = "../mbench-detect" }
+mbench-logs = { version = "0.1.0", path = "../mbench-logs" }
+mbench-runtime = { version = "0.1.0", path = "../mbench-runtime" }
+mbench-stats = { version = "0.1.0", path = "../mbench-stats" }
+# V1-1G: the V1-P arm gate (`vh state` library form) for arm `sweep`. A
+# workspace path dependency already in Cargo.lock; no new lock package.
+mbench-vicehook = { version = "0.1.0", path = "../mbench-vicehook" }
+# V1-1F.1: PresentMon capture per measured launch (`capture::run_unpersisted`),
+# its readiness checks and `fg::observed_fg`. A workspace path dependency
+# already in Cargo.lock; no new lock package.
+mbench-presentmon = { version = "0.1.0", path = "../mbench-presentmon" }
+# The sweep run id: the system CSPRNG (ProcessPrng), the version already in
+# Cargo.lock, no features (as mbench-pack's nonce).
+getrandom = { version = "=0.4.4", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_IO", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_Power", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_Com"] }
+
+[features]
+# SECV11-D1-1 (A10a): the arm-gate injection seam is compiled only under
+# `cfg(test)` or this feature. Never enabled by a normal dependency: the
+# A10c gate checks `cargo tree -e features,normal -p mbench`.
+testkit = []
+
+[dev-dependencies]
+mbench-testkit = { path = "../mbench-testkit" }

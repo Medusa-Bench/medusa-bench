@@ -1,0 +1,11 @@
+Scene pack data in this folder (pack.toml, anchors.toml, paths/*.toml) is
+licensed under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Attribution: scene definitions by lbench. base-01-r1 and str-02-r1 are copied
+from packs/v01 (research/R15/anchors-candidates.toml). The road route points
+and the cp-start and car-c1 points are derived from the VIrage project's fast-drive
+recording (github.com/VIrage-bench/VIrage, tracks/zones/fast-drive.toml, MIT
+licence, Copyright the VIrage authors): sampled every 50 m, z lowered by the
+recording's 10 m camera height. They are UNSCOUTED until approved with
+screenshots.

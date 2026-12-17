@@ -1,0 +1,14 @@
+# PLACEHOLDER (V1-5a): synthetic numbers, not game locations. V1-5b replaces this file.
+interp = "linear"
+
+[[key]]
+t_s = 0.0
+pos = [-1736.875, -2426.125, 162.875]
+rot_deg = [-5.75, 1.25, 35.75]
+fov = 60.0
+
+[[key]]
+t_s = 40.0
+pos = [-1586.375, -2426.125, 162.875]
+rot_deg = [-5.75, 1.25, 35.75]
+fov = 60.0

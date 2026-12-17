@@ -1,0 +1,32 @@
+schema = "lbench-scenepack/1"
+
+# V1-8 MO-1c motion pack for L-M3 (PROVISIONAL path until a scouting launch checks clearance): a street-level
+# road flight along R15 str-02 rank 1 (VIrage's in-game recorded drive), about 24 m/s, camera at least 6 m
+# over the road, pitch -6 deg, centripetal keys, streaming focus on the camera; the path covers the 60 s
+# settle and the 60 s window (126 s). A probe-class scene (the camera natives are not in_game yet); its
+# `fast-traversal` tag selects the flight speed and angular caps (BD-MO1c-2). The one scene runs twice (two
+# windows). Compiles under the VsMotion probe step only (`--probe vs-motion`). Real coordinates live in
+# anchors.toml and paths/ only; never log or print them.
+[pack]
+id = "motion-flight"
+version = "1.0.0"
+title = "V1-8 street-level road flight"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["flight-01", "flight-01"]
+anchor_scene = "flight-01"
+warmup = "none"
+
+[[scene]]
+id = "flight-01"
+title = "Highway, street-level flight, camera focus, midday"
+class = "probe"
+tags = ["fast-traversal", "streaming"]
+bottleneck_hint = "stream"
+anchor = "str-02-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0 }
+camera = { type = "c2lite", path = "paths/flight-str-02.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

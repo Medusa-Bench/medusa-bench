@@ -1,0 +1,20 @@
+# PLACEHOLDER (V1-5a): synthetic numbers, not game locations. V1-5b replaces this file.
+
+[[anchor]]
+id = "base-01-home"
+pos = [1103.125, -1907.375, 120.625]
+heading_deg = 47.5
+region_class = "inland-vista"
+
+[[anchor]]
+id = "city-01-home"
+pos = [-1314.375, 2080.625, 133.875]
+heading_deg = 78.75
+region_class = "city-core"
+
+[[anchor]]
+id = "fx-01-home"
+pos = [-2158.375, 2772.625, 185.875]
+heading_deg = 203.75
+region_class = "port-industrial"
+

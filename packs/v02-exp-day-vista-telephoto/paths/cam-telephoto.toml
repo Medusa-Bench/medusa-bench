@@ -1,0 +1,22 @@
+# Experiment pack-lab: telephoto FOV sweep from the packs/v01 vista-static camera pose.
+# Fixed camera, pitch -6 deg, yaw centred on the vista heading; FOV 60 -> 20 -> 60 over 120 s.
+# Never log or print these values.
+interp = "linear"
+
+[[key]]
+t_s = 0.0
+pos = [-3060.2, 7141.2, 165.2]
+rot_deg = [-6.0, 0.0, 177.0]
+fov = 60.0
+
+[[key]]
+t_s = 60.0
+pos = [-3060.2, 7141.2, 165.2]
+rot_deg = [-6.0, 0.0, 177.0]
+fov = 20.0
+
+[[key]]
+t_s = 120.0
+pos = [-3060.2, 7141.2, 165.2]
+rot_deg = [-6.0, 0.0, 177.0]
+fov = 60.0

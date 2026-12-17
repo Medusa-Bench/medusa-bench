@@ -1,0 +1,36 @@
+schema = "lbench-scenepack/1"
+
+# v0.4 busy streets: the Director drives a sedan 2.3 km along the recorded city lane (the busy, car-packed approach into downtown) at up to 12 m/s (populated, 3x density), 90 s window.
+# H2 rebuild: the start and the route are on a lane the game's own autopilot drove (the earlier on-foot line put
+# the car 12 m up, in a construction corner). The player is invincible while seated (restored at the teardown);
+# a stuck car (no progress for 10 s) ends the scene cleanly instead of measuring a parked car.
+# Loop 7 T4 ("busier"): density is already the top of the closed population set (3.0, with the density cap); the clock now matches the
+# busy, dark flight-city-entry the user liked (18:30, evening traffic) on the same road. The closed set is not widened here.
+# Runs only with: --probe vs-drive --spawn. Coordinates: see anchors.toml and paths/ (UNSCOUTED; approve with screenshots).
+[pack]
+id = "v02-drive-city"
+version = "0.2.0"
+title = "Benchmark v0.2: driving downtown"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "spawn-vehicle"]
+order = ["drive-city"]
+warmup = "none"
+
+[[scene]]
+id = "drive-city"
+title = "Seated drive through busy city streets, heavy traffic"
+class = "probe"
+tags = ["vehicles", "live-population", "streaming"]
+bottleneck_hint = "mixed"
+anchor = "city-dr-r1"
+route = "paths/city-downtown.toml"
+requires = { backend = ["teleport", "clock", "weather", "spawn-vehicle"] }
+setup = { time = "18:30", weather = "clear", wanted_max = 0, population = "populated", population_level = 3.0 }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 10, settle_max_s = 45, window_s = 90, warm = true }
+measure = { primary = "rendered_fps" }
+events = [
+  { at_frame = 0, action = "spawn-vehicle", at = "car-c1", model = "sedan-a" },
+]
+vehicle = { mode = "drive" }

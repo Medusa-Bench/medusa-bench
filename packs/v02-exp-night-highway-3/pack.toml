@@ -1,0 +1,33 @@
+schema = "lbench-scenepack/1"
+
+# Experiment pack-lab: density-slope twin of packs/v02-night-highway-drive (scene drive).
+# Same anchors, routes (main and fallback), spawn and clock 22:00 copied verbatim; only the population
+# level changes (1.0 -> 3.0) and the tags add density-multiplier. Runs only with: --probe vs-drive --spawn.
+# Coordinates: see anchors.toml and paths/ (UNSCOUTED; approve with screenshots).
+[pack]
+id = "v02-exp-night-highway-3"
+version = "0.1.0"
+title = "Benchmark v0.2 experiment: night highway drive 3.0"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "spawn-vehicle"]
+order = ["drive"]
+warmup = "none"
+
+[[scene]]
+id = "drive"
+title = "Seated night drive along the highway, heavy traffic"
+class = "probe"
+tags = ["night", "local-lights", "headlights", "vehicles", "live-population", "density-multiplier", "streaming"]
+bottleneck_hint = "mixed"
+anchor = "str-02-r1"
+route = "paths/road-north.toml"
+requires = { backend = ["teleport", "clock", "weather", "spawn-vehicle"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, population = "populated", population_level = 3.0 }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 10, settle_max_s = 45, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+events = [
+  { at_frame = 0, action = "spawn-vehicle", at = "car-s1", model = "sedan-a" },
+]
+vehicle = { mode = "drive", fallback = ["paths/road-near.toml"] }

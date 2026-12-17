@@ -1,0 +1,8 @@
+# V1-5b.VS test anchor: research/R15/anchors-candidates.toml base-01 rank 1, copied verbatim
+# (x, y, heading); z = POI z + 1 m. Never log or print these values.
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.2, 7141.2, 162.2]
+heading_deg = 177.0
+region_class = "inland-vista"

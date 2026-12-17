@@ -1,0 +1,57 @@
+# lbench-director.asi import allowlist (SECV14-4, PV14-3). One "<dll>!<name>" per line; the DLL
+# name compares ASCII case-insensitively, the function name exactly. The built DLL's import table
+# (dumpbin /IMPORTS, by name; an ordinal import fails) must be a subset of this list. Any edit is a
+# reviewed change; a name banned by SECV14-4 (GetProcAddress, LoadLibrary*, CreateProcess*,
+# WinExec, ShellExecute*, ws2_32, winhttp, wininet) is never listed: a ban hit fails A1.
+
+# ViceHook 0.6.0 (exactly the eleven director/vicehook.def names; R20 S3a SECST-1 adds spawnVehicle)
+ViceHook.dll!scriptRegister
+ViceHook.dll!scriptUnregister
+ViceHook.dll!scriptWait
+ViceHook.dll!nativeInit
+ViceHook.dll!nativePush64
+ViceHook.dll!nativeCall
+ViceHook.dll!nativeExists
+ViceHook.dll!getGameVersion
+ViceHook.dll!getHookVersion
+ViceHook.dll!logLine
+ViceHook.dll!spawnVehicle
+
+# kernel32, used by director/os_win.c (SECV14-4, -10, -11)
+KERNEL32.dll!CreateMutexW
+KERNEL32.dll!CreateEventW
+KERNEL32.dll!OpenEventW
+KERNEL32.dll!CloseHandle
+KERNEL32.dll!CreateFileW
+KERNEL32.dll!GetFileSizeEx
+KERNEL32.dll!GetFileInformationByHandle
+KERNEL32.dll!GetFinalPathNameByHandleW
+KERNEL32.dll!ReadFile
+KERNEL32.dll!WriteFile
+KERNEL32.dll!GetModuleFileNameW
+KERNEL32.dll!GetModuleHandleW
+# FIX-6 (FIX6-D5): the loaded-module snapshot; os_win.c now also calls GetCurrentProcess (listed
+# in the static-CRT block below).
+KERNEL32.dll!K32EnumProcessModules
+KERNEL32.dll!GetEnvironmentVariableW
+KERNEL32.dll!GetLastError
+KERNEL32.dll!GetSystemTimePreciseAsFileTime
+KERNEL32.dll!QueryPerformanceCounter
+KERNEL32.dll!QueryPerformanceFrequency
+
+# Static CRT (MSVC 14.29.30133 /MT; libcmt gs_cookie/gs_support/gs_report only: the /GS cookie
+# seed and the __report_gsfailure path). Listed by name from the first double build; reviewed by
+# the main session before merge; never regenerated automatically. No UCRT is linked (link
+# /NODEFAULTLIB libcmt.lib libvcruntime.lib kernel32.lib, /ENTRY:lb_dll_entry), so the UCRT's
+# GetProcAddress/LoadLibraryExW are not imported.
+KERNEL32.dll!GetSystemTimeAsFileTime
+KERNEL32.dll!GetCurrentProcessId
+KERNEL32.dll!GetCurrentThreadId
+KERNEL32.dll!GetCurrentProcess
+KERNEL32.dll!TerminateProcess
+KERNEL32.dll!IsProcessorFeaturePresent
+KERNEL32.dll!SetUnhandledExceptionFilter
+KERNEL32.dll!UnhandledExceptionFilter
+KERNEL32.dll!RtlCaptureContext
+KERNEL32.dll!RtlLookupFunctionEntry
+KERNEL32.dll!RtlVirtualUnwind

@@ -1,0 +1,9 @@
+[2026-12-09 10:00:00.100] [info] Config::Reload Trying to load ini from: D:\Synthetic\Pkg\bin\OptiScaler.ini
+[2026-12-09 10:00:00.200] [warning] OptiScaler v0.9.5-final (90d9568) loaded
+[2026-12-09 10:00:00.300] [info] FrameGen.Enabled: true
+[2026-12-09 10:00:00.301] [info] FrameGen.FGInput: upscaler
+[2026-12-09 10:00:00.302] [info] FrameGen.FGOutput: xefg
+[2026-12-09 10:00:01.000] [warning] IFGFeature::StartNewFrame Frame count jumped too much! _frameCount: 1, _lastDispatchedFrame: 0
+[2026-12-09 10:00:02.000] [info] XeSS Upscaler created for the swapchain
+[2026-12-09 10:00:03.000] [info] nothing the grammar knows
+[2026-12-09 10:00:04.000] [warning] OptiScaler v0.7.0 loaded

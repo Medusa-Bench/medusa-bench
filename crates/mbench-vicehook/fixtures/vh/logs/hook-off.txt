@@ -1,0 +1,4 @@
+[12:00:00.001] ViceHook 0.6.0 in X:\fixture\mods
+[12:00:05.120] game image at 00007FF6A0000000 (larp-image-fixture.exe), build 1794606036 (Xbox Series 1.0.2.1)
+[12:00:05.300] natives bound: 12
+[12:00:05.310] PLAYER_PED_ID, GET_FRAME_COUNT or GET_ID_OF_THIS_THREAD missing: ViceHook stays off

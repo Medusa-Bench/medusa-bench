@@ -1,0 +1,11 @@
+Scene pack data in this folder (pack.toml, anchors.toml) is licensed under the
+Creative Commons Attribution 4.0 International licence (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+Attribution: scene definitions by lbench. The fx-near-c carrier is copied from
+packs/v02-fx-close; every other anchor (walk, cars, explosion points, shot origins
+and targets) and the camera path paths/combat-cam.toml are derived from it (offsets
+along its heading on the same ground) and are UNSCOUTED until approved with
+screenshots.
+
+No third-party path data is used in this pack.

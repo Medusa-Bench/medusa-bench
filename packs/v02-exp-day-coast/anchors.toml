@@ -1,0 +1,14 @@
+# Experiment pack-lab day anchors: base-01-r1 and ngt-01-r1 copied verbatim from
+# packs/v01/anchors.toml (the same values as packs/v02-night-coast). Never log or print these values.
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.2, 7141.2, 162.2]
+heading_deg = 177.0
+region_class = "inland-vista"
+
+[[anchor]]
+id = "ngt-01-r1"
+pos = [2183.743, 1087.094, 3.36]
+heading_deg = 165.5
+region_class = "beach-strip"

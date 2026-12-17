@@ -1,0 +1,6 @@
+2026-12-09T10:01:00.000000Z  INFO larp_gpu::sessionwatch: session watch (LARP_SESSION_WATCH=0 for none): minute 1: in the world 37.4 fps with 3.0 ms a frame waiting for the GPU; MB and counts now, with the change since the last line: the card's own in use 9593, its budget 15419
+2026-12-09T10:02:00.000000Z  INFO larp_gpu::sessionwatch: session watch (LARP_SESSION_WATCH=0 for none): minute 2: in the world 33.8 fps with 5.0 ms a frame waiting for the GPU (the run's best minute: 37.4 fps with 3.0 ms); MB and counts now
+2026-12-09T10:03:00.000000Z  INFO larp_gpu::sessionwatch: session watch (LARP_SESSION_WATCH=0 for none): minute 3: no second of it in the world (the run's best minute: 37.4 fps with 3.0 ms); MB and counts now
+2026-12-09T10:03:20.000000Z  INFO larp_gpu::sessionwatch: session watch: scene break 1 (14 s with under 500 draws a frame: a load, a menu or a cut to black) and 20 s of the world since: before it 37.2 fps with 1.9 ms a frame waiting for the GPU
+2026-12-09T10:05:00.000000Z  INFO larp_gpu::sessionwatch: session watch: scene break 2 (3 s with under 500 draws a frame: a load, a menu or a cut to black); the rest of the line is ignored
+2026-12-09T10:05:10.000000Z  INFO larp_gpu::sessionwatch: session watch: something nobody has a grammar for

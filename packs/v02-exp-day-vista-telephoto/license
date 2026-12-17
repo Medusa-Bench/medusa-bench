@@ -1,0 +1,10 @@
+Scene pack data in this folder (pack.toml, anchors.toml, paths/*.toml) is
+licensed under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Attribution: scene definitions by lbench. The anchor base-01-r1 and the
+sanity-spin camera path pan-vista.toml are copied verbatim from packs/v01
+and packs/v02 (research/R15/anchors-candidates.toml). The telephoto camera
+path is derived from the packs/v01 vista-static camera pose.
+
+No third-party path data is used in this pack.

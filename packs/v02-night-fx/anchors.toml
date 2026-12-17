@@ -1,0 +1,165 @@
+# Night 22:00 clone of packs/v02-combat anchors (values copied verbatim; only the pack clock pin changed).
+# v0.2 combat anchors (v0.7): sterile port-industrial relocation on flat open ground
+# (region_class "port-industrial"), the same local layout as v0.6 rotated and translated to the
+# port-industrial carrier. Layout in the carrier frame (right, forward): the player walks four short
+# forward legs (0..10.5 m ahead, at most 0.8 m to either side, so the over-the-shoulder camera always
+# faces the fight); the look-at point 20 m ahead, 1 m up; cars and explosion points 19..24 m ahead
+# (|side| <= 6 m, 8+ m from the whole walk, <= 25 m from the carrier); shot targets 14.5..16.5 m ahead
+# (4+ m from the walk); shot origins 27.5..28.5 m ahead, 1.4 m up. UNSCOUTED as a combat spot.
+# Never log or print these values.
+
+[[anchor]]
+id = "fx-near-c"
+pos = [-2454.420, 1808.689, 29.600]
+heading_deg = 240.7
+region_class = "port-industrial"
+
+[[anchor]]
+id = "w-1"
+pos = [-2451.412, 1807.918, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "w-2"
+pos = [-2449.383, 1805.404, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "w-3"
+pos = [-2446.763, 1804.965, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "w-4"
+pos = [-2445.410, 1803.289, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "look"
+pos = [-2436.978, 1798.901, 30.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "car-1"
+pos = [-2435.653, 1802.286, 29.600]
+heading_deg = 150.7
+region_class = "port-industrial"
+
+[[anchor]]
+id = "car-2"
+pos = [-2437.281, 1796.319, 29.600]
+heading_deg = 150.7
+region_class = "port-industrial"
+
+[[anchor]]
+id = "car-3"
+pos = [-2434.069, 1797.957, 29.600]
+heading_deg = 150.7
+region_class = "port-industrial"
+
+[[anchor]]
+id = "c-p1"
+pos = [-2440.199, 1795.205, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "c-p2"
+pos = [-2434.478, 1804.379, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "c-p3"
+pos = [-2436.854, 1794.016, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "c-p4"
+pos = [-2431.871, 1800.851, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "c-p5"
+pos = [-2438.438, 1798.344, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "c-p6"
+pos = [-2432.609, 1798.513, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "c-p7"
+pos = [-2438.923, 1793.801, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "c-p8"
+pos = [-2432.940, 1802.828, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "s-t1"
+pos = [-2438.697, 1806.058, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "s-t2"
+pos = [-2440.458, 1802.918, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "s-t3"
+pos = [-2442.656, 1800.023, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "s-t4"
+pos = [-2442.228, 1797.719, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "s-t5"
+pos = [-2438.269, 1803.753, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "s-t6"
+pos = [-2440.903, 1801.104, 29.600]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "s-f1"
+pos = [-2427.359, 1799.695, 31.000]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "s-f2"
+pos = [-2429.566, 1794.741, 31.000]
+heading_deg = 251.3
+region_class = "port-industrial"
+
+[[anchor]]
+id = "s-f3"
+pos = [-2433.081, 1790.521, 31.000]
+heading_deg = 251.3
+region_class = "port-industrial"

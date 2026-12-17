@@ -1,0 +1,44 @@
+schema = "lbench-scenepack/1"
+
+# Synthetic MO-4 fx pack (SECMO4-1..-8): an anchor scene, the anchor again, then
+# the fx scene last (sterile, wanted 0, static camera): two fires at start, then
+# explosions every 5 s cycling the tags. Compiles only under `--probe vs-fx` with
+# `--fx`. FAKE anchors and paths (not game locations).
+[pack]
+id = "fx-a"
+version = "1.0.0"
+title = "Synthetic explosions and fire pack"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "explosion", "fire"]
+order = ["base-01", "base-01", "fx-01"]
+anchor_scene = "base-01"
+warmup = "none"
+fx_opt_in = true
+
+[[scene]]
+id = "base-01"
+title = "Anchor, static script camera"
+class = "probe"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "a01"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-a.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "fx-01"
+title = "Explosions and fire, static wide"
+class = "probe"
+tags = ["explosions", "fire"]
+bottleneck_hint = "mixed"
+anchor = "a02"
+requires = { backend = ["teleport", "clock", "weather", "explosion", "fire"] }
+setup = { time = "14:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-fx.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+fx = { kind = "both", start_s = 3, rate_s = 5, max_events = 8, points = ["fx-p1", "fx-p2", "fx-p3"], tags = ["grenade", "car", "bullet"], fire_points = ["fx-f1"] }

@@ -1,0 +1,3 @@
+# Medusa Bench community bot. Needs Python 3.11 or newer (tomllib); tested with Python 3.12 and websockets 12.0.
+# The upper bound keeps a fresh install on the tested API: widen it only after the tests pass with the newer version.
+websockets>=12.0,<13.0

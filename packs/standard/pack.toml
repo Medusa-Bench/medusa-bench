@@ -1,0 +1,145 @@
+schema = "lbench-scenepack/1"
+
+[pack]
+id = "standard"
+version = "0.1.0"
+title = "Standard pack, placeholder anchors"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite", "explosion", "fov"]
+order = ["base-01", "fx-01-first", "city-01", "city-03", "wat-01", "fol-01", "fx-01", "ngt-01", "str-02", "base-02", "base-01"]
+anchor_scene = "base-01"
+warmup = "pass"
+max_world_minutes = 18
+
+[[scene]]
+id = "base-01"
+title = "Anchor, slow pan"
+class = "gate"
+tags = ["far-detail", "sky", "foliage-far", "low-sun-shadows", "gpu"]
+bottleneck_hint = "gpu"
+anchor = "base-01-home"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "08:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0 }
+camera = { type = "c2lite", path = "paths/base-01.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 40, warm = true }
+measure = { primary = "rendered_fps", secondary = ["draws_median"] }
+
+[[scene]]
+id = "fx-01-first"
+title = "First-hit explosions, cold"
+class = "detector"
+tags = ["first-hit", "explosions", "particles"]
+bottleneck_hint = "mixed"
+anchor = "fx-01-home"
+requires = { backend = ["teleport", "clock", "weather", "explosion"] }
+setup = { time = "14:00", weather = "clear", wanted_max = 0 }
+camera = { type = "static", path = "paths/fx-01.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 45, warm = false }
+measure = { primary = "rendered_fps" }
+# MO-4: explosions and smoke move to the scene fx block (last scene of an fx pack).
+
+[[scene]]
+id = "city-01"
+title = "Dense draw calls, ground move"
+class = "controlled"
+tags = ["dense-city", "draw-calls", "cpu"]
+bottleneck_hint = "cpu"
+anchor = "city-01-home"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0 }
+camera = { type = "c2lite", path = "paths/city-01.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "city-03"
+title = "FOV sweep, VRAM detector"
+class = "detector"
+tags = ["vram", "telephoto", "far-detail"]
+bottleneck_hint = "vram"
+anchor = "city-03-home"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite", "fov"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0 }
+camera = { type = "c2lite", path = "paths/city-03.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 40, warm = true }
+measure = { primary = "lowest5s_window" }
+
+[[scene]]
+id = "wat-01"
+title = "Water reflections, lateral move"
+class = "gate"
+tags = ["water", "reflections", "far-detail", "gpu"]
+bottleneck_hint = "gpu"
+anchor = "wat-01-home"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "19:00", weather = "clear", wanted_max = 0 }
+camera = { type = "c2lite", path = "paths/wat-01.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 40, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "fol-01"
+title = "Near foliage, slow pan"
+class = "gate"
+tags = ["foliage-near", "alpha-test", "overdraw", "gpu"]
+bottleneck_hint = "gpu"
+anchor = "fol-01-home"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 100.0 }
+camera = { type = "c2lite", path = "paths/fol-01.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 40, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "fx-01"
+title = "Explosions and smoke, static wide"
+class = "detector"
+tags = ["explosions", "particles", "smoke", "decals", "cpu", "gpu"]
+bottleneck_hint = "mixed"
+anchor = "fx-01-home"
+requires = { backend = ["teleport", "clock", "weather", "explosion"] }
+setup = { time = "14:00", weather = "clear", wanted_max = 0 }
+camera = { type = "static", path = "paths/fx-01.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 45, warm = true }
+measure = { primary = "rendered_fps" }
+# MO-4: explosions and smoke move to the scene fx block (last scene of an fx pack).
+
+[[scene]]
+id = "ngt-01"
+title = "Night local lights, slow move"
+class = "controlled"
+tags = ["night", "local-lights", "emissive"]
+bottleneck_hint = "gpu"
+anchor = "ngt-01-home"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "23:00", weather = "clear", wanted_max = 0 }
+camera = { type = "c2lite", path = "paths/ngt-01.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 45, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "str-02"
+title = "Fast traversal flight path"
+class = "flight"
+tags = ["fast-traversal", "streaming"]
+bottleneck_hint = "stream"
+anchor = "str-02-home"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0 }
+camera = { type = "c2lite", path = "paths/str-02.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 60, warm = true }
+measure = { primary = "stall_rate" }
+
+[[scene]]
+id = "base-02"
+title = "Overhead check, static"
+class = "gate"
+tags = ["overhead-check", "gpu"]
+bottleneck_hint = "gpu"
+anchor = "base-02-home"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 200.0 }
+camera = { type = "static", path = "paths/base-02.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 40, warm = true }
+measure = { primary = "rendered_fps", secondary = ["draws_median"] }

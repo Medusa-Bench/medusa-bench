@@ -1,0 +1,52 @@
+# v0.4 fallback: the first 600 m of the fast highway stretch (when the long one is blocked). UNSCOUTED, same source as road-north-fast.toml. Never log or print these values.
+kind = "route"
+bucket = "all"
+repeat = 1
+
+[[point]]
+pos = [-2473.631, -3973.268, 6.750]
+speed_mps = 14.0
+
+[[point]]
+pos = [-2471.330, -3923.322, 7.335]
+speed_mps = 14.0
+
+[[point]]
+pos = [-2469.474, -3873.356, 8.164]
+speed_mps = 14.0
+
+[[point]]
+pos = [-2467.184, -3823.409, 9.351]
+speed_mps = 14.0
+
+[[point]]
+pos = [-2464.339, -3773.490, 10.761]
+speed_mps = 14.0
+
+[[point]]
+pos = [-2459.995, -3723.685, 12.511]
+speed_mps = 14.0
+
+[[point]]
+pos = [-2452.784, -3674.213, 14.738]
+speed_mps = 14.0
+
+[[point]]
+pos = [-2444.068, -3624.979, 16.219]
+speed_mps = 14.0
+
+[[point]]
+pos = [-2435.147, -3575.782, 15.026]
+speed_mps = 14.0
+
+[[point]]
+pos = [-2428.143, -3526.283, 12.958]
+speed_mps = 14.0
+
+[[point]]
+pos = [-2423.504, -3476.499, 14.131]
+speed_mps = 14.0
+
+[[point]]
+pos = [-2418.220, -3426.782, 18.216]
+speed_mps = 14.0

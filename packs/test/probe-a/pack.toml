@@ -1,0 +1,46 @@
+schema = "lbench-scenepack/1"
+
+[pack]
+id = "probe-a"
+version = "1.0.0"
+title = "Synthetic probe pack for the plan corpus"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "explosion", "fire", "spawn-ped", "density", "entity-readback"]
+order = ["base-01", "fx-01", "base-01"]
+anchor_scene = "base-01"
+warmup = "pass"
+
+[[scene]]
+id = "base-01"
+title = "Anchor, static camera, clear day"
+class = "probe"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "a01"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0 }
+camera = { type = "static", path = "paths/cam-a.toml" }
+timeline = { settle_min_s = 10, settle_max_s = 20, window_s = 30, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "fx-01"
+title = "Explosions, fire and two spawns at the second anchor"
+class = "probe"
+tags = ["explosions", "fire", "crowd"]
+bottleneck_hint = "mixed"
+anchor = "a02"
+requires = { backend = ["explosion", "fire", "spawn-ped", "density", "entity-readback"] }
+setup = { time = "14:30", density = { peds = 0.5, vehicles = 0.25 } }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 5, settle_max_s = 15, window_s = 45, warm = true }
+measure = { primary = "rendered_fps", secondary = ["entities", "stall_rate"] }
+events = [
+  { at_frame = 120, action = "explosion", at = "a02", tag = 0, size = 1.0, audible = true },
+  { at_frame = 240, action = "smoke", at = "a02", tag = 12, size = 3.0 },
+  { at_frame = 360, action = "fire", at = "a02", max_children = 25 },
+  { at_frame = 400, action = "spawn-ped", at = "a02", model = "ped-a" },
+  { at_frame = 1200, action = "spawn-ped", at = "a02", model = "ped-b" },
+  { at_frame = 1300, action = "weather-set", weather = "rain" },
+]

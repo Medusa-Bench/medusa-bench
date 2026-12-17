@@ -1,0 +1,100 @@
+# Medusa Bench CI: project gates and cheap hygiene on every push / pull request to master.
+# Gates mirror CLAUDE.md / CONTRIBUTING.md:
+#   cargo build --release --locked -j 4
+#   cargo clippy --workspace --all-targets --locked -j 4 -- -D warnings
+#   cargo test --workspace --no-fail-fast --exclude mbench-sweep --locked -j 4
+#   tools\run-test-probes.ps1
+# and the hygiene job rejects binaries/logs/env files and secrets/personal paths in the diff.
+# The Director suite (tools\director\test.cmd) needs the owner-local pinned MSVC 2019 BuildTools,
+# SDK 10.0.19041.0, C:\lbench-build (ViceHook source tree) and an offline double build; it cannot
+# run on a hosted runner and is flagged explicitly when director/ changes.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tracked files and diff hygiene
+        shell: pwsh
+        env:
+          DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          DIFF_HEAD: ${{ github.sha }}
+        run: |
+          & ./tools/release/check-diff-hygiene.ps1 -Base "$env:DIFF_BASE" -Head "$env:DIFF_HEAD"
+
+  windows-build-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install Rust 1.100.1
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt --no-self-update
+          rustup default 1.100.1
+          rustc --version
+          cargo --version
+      - name: Build (release, locked)
+        shell: pwsh
+        run: cargo build --release --locked -j 4
+      - name: Clippy
+        shell: pwsh
+        run: cargo clippy --workspace --all-targets --locked -j 4 -- -D warnings
+      - name: Tests
+        shell: pwsh
+        run: cargo test --workspace --no-fail-fast --exclude mbench-sweep --locked -j 4
+      - name: run-test probes
+        shell: pwsh
+        run: |
+          & ./tools/run-test-probes.ps1
+      - name: run-test probes (Windows PowerShell 5.1, the shell the product starts)
+        shell: powershell
+        run: |
+          & ./tools/run-test-probes.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Clean-profile e2e (synthetic fixtures, no real game binary)
+        shell: pwsh
+        run: |
+          & ./tools/clean-profile-e2e.ps1 -Synthetic -ReleaseDir target\release
+      - name: Director suite (owner-local toolchain required)
+        shell: pwsh
+        env:
+          DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          DIFF_HEAD: ${{ github.sha }}
+        run: |
+          $base = $env:DIFF_BASE
+          $head = $env:DIFF_HEAD
+          $changed = @()
+          if ($base -and $base -notmatch '^0+$') {
+            $changed = @(git diff --name-only $base $head 2>$null)
+          }
+          if ($changed.Count -eq 0) {
+            $changed = @(git log -1 --format= --name-only $head)
+          }
+          $directorChanged = @($changed | Where-Object { $_ -like 'director/*' -or $_ -like 'tools/director/*' })
+          if ($directorChanged.Count -gt 0) {
+            Write-Host "::warning title=Director suite skipped::director/ or tools/director/ changed. tools/director/test.cmd needs the owner-local pinned MSVC 2019 BuildTools 14.29.30133, Windows SDK 10.0.19041.0, C:\lbench-build (ViceHook source tree) and the offline double build; these are not present on GitHub-hosted runners. Run tools\director\test.cmd locally (test copy only) before merging and update the pin trio if the Director pin changed."
+            Write-Host "NOTE: Director test suite skipped on hosted runner (not feasible without the pinned local toolchain and ViceHook source tree)."
+          } else {
+            Write-Host "NOTE: Director suite not required (no director/ or tools/director/ changes)."
+          }

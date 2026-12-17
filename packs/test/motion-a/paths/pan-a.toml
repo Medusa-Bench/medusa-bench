@@ -1,0 +1,26 @@
+# FAKE pan for tests: fixed position, yaw 10 -> 310 degrees at 2.4 deg/s (unwrapped).
+interp = "linear"
+
+[[key]]
+t_s = 0.0
+pos = [1200.5, -2300.25, 40.0]
+rot_deg = [-5.0, 0.0, 10.0]
+fov = 55.0
+
+[[key]]
+t_s = 50.0
+pos = [1200.5, -2300.25, 40.0]
+rot_deg = [-5.0, 0.0, 130.0]
+fov = 55.0
+
+[[key]]
+t_s = 100.0
+pos = [1200.5, -2300.25, 40.0]
+rot_deg = [-5.0, 0.0, 250.0]
+fov = 55.0
+
+[[key]]
+t_s = 125.0
+pos = [1200.5, -2300.25, 40.0]
+rot_deg = [-5.0, 0.0, 310.0]
+fov = 55.0

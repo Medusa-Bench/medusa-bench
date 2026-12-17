@@ -1,0 +1,88 @@
+name: Bug report
+description: Report a problem with Medusa Bench (launcher, host tool, packs, site or bot).
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Do not include story spoilers, game files, saves, personal paths or
+        personal data. For security problems read SECURITY.md and report privately instead of opening
+        an issue.
+  - type: input
+    id: version
+    attributes:
+      label: Medusa Bench version and build tag
+      description: Shown in the launcher (System -> This PC -> App version) or by `mbench --version`.
+      placeholder: "0.1.0 (v0.1.0-rc1)"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build
+      placeholder: "Windows 11 23H2, build 22631"
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver version
+      placeholder: "AMD RX 9070, driver 25.x"
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Game runtime
+      description: Set up in the launcher Setup page.
+      options:
+        - Benchmark copy (built-in launcher)
+        - External runner (LarpCity, VODKA, other)
+        - Not applicable (site, bot or docs)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: pack
+    attributes:
+      label: Pack and setup
+      description: Pack id and preset/console/resolution if a run was involved.
+      placeholder: "standard, series-x, 1440p"
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Plain text only.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the launcher
+        2. Pick ...
+        3. Start benchmark
+        4. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Bug bundle or logs
+      description: |
+        Use "Create bug bundle" in the launcher or run `mbench bugbundle <run folder>` and attach the zip.
+        Open it first and check it contains no personal data, paths, saves or game files. Older runs may
+        have `lbench.log.jsonl`; newer runs use `mbench.log.jsonl`.
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I searched existing issues and did not find the same problem.
+          required: true
+        - label: I did not include story spoilers, game files, saves, personal paths or personal data.
+          required: true
+        - label: I tested on a separate benchmark copy only, never on my main game install.
+          required: true

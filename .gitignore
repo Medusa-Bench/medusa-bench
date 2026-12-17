@@ -1,0 +1,55 @@
+target/
+fixtures-private/
+*.log
+play.log
+**/play.log
+*.snap.new
+*.stackdump
+
+__pycache__/
+*.pyc
+
+# Build and release output
+rc-out/
+dist/
+/bundle/
+*.zip.tmp
+
+# Local run data and caches
+runs/
+research/
+feedback/
+*.etl
+*.dmp
+
+# Internal working files (kept outside the public repository)
+internal-docs/
+MORNING-REPORT*
+RELEASE-LEDGER*
+NIGHT-PLAN*
+BUILD-LOOP-*
+PLAN-*.md
+STATE.md
+*.local.*
+
+# Secrets and local settings
+.env
+.env.*
+.claude/settings.local.json
+
+# Editors and OS
+.vs/
+.vscode/
+.idea/
+*.swp
+*~
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Scratch space and worktrees
+scratch/
+scratchpad/
+tmp/
+wt-*/
+.worktrees/

@@ -1,0 +1,369 @@
+{
+ "id": {
+  "value": "clancy",
+  "source": "compat P1-P3 fork runtime profile (clancy); derived from larp.json clancy: bin\\clancy.exe, CLANCY_* vars, mods loader + mfg dirs"
+ },
+ "lineage": {
+  "value": "clancy",
+  "source": "R14 2.2 lineage row ([code] R10 3)"
+ },
+ "profile_version": {
+  "value": 1,
+  "source": "PLAN-V1 V1-0 (first compiled-in profile)"
+ },
+ "exe_names": {
+  "value": [
+   "clancy.exe"
+  ],
+  "source": "compat P1-P3: fork runtime exe name(s) from local source-only clone docs (clancy: bin\\clancy.exe, CLANCY_* vars, mods loader + mfg dirs)"
+ },
+ "exe_sha256_known": {
+  "value": [],
+  "source": "PLAN-V1 V1-0 scope 2: the exe sha256 is an identity label, not a gate; launch pins are V1-P (larp-testcopy-pins.json)"
+ },
+ "env": {
+  "prefix": {
+   "value": "CLANCY_",
+   "source": "lbench-lab rules.rs:80 @10f2d37"
+  },
+  "wipe": {
+   "value": "launch_ps1_wipes_prefix",
+   "source": "launch.ps1:43-53 (wipes every CLANCY_* var); lbench-detect launchenv.rs:141 @10f2d37"
+  },
+  "runtime_only_rc1": {
+   "value": [
+    "CLANCY_PRELOAD",
+    "CLANCY_KEEP_GRAPHICS_PIPELINES",
+    "CLANCY_KEEP_DRAWN_PIPELINES",
+    "CLANCY_KEEP_WORLD_LOAD",
+    "CLANCY_QUAD_PREWARM",
+    "CLANCY_QUAD_VARIANT_WAIT",
+    "CLANCY_PIPELINE_WAIT_MS",
+    "CLANCY_PIPELINE_HOLD_PRIORITY",
+    "CLANCY_PIPELINE_BLOBS_MEMORY_MB",
+    "CLANCY_WORKER_STACK_MB",
+    "CLANCY_LOG",
+    "CLANCY_CARD_TIMES",
+    "CLANCY_TRACY_FINE",
+    "CLANCY_TRACY_WAIT",
+    "CLANCY_WARM_MANIFEST"
+   ],
+   "source": "compat P1-P3: clancy env prefix rename of the larp profile lists (closed launcher vars evidenced in source clone)"
+  },
+  "runtime_only_head_extra": {
+   "value": [
+    "CLANCY_STALL_S",
+    "CLANCY_STACKS",
+    "CLANCY_STACKS_AT_KILL",
+    "CLANCY_TITLE_WATCHDOG"
+   ],
+   "source": "compat P1-P3: clancy env prefix rename of the larp profile lists (closed launcher vars evidenced in source clone)"
+  },
+  "places_head": {
+   "value": [
+    "CLANCY_DATA_DIR",
+    "CLANCY_CACHE_DIR",
+    "CLANCY_CAPTURE",
+    "CLANCY_INPUT_SCRIPT",
+    "CLANCY_CONTROLS_INI",
+    "CLANCY_DLSS_PATH",
+    "CLANCY_FSR_PATH",
+    "CLANCY_DITTOSR_PATH",
+    "CLANCY_STREAMLINE_DIR",
+    "CLANCY_SDL_PATH",
+    "CLANCY_MFG_UNLOCKER_DLL"
+   ],
+   "source": "compat P1-P3: clancy env prefix rename of the larp profile lists (closed launcher vars evidenced in source clone)"
+  },
+  "runtime_only_prefixes": {
+   "value": [
+    "CLANCY_PRELOAD_",
+    "CLANCY_LOG_"
+   ],
+   "source": "lbench-lab rules.rs:83 @10f2d37"
+  },
+  "launch_defaults": {
+   "value": [
+    {
+     "name": "CLANCY_CACHE_DIR",
+     "kind": "pkg_path",
+     "value": "cache",
+     "when": "always"
+    },
+    {
+     "name": "CLANCY_DATA_DIR",
+     "kind": "pkg_path",
+     "value": "data",
+     "when": "always"
+    },
+    {
+     "name": "CLANCY_DLSS_PATH",
+     "kind": "pkg_path",
+     "value": "bin\\dlss",
+     "when": "always"
+    },
+    {
+     "name": "CLANCY_FSR_PATH",
+     "kind": "pkg_path",
+     "value": "bin\\fsr",
+     "when": "always"
+    },
+    {
+     "name": "CLANCY_DS_TRIGGERS",
+     "kind": "literal",
+     "value": "1",
+     "when": "always"
+    },
+    {
+     "name": "CLANCY_PROMPTS",
+     "kind": "literal",
+     "value": "auto",
+     "when": "always"
+    },
+    {
+     "name": "CLANCY_TRAINER",
+     "kind": "literal",
+     "value": "1",
+     "when": "always"
+    }
+   ],
+   "source": "compat P1-P3: clancy env prefix rename of the larp profile lists (closed launcher vars evidenced in source clone)"
+  }
+ },
+ "data_dir_vars": {
+  "value": [
+   "CLANCY_DATA_DIR"
+  ],
+  "source": "compat P1-P3: clancy data dir var"
+ },
+ "cache_dir_vars": {
+  "value": [
+   "CLANCY_CACHE_DIR",
+   "CLANCY_PIPELINE_CACHE_DIR"
+  ],
+  "source": "compat P1-P3: clancy cache dir vars"
+ },
+ "input": {
+  "timed_script_var": {
+   "value": "CLANCY_INPUT_SCRIPT",
+   "source": "compat P1-P3: clancy input script var (lineage name; not all forks evidence it)"
+  }
+ },
+ "log": {
+  "path": {
+   "value": "logs\\play.log",
+   "source": "R14 2.2 log row ([code] R10 2.1)"
+  },
+  "live_path": {
+   "value": "logs\\play.log.err",
+   "source": "R14 2.2 log row: play.log.err while running ([code] R10 2.1)"
+  }
+ },
+ "meter": {
+  "value": [
+   "larp-canonical"
+  ],
+  "source": "compat P1-P3: fork meter grammar from local source-only clone/docs (clancy: bin\\clancy.exe, CLANCY_* vars, mods loader + mfg dirs)"
+ },
+ "mods": {
+  "package_dirs": {
+   "value": [
+    {
+     "label": "root_mods",
+     "path": "mods"
+    },
+    {
+     "label": "root_bin_mods",
+     "path": "bin\\mods"
+    }
+   ],
+   "source": "lbench-vicehook state.rs:575-576 @10f2d37 (root_mods :377); the first entry is the hook-install folder"
+  },
+  "per_user_load_dirs": {
+   "value": [
+    {
+     "label": "localappdata_clancy_mods",
+     "path": "clancy\\mods"
+    }
+   ],
+   "source": "compat P1-P3 mods loader evidence (clancy: bin\\clancy.exe, CLANCY_* vars, mods loader + mfg dirs)"
+  },
+  "mfg_dirs": {
+   "value": [
+    {
+     "label": "root_bin_mfg",
+     "base": "package",
+     "path": "bin\\mfg"
+    },
+    {
+     "label": "root_mfg",
+     "base": "package",
+     "path": "mfg"
+    },
+    {
+     "label": "localappdata_clancy_mfg",
+     "base": "local_app_data",
+     "path": "clancy\\mfg"
+    },
+    {
+     "label": "localappdata_clancy_mfg_unlocker",
+     "base": "local_app_data",
+     "path": "clancy\\mfg-unlocker"
+    },
+    {
+     "label": "localappdata_darner_mfg",
+     "base": "local_app_data",
+     "path": "darner\\mfg"
+    },
+    {
+     "label": "localappdata_darner_mfg_unlocker",
+     "base": "local_app_data",
+     "path": "darner\\mfg-unlocker"
+    }
+   ],
+   "source": "compat P1-P3 mfg loader evidence (clancy: bin\\clancy.exe, CLANCY_* vars, mods loader + mfg dirs)"
+  },
+  "handoff": {
+   "value": {
+    "asi_hosts": [
+     "vicehook.dll"
+    ]
+   },
+   "source": "R14 2.2 mods row ([code] R10 2.1, 3.2)"
+  }
+ },
+ "lab": {
+  "root_refused_segment": {
+   "value": [
+    "clancy"
+   ],
+   "source": "compat P1-P3: fork name; lab root refusal kept fork-shaped (clancy: bin\\clancy.exe, CLANCY_* vars, mods loader + mfg dirs)"
+  },
+  "pinned_files": {
+   "value": [
+    "user.ps1",
+    "user.env",
+    "options.ini",
+    "optiscaler.ini",
+    "build.txt",
+    "game-dir.txt"
+   ],
+   "source": "lbench-lab plan.rs:40 @10f2d37 (PINNED)"
+  },
+  "slot_exclusions": {
+   "value": [
+    {
+     "dir": "data",
+     "reason": "SEEDED"
+    },
+    {
+     "dir": "cache",
+     "reason": "CACHED"
+    },
+    {
+     "dir": "logs",
+     "reason": "LOG"
+    },
+    {
+     "dir": "mods",
+     "reason": "FOREIGN_MODS"
+    }
+   ],
+   "source": "lbench-lab plan.rs:466-471 @10f2d37 (top level only)"
+  },
+  "env_redirects": {
+   "value": [
+    {
+     "name": "CLANCY_DATA_DIR",
+     "value": "<R>\\lab\\data"
+    },
+    {
+     "name": "CLANCY_CACHE_DIR",
+     "value": "<R>\\caches\\shared"
+    },
+    {
+     "name": "CLANCY_INPUT_SCRIPT",
+     "value": "<R>\\input\\menu.txt"
+    },
+    {
+     "name": "CLANCY_PIPELINE_CACHE_DIR",
+     "value": "<R>\\caches\\<IDENTITY>"
+    }
+   ],
+   "source": "lbench-lab plan.rs:523-526 @10f2d37"
+  }
+ },
+ "proxy_slots": {
+  "value": [
+   "dxgi.dll",
+   "d3d11.dll",
+   "d3d12.dll",
+   "dinput8.dll",
+   "version.dll",
+   "winmm.dll",
+   "wininet.dll",
+   "winhttp.dll",
+   "dbghelp.dll",
+   "xinput1_3.dll",
+   "xinput1_4.dll",
+   "nvngx.dll",
+   "opengl32.dll",
+   "d3d9.dll",
+   "d3dcompiler_47.dll"
+  ],
+  "source": "lbench-vicehook state.rs:42-57 and lbench-lab plan.rs:22-37 @10f2d37 (PROXY_DENYLIST, 14 names) plus d3dcompiler_47.dll (V1-P, SECV1-2; E3-3)"
+ },
+ "mods_off": {
+  "value": "file_presence",
+  "source": "R14 2.2 mods_off row: file presence only, never CLANCY_NO_MODS ([code] R13 2.3 Z9)"
+ },
+ "runner_caps": {
+  "value": {
+   "meter_draws": true,
+   "meter_pager": true,
+   "pipeline_events": true,
+   "rain_draws": false
+  },
+  "source": "R14 2.2 runner_caps row ([code] R12 7.3, 9)"
+ },
+ "override_switches": {
+  "value": [
+   "weather_fix",
+   "density_sliders",
+   "bench_route"
+  ],
+  "source": "R14 2.2 override_switches row ([code] R12 6 RUNNER_OVERRIDE)"
+ },
+ "known_detoured_ids": {
+  "value": [
+   {
+    "backend": "b1_vicehook",
+    "native": "PLAYER_PED_ID"
+   }
+  ],
+  "source": "PLAN-V1 F9; R14 C1 10 (ViceHook detours the PLAYER_PED_ID handler)"
+ },
+ "self_updates": {
+  "value": false,
+  "source": "R14 C5 v0.5a (self_updates field); the test copy is started directly"
+ },
+ "semantic_canaries": {
+  "value": [
+   "draws_band_base_01",
+   "meter_vs_presentmon_fps",
+   "meter_vs_director_frames"
+  ],
+  "source": "PLAN-V1 E7 (every run is a probe; C1 4, 5)"
+ },
+ "linux": {
+  "value": "log_only",
+  "source": "R14 C5 v0.5a (linux: log-only); PLAN-V1 E9"
+ },
+ "online": {
+  "value": {
+   "env_names": [],
+   "settings_keys": []
+  },
+  "source": "git grep online|multiplayer|lobby|matchmak over apps/larp/src at d61fde2: no switch [code] (PLAN-V1 SECV13-6)"
+ }
+}

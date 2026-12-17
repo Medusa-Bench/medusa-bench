@@ -1,0 +1,17 @@
+# FAKE probe route for tests (not game locations): the second candidate, to the
+# west of the spawn point car-p1.
+kind = "route"
+bucket = "all"
+repeat = 1
+
+[[point]]
+pos = [1012.0, -2020.75, 45.25]
+speed_mps = 10.0
+
+[[point]]
+pos = [960.0, -2020.75, 45.25]
+speed_mps = 10.0
+
+[[point]]
+pos = [900.0, -2020.75, 45.25]
+speed_mps = 10.0

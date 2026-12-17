@@ -1,0 +1,10 @@
+[2026-12-11 12:00:05] ViceHook console: type help. Calls and results also go to ViceConsole.log.
+[2026-12-11 12:01:00] ViceConsole.run changed: 4 lines
+[2026-12-11 12:01:00] > # lbench vh-script/1 id=fx-errors pin=61ea9b7 results-from=1
+[2026-12-11 12:01:00] noted in ViceConsole.log
+[2026-12-11 12:01:00] > SET_CLOCK_TIME 12 0 0
+[2026-12-11 12:01:00] missing argument 4 (bool); expected 4 arguments
+[2026-12-11 12:01:00] > DESTROY_CAM 26 false
+[2026-12-11 12:01:00] DESTROY_CAM faulted (0xC0000005): wrong arguments?
+[2026-12-11 12:01:00] > GET_GAME_TIMER
+[2026-12-11 12:01:00] $1 = 120000

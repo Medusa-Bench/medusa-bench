@@ -1,0 +1,24 @@
+[package]
+name = "mbench-report"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+mbench-core = { version = "0.1.0", path = "../mbench-core" }
+# V1-0: the compiled-in runtime profile (larp-specific names).
+mbench-runtime = { version = "0.1.0", path = "../mbench-runtime" }
+mbench-detect = { version = "0.1.0", path = "../mbench-detect" }
+# S5c (§8, R1-3): the fg_evidence predicate. mbench-presentmon must never
+# depend on mbench-report (gate r1_3_presentmon_does_not_depend_on_report).
+mbench-presentmon = { version = "0.1.0", path = "../mbench-presentmon" }
+mbench-stats = { version = "0.1.0", path = "../mbench-stats" }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sha2 = "0.11.3"
+
+[dev-dependencies]
+mbench-testkit = { path = "../mbench-testkit" }

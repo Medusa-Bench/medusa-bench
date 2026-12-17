@@ -1,0 +1,41 @@
+{
+  "schema": "mbench-pack-run/2",
+  "pack_id": "v02-drive",
+  "pack_sha256": "c21a1fce5e4b509785a91312c9390176edd74309938a3e8cf209d48f207c77c0",
+  "launch_utc_ms": 1797509522856,
+  "tz_offset_min": 0,
+  "preset": "1440p-balanced-fg-off",
+  "game_exe_sha12": "cd47e79036cf",
+  "save_bucket": "<30",
+  "route_sha256": [
+    "7bdb8e28fc01d5a5a133e64172818f568ac64777941a55edbd7bf6b555aff9f6"
+  ],
+  "console": "series-x",
+  "resolution": "2560x1440",
+  "saves_restored": true,
+  "build": {
+    "backend": "vicehook",
+    "copy_runtime_name": "larp"
+  },
+  "scenes": [
+    {
+      "scene": 0,
+      "time_min": 870,
+      "population": "populated-1",
+      "pair": "79672fd1ea60"
+    }
+  ],
+  "render_config": {
+    "mode": "balanced",
+    "output": "2560x1440",
+    "frame_gen_on": false
+  },
+  "trust_tier": "recorded",
+  "launch_facts": "inferred",
+  "engine_family": "clancy",
+  "engine_exe": "clancy.exe",
+  "codes": [
+    "COUNTER_DISAGREE",
+    "WEATHER_UNVERIFIED"
+  ]
+}

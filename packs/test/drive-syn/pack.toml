@@ -1,0 +1,47 @@
+schema = "lbench-scenepack/1"
+
+# Synthetic R21 S4b/S5 drive (closed-loop along route-main, fallback route-back). The Director seats the player in the spawned vehicle and
+# steers it (velocity and heading writes, carvel domain). Compiles only under
+# `--probe vs-drive` with `--spawn`. FAKE anchors and routes (not game
+# locations).
+[pack]
+id = "drive-syn"
+version = "1.0.0"
+title = "Synthetic stress drive pack"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "spawn-vehicle"]
+order = ["base-01", "base-01", "drv-01"]
+anchor_scene = "base-01"
+warmup = "none"
+
+[[scene]]
+id = "base-01"
+title = "Anchor, static script camera"
+class = "probe"
+tags = ["overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "a01"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-a.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "drv-01"
+title = "Seated drive along a route, populated"
+class = "probe"
+tags = ["vehicles"]
+bottleneck_hint = "mixed"
+anchor = "a02"
+route = "paths/route-main.toml"
+requires = { backend = ["teleport", "clock", "weather", "spawn-vehicle"] }
+setup = { time = "14:00", weather = "clear", wanted_max = 0, population = "populated", population_level = 1.0 }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+events = [
+  { at_frame = 0, action = "spawn-vehicle", at = "car-p1", model = "sedan-a" },
+]
+vehicle = { mode = "drive", fallback = ["paths/route-back.toml"] }

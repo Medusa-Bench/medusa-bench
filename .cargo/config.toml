@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SR1: link the C runtime statically so mbench.exe imports no vcruntime/ucrt DLLs
+# that could be planted beside it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# R3: `cargo test` / `cargo run` never do the one-time copy of the real
+# %LOCALAPPDATA%\lbench to %LOCALAPPDATA%\mbench (the CLI tests run mbench.exe
+# against the real environment). Real use of the built exe is unaffected.
+[env]
+MBENCH_NO_MIGRATE = "1"

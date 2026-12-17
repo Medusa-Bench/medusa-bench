@@ -1,0 +1,7 @@
+[12:01:00.000] native 0x4F1ED7B7E7660CD7: faulted (0xC0000005)
+[12:01:00.100] native 0x4F1ED7B7E7660CD7: faulted 3 calls in a row: not called again this session
+[12:01:00.200] script of module 00007FF6B0000000 faulted (0xC0000005) and was stopped
+[12:01:00.300] tick faulted (0xC0000005)
+[12:01:00.400] game script thread 7 stopped: electing another
+[12:01:00.500] plugin Fixture.asi loaded
+[12:01:00.600] MinHook did not start (MH_ERROR_MEMORY_ALLOC): ViceHook stays off

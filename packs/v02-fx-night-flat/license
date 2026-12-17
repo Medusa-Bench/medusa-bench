@@ -1,0 +1,10 @@
+Scene pack data in this folder (pack.toml, anchors.toml, paths/*.toml) is
+licensed under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Attribution: scene definitions by lbench. Anchors fx-01-r2, fx-p1..fx-p3 and
+fx-f1 and the wide static camera path paths/cam-fx.toml are copied verbatim
+from packs/v01-fx (research/R15/anchors-candidates.toml). The event points
+and camera carrier are UNSCOUTED until approved with screenshots.
+
+No third-party path data is used in this pack.

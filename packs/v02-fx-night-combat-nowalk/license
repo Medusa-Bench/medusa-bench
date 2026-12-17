@@ -1,0 +1,11 @@
+Scene pack data in this folder (pack.toml, anchors.toml) is licensed under the
+Creative Commons Attribution 4.0 International licence (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+Attribution: scene definitions by lbench. The anchors are copied verbatim
+from packs/v02-combat; the fx block is the packs/v02-night-fx (and
+packs/v02-combat) combat setup with the walk fields removed. The carrier and
+combat points are derived on the same port-industrial ground and are
+UNSCOUTED until approved with screenshots.
+
+No third-party path data is used in this pack.

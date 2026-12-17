@@ -1,0 +1,42 @@
+{
+  "fakenvapi_ini": {
+    "sha256": "7c5ffa87ff0ac818a4b7c9f419330e14dcb9b500210c5b720bfd6e5e3a6985ce",
+    "source": "lbench vh pins-capture (user-confirmed capture, SECV1P-13)"
+  },
+  "larp_exe": {
+    "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+    "source": "lbench vh pins-capture (user-confirmed capture, SECV1P-13)"
+  },
+  "manifest": [
+    {
+      "name": "dxgi.dll",
+      "sha256": "fd5c9b34902e00fed75dab3b49a829179b2d972a4f250ed1f6ff408c450921ee",
+      "source": "lbench vh pins-capture (user-confirmed capture, SECV1P-13)"
+    },
+    {
+      "name": "larp.exe",
+      "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+      "source": "lbench vh pins-capture (user-confirmed capture, SECV1P-13)"
+    }
+  ],
+  "mutable": [
+    {
+      "name": "OptiScaler.ini",
+      "reason": "pinned whole-file by clause (f) instead of the manifest"
+    },
+    {
+      "name": "fakenvapi.ini",
+      "reason": "pinned whole-file by clause (f) instead of the manifest"
+    }
+  ],
+  "optiscaler_ini": {
+    "sha256": "f61c5b64b6fba5d4293ffbafdc38952d7f6a8688decbd1f9d839f129e1e2f560",
+    "source": "lbench vh pins-capture (user-confirmed capture, SECV1P-13)"
+  },
+  "schema": "lbench-testcopy-pins/1",
+  "source": "lbench vh pins-capture (user-confirmed capture, SECV1P-13)",
+  "title_exe": {
+    "sha256": "5fe5f2c3000b60509b73ebdf1cceb9652fdfa4b9de984869a322c4498f20564c",
+    "source": "lbench vh pins-capture (user-confirmed capture, SECV1P-13)"
+  }
+}

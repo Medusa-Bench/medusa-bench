@@ -1,0 +1,26 @@
+# PLACEHOLDER (V1-5a): synthetic numbers, not game locations. V1-5b replaces this file.
+interp = "catmull-rom"
+
+[[key]]
+t_s = 0.0
+pos = [-2580.875, 3118.125, 271.875]
+rot_deg = [-7.75, 2.25, 66.75]
+fov = 60.0
+
+[[key]]
+t_s = 20.0
+pos = [-1580.375, 3238.375, 301.875]
+rot_deg = [-7.75, 2.25, 72.25]
+fov = 60.0
+
+[[key]]
+t_s = 40.0
+pos = [-580.375, 3198.875, 281.875]
+rot_deg = [-7.75, 2.25, 77.75]
+fov = 60.0
+
+[[key]]
+t_s = 60.0
+pos = [419.625, 3378.375, 321.875]
+rot_deg = [-7.75, 2.25, 83.25]
+fov = 60.0

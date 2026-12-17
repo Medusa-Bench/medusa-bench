@@ -1,0 +1,23 @@
+# v0.2 city-corner telephoto FOV sweep: the same fixed camera pose as pan-city.toml
+# (3 m above the city-01-r2 anchor, pitch -6 deg, yaw centred on the anchor heading),
+# with FOV 60 -> 20 -> 60 over 120 s using the path's FOV keys.
+# Never log or print these values.
+interp = "linear"
+
+[[key]]
+t_s = 0.0
+pos = [-400.0, 0.0, 7.1]
+rot_deg = [-6.0, 0.0, 0.0]
+fov = 60.0
+
+[[key]]
+t_s = 60.0
+pos = [-400.0, 0.0, 7.1]
+rot_deg = [-6.0, 0.0, 0.0]
+fov = 20.0
+
+[[key]]
+t_s = 120.0
+pos = [-400.0, 0.0, 7.1]
+rot_deg = [-6.0, 0.0, 0.0]
+fov = 60.0

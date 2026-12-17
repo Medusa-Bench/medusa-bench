@@ -1,0 +1,8 @@
+# V1-8 MO-1c motion-pan anchor: research/R15/anchors-candidates.toml base-01 rank 1 (confidence medium),
+# x, y and heading copied verbatim; z = candidate z + 1 m (the vs-base rule). Never log or print these values.
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.2, 7141.2, 162.2]
+heading_deg = 177.0
+region_class = "inland-vista"

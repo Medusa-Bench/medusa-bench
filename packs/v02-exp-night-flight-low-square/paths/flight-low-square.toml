@@ -1,0 +1,160 @@
+# Flight 4, street level (Loop 7 T4 rebuild). The v0.4 version climbed to a 105 m cruise over the first blocks; this one never leaves the street:
+# every key sits on the in-game recorded drive research/src/VIrage-bench__VIrage/tracks/zones/fast-drive.toml (MIT; the game's autopilot drove it, so the line
+# follows real lanes), flown in REVERSE from the far end of the dense streets back out along the city approach (flight-city-entry flies the same road inbound).
+# Camera at recorded z - 4 m (about 6 m above the road, the flight-hwy / flight-city-entry rule), pitch -6 deg, yaw toward the road 60 m ahead,
+# rate-limited to 14 deg/s. 4240 m at a constant 40 m/s, 25 keys over 106 s, placed by arc length where the road bends
+# (keys follow the recorded line closely in the corners; no straight chord across a block). 25 keys because the plan record cap (545) leaves 75 records for
+# this scene; 106 s covers settle_max + the Director window (105 s). Checked offline: the centripetal curve stays within 4 m (2D) of the recorded line and
+# at most 1.4 m below the intended height. F4 (recording review): the two keys that dipped under a bridge (t 26.5, 46.35: camera at a wall / underside) are lifted to ~19 m, and the last four keys climb to 22-26 m (no street-level pass at the end of the flight, where the player died). UNSCOUTED. Never log or print these values.
+interp = "catmull-rom"
+focus = "camera"
+
+[[key]]
+t_s = 0.000
+pos = [-396.149, 2315.714, 28.024]
+rot_deg = [-6.0, 0.0, 144.265]
+fov = 50.0
+
+[[key]]
+t_s = 3.750
+pos = [-473.168, 2187.517, 28.438]
+rot_deg = [-6.0, 0.0, 158.673]
+fov = 50.0
+
+[[key]]
+t_s = 6.600
+pos = [-505.581, 2078.829, 30.522]
+rot_deg = [-6.0, 0.0, 179.432]
+fov = 50.0
+
+[[key]]
+t_s = 11.400
+pos = [-491.851, 1887.796, 27.519]
+rot_deg = [-6.0, 0.0, 178.192]
+fov = 50.0
+
+[[key]]
+t_s = 13.250
+pos = [-495.309, 1813.999, 25.134]
+rot_deg = [-6.0, 0.0, 169.049]
+fov = 50.0
+
+[[key]]
+t_s = 16.600
+pos = [-530.875, 1685.318, 21.402]
+rot_deg = [-6.0, 0.0, 153.002]
+fov = 50.0
+
+[[key]]
+t_s = 19.850
+pos = [-598.066, 1574.500, 19.514]
+rot_deg = [-6.0, 0.0, 142.911]
+fov = 50.0
+
+[[key]]
+t_s = 23.500
+pos = [-682.910, 1455.750, 19.142]
+rot_deg = [-6.0, 0.0, 149.050]
+fov = 50.0
+
+[[key]]
+t_s = 26.500
+pos = [-741.705, 1351.416, 19.000]
+rot_deg = [-6.0, 0.0, 153.161]
+fov = 50.0
+
+[[key]]
+t_s = 33.100
+pos = [-852.366, 1112.069, 17.860]
+rot_deg = [-6.0, 0.0, 160.822]
+fov = 50.0
+
+[[key]]
+t_s = 35.900
+pos = [-884.878, 1005.063, 20.329]
+rot_deg = [-6.0, 0.0, 168.745]
+fov = 50.0
+
+[[key]]
+t_s = 39.750
+pos = [-909.610, 853.170, 20.060]
+rot_deg = [-6.0, 0.0, 175.578]
+fov = 50.0
+
+[[key]]
+t_s = 46.350
+pos = [-934.030, 590.537, 18.500]
+rot_deg = [-6.0, 0.0, 176.147]
+fov = 50.0
+
+[[key]]
+t_s = 53.000
+pos = [-956.787, 325.754, 19.034]
+rot_deg = [-6.0, 0.0, 176.085]
+fov = 50.0
+
+[[key]]
+t_s = 59.600
+pos = [-965.986, 62.004, 18.738]
+rot_deg = [-6.0, 0.0, 180.387]
+fov = 50.0
+
+[[key]]
+t_s = 62.750
+pos = [-961.674, -63.804, 22.412]
+rot_deg = [-6.0, 0.0, 188.454]
+fov = 50.0
+
+[[key]]
+t_s = 66.250
+pos = [-937.697, -201.613, 26.779]
+rot_deg = [-6.0, 0.0, 186.331]
+fov = 50.0
+
+[[key]]
+t_s = 69.600
+pos = [-933.095, -335.000, 32.259]
+rot_deg = [-6.0, 0.0, 170.330]
+fov = 50.0
+
+[[key]]
+t_s = 72.850
+pos = [-964.349, -460.689, 36.318]
+rot_deg = [-6.0, 0.0, 154.792]
+fov = 50.0
+
+[[key]]
+t_s = 79.500
+pos = [-1090.254, -694.754, 35.683]
+rot_deg = [-6.0, 0.0, 152.958]
+fov = 50.0
+
+[[key]]
+t_s = 82.000
+pos = [-1132.556, -784.982, 28.858]
+rot_deg = [-6.0, 0.0, 159.870]
+fov = 50.0
+
+[[key]]
+t_s = 86.100
+pos = [-1185.062, -939.940, 22.500]
+rot_deg = [-6.0, 0.0, 161.873]
+fov = 50.0
+
+[[key]]
+t_s = 92.750
+pos = [-1274.542, -1190.382, 24.000]
+rot_deg = [-6.0, 0.0, 159.836]
+fov = 50.0
+
+[[key]]
+t_s = 99.350
+pos = [-1369.282, -1436.769, 26.000]
+rot_deg = [-6.0, 0.0, 158.229]
+fov = 50.0
+
+[[key]]
+t_s = 106.000
+pos = [-1458.426, -1687.151, 26.000]
+rot_deg = [-6.0, 0.0, 169.217]
+fov = 50.0

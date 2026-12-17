@@ -1,0 +1,14 @@
+{
+  "schema": "lbench-sweep/1",
+  "baseline": { "id": "a", "edits": [ { "kind": "larp_settings_ini", "section": "picture", "key": "upscaler", "value": "fsr" } ] },
+  "variants": [
+    { "id": "b", "edits": [ { "kind": "preset", "name": "p", "edits": [
+      { "kind": "larp_settings_ini", "section": "picture", "key": "upscaler", "value": "off" },
+      { "kind": "larp_settings_ini", "section": "picture", "key": "upscaler_mode", "value": "performance" } ] } ] },
+    { "id": "c", "edits": [ { "kind": "optiscaler_ini", "section": "Upscalers", "key": "Dx12Upscaler", "value": "fsr22" }, { "kind": "larp_settings_ini", "section": "picture", "key": "upscaler_mode", "value": "quality" } ] }
+  ],
+  "repeats": 3, "window_minutes": 4, "presentmon": false, "frame_cap": 60,
+  "budget": { "launches": 40, "wall_minutes": 600 },
+  "stop": { "variant_consecutive_failures": 1, "total_failures": 2, "disk_free_floor_mb": 2048 },
+  "timeouts": { "launch_minutes": 30, "world_minutes": 20 }
+}

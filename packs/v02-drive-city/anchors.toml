@@ -1,0 +1,16 @@
+# v02-drive-city anchors (v0.4 busier-area move). Both points sit ON a road lane: samples of the in-game recorded drive
+# research/src/VIrage-bench__VIrage/tracks/zones/fast-drive.toml (MIT; the game's own autopilot drove it), on the city approach where the dense streets begin,
+# with the z rule of the validated v02-drive car-s1 (recorded z - 10 m + 1 m). UNSCOUTED as a drive start; approve with screenshots.
+# Never log or print these values.
+
+[[anchor]]
+id = "city-dr-r1"
+pos = [-1272.796, -1185.687, 11.329]
+heading_deg = 339.5
+region_class = "city-core"
+
+[[anchor]]
+id = "car-c1"
+pos = [-1267.546, -1171.636, 11.152]
+heading_deg = 339.5
+region_class = "city-core"

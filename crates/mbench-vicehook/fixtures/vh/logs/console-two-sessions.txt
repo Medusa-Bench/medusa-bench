@@ -1,0 +1,12 @@
+[2026-12-11 12:00:05] ViceHook console: type help. Calls and results also go to ViceConsole.log.
+[2026-12-11 12:01:00] ViceConsole.run changed: 2 lines
+[2026-12-11 12:01:00] > # lbench vh-script/1 id=fx-one pin=61ea9b7 results-from=1
+[2026-12-11 12:01:00] noted in ViceConsole.log
+[2026-12-11 12:01:00] > GET_GAME_TIMER
+[2026-12-11 12:01:00] $1 = 120000
+[2026-12-11 13:00:05] ViceHook console: type help. Calls and results also go to ViceConsole.log.
+[2026-12-11 13:01:00] ViceConsole.run changed: 2 lines
+[2026-12-11 13:01:00] > # lbench vh-script/1 id=fx-two pin=61ea9b7 results-from=1
+[2026-12-11 13:01:00] noted in ViceConsole.log
+[2026-12-11 13:01:00] > GET_GAME_TIMER
+[2026-12-11 13:01:00] $1 = 130000

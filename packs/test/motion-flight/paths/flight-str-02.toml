@@ -1,0 +1,85 @@
+# V1-8 MO-1c motion-flight path (L-M3, PROVISIONAL until scouted): str-02 rank 1 waypoints (VIrage in-game
+# recorded drive, 5 s apart), times stretched x2.1 (keys 10.5 s apart, about 24 m/s), camera 4 m below the
+# recorded 10 m lift (street level, >= 6 m over the ground upper bound), pitch -6 deg, yaw unwrapped.
+# The 250 m key spacing cuts road curves; check clearance at the scouting launch.
+# Derived from research/R15/anchors-candidates.toml only; never log or print these values.
+interp = "catmull-rom"
+focus = "camera"
+
+[[key]]
+t_s = 0.0
+pos = [-2054.644, -5476.835, 12.679]
+rot_deg = [-6.0, 0.0, 355.805]
+fov = 50.0
+
+[[key]]
+t_s = 10.5
+pos = [-2079.775, -5230.182, 13.214]
+rot_deg = [-6.0, 0.0, 380.084]
+fov = 50.0
+
+[[key]]
+t_s = 21.0
+pos = [-2179.517, -5001.409, 22.469]
+rot_deg = [-6.0, 0.0, 385.203]
+fov = 50.0
+
+[[key]]
+t_s = 31.5
+pos = [-2282.064, -4773.929, 36.716]
+rot_deg = [-6.0, 0.0, 384.057]
+fov = 50.0
+
+[[key]]
+t_s = 42.0
+pos = [-2381.863, -4545.17, 25.774]
+rot_deg = [-6.0, 0.0, 384.433]
+fov = 50.0
+
+[[key]]
+t_s = 52.5
+pos = [-2468.244, -4312.288, 15.196]
+rot_deg = [-6.0, 0.0, 367.345]
+fov = 50.0
+
+[[key]]
+t_s = 63.0
+pos = [-2479.193, -4063.097, 10.814]
+rot_deg = [-6.0, 0.0, 356.411]
+fov = 50.0
+
+[[key]]
+t_s = 73.5
+pos = [-2466.663, -3813.457, 14.619]
+rot_deg = [-6.0, 0.0, 356.409]
+fov = 50.0
+
+[[key]]
+t_s = 84.0
+pos = [-2433.542, -3566.104, 19.539]
+rot_deg = [-6.0, 0.0, 352.94]
+fov = 50.0
+
+[[key]]
+t_s = 94.5
+pos = [-2400.747, -3318.845, 29.388]
+rot_deg = [-6.0, 0.0, 347.737]
+fov = 50.0
+
+[[key]]
+t_s = 105.0
+pos = [-2329.574, -3079.62, 25.952]
+rot_deg = [-6.0, 0.0, 340.25]
+fov = 50.0
+
+[[key]]
+t_s = 115.5
+pos = [-2235.155, -2848.428, 26.309]
+rot_deg = [-6.0, 0.0, 327.943]
+fov = 50.0
+
+[[key]]
+t_s = 126.0
+pos = [-2047.091, -2696.846, 25.308]
+rot_deg = [-6.0, 0.0, 283.824]
+fov = 50.0

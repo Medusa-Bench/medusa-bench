@@ -1,0 +1,10 @@
+Scene pack data in this folder (pack.toml, anchors.toml, paths/*.toml) is
+licensed under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Attribution: scene definitions by lbench. Anchors and camera paths are copied
+verbatim from packs/v01 and packs/v02-night-coast (anchors from
+research/R15/anchors-candidates.toml). Only the clock pin and the tags
+changed to the day (12:00) twin.
+
+No third-party path data is used in this pack.

@@ -1,0 +1,42 @@
+schema = "lbench-scenepack/1"
+
+# Experiment pack-lab: 22:00 clear night clone of the packs/v01 city pan scene city-heavy
+# (anchor city-01-r1, path pan-city-r1.toml, populated 3.0, wanted 0). Anchors and camera paths are
+# copied verbatim from the source packs; only the clock pin and the tags change. The unscored sanity-spin
+# anchor scene is copied from packs/v02 and opens the run. The source anchor is UNSCOUTED.
+[pack]
+id = "v02-exp-night-city-pan-3"
+version = "0.1.0"
+title = "Benchmark v0.2 experiment: night city pan 3.0"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["sanity-spin", "city-pan-heavy"]
+anchor_scene = "sanity-spin"
+warmup = "none"
+
+[[scene]]
+id = "sanity-spin"
+title = "Does it render: inland vista, night yaw spin (unscored)"
+class = "probe"
+tags = ["unscored", "night", "fast-traversal", "far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/pan-vista.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 20, window_s = 10, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "city-pan-heavy"
+title = "Night city core, slow yaw pan, heavy traffic"
+class = "probe"
+tags = ["night", "local-lights", "emissive", "headlights", "dense-city", "draw-calls", "cpu", "live-population", "density-multiplier", "unscouted"]
+bottleneck_hint = "cpu"
+anchor = "city-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, population = "populated", population_level = 3.0 }
+camera = { type = "c2lite", path = "paths/pan-city-r1.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

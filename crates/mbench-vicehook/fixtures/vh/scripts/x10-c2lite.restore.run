@@ -1,0 +1,4 @@
+# lbench vh-script/1 id=x10-c2lite.restore pin=61ea9b7 results-from=482 pred=x10-c2lite pred-sha256=3d7078596ce364c1cb8f9ecfd47cd5337a8a71228a9098ea7944ffac2bc4ed48
+RENDER_SCRIPT_CAMS false false 0 true false 0
+DESTROY_CAM $1 false
+GET_GAME_TIMER

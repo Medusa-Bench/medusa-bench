@@ -1,0 +1,1 @@
+{ "name": "x", "world_reached_s": 42, "env": [], "vicehook": { "vh_state_after": "CLEAN", "vh_uninstall_failed": false, "scripts": [], "segments": [], "codes": [] } }

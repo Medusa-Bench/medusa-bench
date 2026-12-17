@@ -1,0 +1,8 @@
+# Experiment pack-lab day vista anchors: base-01-r1 copied verbatim from packs/v01/anchors.toml.
+# Never log or print these values.
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.2, 7141.2, 162.2]
+heading_deg = 177.0
+region_class = "inland-vista"

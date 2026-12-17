@@ -1,0 +1,69 @@
+schema = "lbench-scenepack/1"
+
+# v0.2 skyline density, day: dense city slow yaw pans at moderate and heavy traffic/crowds
+# (cloned from packs/v01 city-traffic and city-heavy) plus a city-corner telephoto FOV sweep
+# at the city-01-r2 anchor. The unscored sanity-spin anchor scene is copied from packs/v02
+# and opens the run. Anchors and copied paths are verbatim from packs/v01 and packs/v02;
+# only the clock pins, tags and the new telephoto path differ. Compiles under `--probe v01`.
+[pack]
+id = "v02-sky-day-core"
+version = "0.1.0"
+title = "Benchmark v0.2 skyline: dense city, day"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["sanity-spin", "city-pan-1", "city-pan-3", "city-telephoto"]
+anchor_scene = "sanity-spin"
+warmup = "none"
+
+[[scene]]
+id = "sanity-spin"
+title = "Does it render: inland vista, day yaw spin (unscored)"
+class = "probe"
+tags = ["unscored", "fast-traversal", "far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/pan-vista.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 20, window_s = 10, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "city-pan-1"
+title = "City core, slow yaw pan, moderate traffic and crowds, midday"
+class = "probe"
+tags = ["dense-city", "draw-calls", "cpu", "live-population", "sky"]
+bottleneck_hint = "cpu"
+anchor = "city-01-r2"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "14:30", weather = "clear", wanted_max = 0, population = "populated", population_level = 1.0 }
+camera = { type = "c2lite", path = "paths/pan-city.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "city-pan-3"
+title = "City core, slow yaw pan, heavy traffic and crowds, midday"
+class = "probe"
+tags = ["dense-city", "draw-calls", "cpu", "live-population", "density-multiplier", "unscouted", "sky"]
+bottleneck_hint = "cpu"
+anchor = "city-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "14:30", weather = "clear", wanted_max = 0, population = "populated", population_level = 3.0 }
+camera = { type = "c2lite", path = "paths/pan-city-r1.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "city-telephoto"
+title = "City core, telephoto FOV sweep, moderate traffic, midday"
+class = "probe"
+tags = ["telephoto", "vram", "dense-city", "live-population", "sky"]
+bottleneck_hint = "vram"
+anchor = "city-01-r2"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "14:30", weather = "clear", wanted_max = 0, population = "populated", population_level = 1.0 }
+camera = { type = "c2lite", path = "paths/pan-city-tele.toml" }
+timeline = { settle_min_s = 30, settle_max_s = 45, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

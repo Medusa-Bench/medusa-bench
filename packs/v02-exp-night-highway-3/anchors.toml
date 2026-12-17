@@ -1,0 +1,22 @@
+# Experiment pack-lab night highway 3.0 anchors: base-01-r1, str-02-r1 and car-s1 copied
+# verbatim from packs/v02-night-highway-drive/anchors.toml (base-01-r1 and str-02-r1 from packs/v01;
+# car-s1 UNSCOUTED, approve with screenshots). Never log or print these values.
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.200, 7141.200, 162.200]
+heading_deg = 177.0
+region_class = "inland-vista"
+
+[[anchor]]
+id = "str-02-r1"
+pos = [-2054.644, -5476.835, 7.680]
+heading_deg = 355.8
+region_class = "highway"
+
+# car-s1: the spawn point, 15 m ahead of str-02-r1 along the road. UNSCOUTED: approve with screenshots.
+[[anchor]]
+id = "car-s1"
+pos = [-2053.045, -5461.921, 7.480]
+heading_deg = 355.5
+region_class = "highway"

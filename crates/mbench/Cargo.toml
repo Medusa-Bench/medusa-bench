@@ -1,0 +1,40 @@
+[package]
+name = "mbench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mbench"
+path = "src/main.rs"
+
+# RB12: separate helper for the pinned PresentMon download; winhttp.dll is
+# loaded at run time from System32 only (never a static import).
+[[bin]]
+name = "mbench-fetch"
+path = "src/bin/mbench_fetch.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+mbench-core = { version = "0.1.0", path = "../mbench-core" }
+mbench-detect = { version = "0.1.0", path = "../mbench-detect" }
+mbench-lab = { version = "0.1.0", path = "../mbench-lab" }
+mbench-logs = { version = "0.1.0", path = "../mbench-logs" }
+mbench-pack = { version = "0.1.0", path = "../mbench-pack" }
+mbench-presentmon = { version = "0.1.0", path = "../mbench-presentmon" }
+mbench-score = { version = "0.1.0", path = "../mbench-score" }
+mbench-setup = { version = "0.1.0", path = "../mbench-setup" }
+mbench-report = { version = "0.1.0", path = "../mbench-report" }
+mbench-submit = { version = "0.1.0", path = "../mbench-submit" }
+mbench-sweep = { version = "0.1.0", path = "../mbench-sweep" }
+mbench-vicehook = { version = "0.1.0", path = "../mbench-vicehook" }
+serde_json = "1.0.157"
+mbench-runtime = { path = "../mbench-runtime" }
+windows = { version = "0.101.0", features = ["Win32_System_LibraryLoader", "Win32_System_Time", "Win32_Foundation", "Win32_System_Console", "Win32_System_RemoteDesktop", "Win32_System_StationsAndDesktops", "Win32_System_Performance", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+mbench-testkit = { path = "../mbench-testkit" }
+tempfile = "3.27.0"
+# Test-only: `GenerateConsoleCtrlEvent` for the SEC5-5 CTRL_BREAK check.
+windows = { version = "0.101.0", features = ["Win32_System_Console", "Win32_Foundation", "Win32_System_ProcessStatus"] }

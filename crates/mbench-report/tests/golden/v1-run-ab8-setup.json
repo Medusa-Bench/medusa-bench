@@ -1,0 +1,386 @@
+{
+  "schema": "lbench-run/1",
+  "stats_definitions": {
+    "def": "lbench-stats/1",
+    "basis": "R-WIN",
+    "source": "larp-meter",
+    "intervals": "provisional",
+    "scene_windows": "in-world windows outside reported scene breaks",
+    "in_world_draws": 500
+  },
+  "tool": {
+    "version": "0.1.0"
+  },
+  "tier": "T0",
+  "machine": {
+    "gpu": {
+      "name": "AMD Radeon RX 9070",
+      "vendor_id": 4098,
+      "dedicated_vram_mb": 16304,
+      "umd_driver_version": "32.0.21025.1024"
+    },
+    "cpu": "Intel(R) Core(TM) i7-8700K CPU at 3.70GHz",
+    "ram_mb": 32684,
+    "os_build": "10.0.26200"
+  },
+  "setup_effective": {
+    "package": {
+      "version": "v1.3.1-amd-rc.1",
+      "channel": "AMD",
+      "branch": "release/amd-v1.3.1",
+      "commit": "cd23ba3f00000000000000000000000000000000",
+      "larp_exe_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "game": {
+      "version": "1.0.2.1",
+      "exe": "known1021",
+      "exe_sha256_prefix": "e95020b2"
+    },
+    "optiscaler": {
+      "present": true,
+      "version": "0.9.5-final (90d9568)",
+      "ini_present": true,
+      "ini": [
+        {
+          "section": "FrameGen",
+          "key": "Enabled",
+          "value": "true"
+        },
+        {
+          "section": "FrameGen",
+          "key": "FGOutput",
+          "value": "xefg"
+        },
+        {
+          "section": "Spoofing",
+          "key": "Dxgi",
+          "value": "auto"
+        },
+        {
+          "section": "Libraries",
+          "key": "XeFGPath",
+          "value": "elsewhere"
+        }
+      ]
+    },
+    "options_frame_rate": "60",
+    "log_frame_rate": 60,
+    "flags": [
+      "AMD_WORKAROUNDS_OFF",
+      "ENV_NOT_REPRODUCED",
+      "PACKAGE_PATH_MISMATCH",
+      "SPOOFED_VENDOR"
+    ]
+  },
+  "arms": [
+    {
+      "arm": "A",
+      "measured": 4,
+      "warmup": 0,
+      "fg_configured": "off",
+      "presentmon": false
+    },
+    {
+      "arm": "B",
+      "measured": 4,
+      "warmup": 0,
+      "fg_configured": "off",
+      "presentmon": false
+    }
+  ],
+  "launches": [
+    {
+      "id": "l0",
+      "arm": "A",
+      "block": 1,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    },
+    {
+      "id": "l1",
+      "arm": "B",
+      "block": 1,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    },
+    {
+      "id": "l2",
+      "arm": "B",
+      "block": 1,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    },
+    {
+      "id": "l3",
+      "arm": "A",
+      "block": 1,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    },
+    {
+      "id": "l4",
+      "arm": "A",
+      "block": 2,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    },
+    {
+      "id": "l5",
+      "arm": "B",
+      "block": 2,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    },
+    {
+      "id": "l6",
+      "arm": "B",
+      "block": 2,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    },
+    {
+      "id": "l7",
+      "arm": "A",
+      "block": 2,
+      "role": "measured",
+      "date": "2026-12-09",
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        }
+      ]
+    }
+  ],
+  "scenes": [
+    {
+      "sid": "whole",
+      "class": "controlled",
+      "per_launch": [
+        {
+          "launch": "l0",
+          "arm": "A",
+          "rfps": 50.0,
+          "coverage": 1.0,
+          "median_window_fps": 50.0,
+          "windows": 12,
+          "excluded_in_break": 0
+        },
+        {
+          "launch": "l1",
+          "arm": "B",
+          "rfps": 51.499999999999986,
+          "coverage": 1.0017796473062615,
+          "median_window_fps": 51.5,
+          "windows": 12,
+          "excluded_in_break": 0
+        },
+        {
+          "launch": "l2",
+          "arm": "B",
+          "rfps": 52.0,
+          "coverage": 1.0,
+          "median_window_fps": 52.0,
+          "windows": 12,
+          "excluded_in_break": 0
+        },
+        {
+          "launch": "l3",
+          "arm": "A",
+          "rfps": 50.50000000000001,
+          "coverage": 1.0018148820326676,
+          "median_window_fps": 50.5,
+          "windows": 12,
+          "excluded_in_break": 0
+        },
+        {
+          "launch": "l4",
+          "arm": "A",
+          "rfps": 49.5,
+          "coverage": 1.001851540144757,
+          "median_window_fps": 49.5,
+          "windows": 12,
+          "excluded_in_break": 0
+        },
+        {
+          "launch": "l5",
+          "arm": "B",
+          "rfps": 51.0,
+          "coverage": 1.0,
+          "median_window_fps": 51.0,
+          "windows": 12,
+          "excluded_in_break": 0
+        },
+        {
+          "launch": "l6",
+          "arm": "B",
+          "rfps": 51.499999999999986,
+          "coverage": 1.0017796473062615,
+          "median_window_fps": 51.5,
+          "windows": 12,
+          "excluded_in_break": 0
+        },
+        {
+          "launch": "l7",
+          "arm": "A",
+          "rfps": 50.0,
+          "coverage": 1.0,
+          "median_window_fps": 50.0,
+          "windows": 12,
+          "excluded_in_break": 0
+        }
+      ],
+      "rfps": [
+        {
+          "arm": "A",
+          "gm": 49.99874995312227,
+          "ci95": [
+            49.35332834302351,
+            50.6526121095584
+          ],
+          "n": 4,
+          "df": 3,
+          "cv_pct": 0.8165289025414444
+        },
+        {
+          "arm": "B",
+          "gm": 51.49878636486737,
+          "ci95": [
+            50.8532434113056,
+            52.15252399151071
+          ],
+          "n": 4,
+          "df": 3,
+          "cv_pct": 0.792744705866686
+        }
+      ],
+      "displayed": "not_measured",
+      "fg": [
+        {
+          "arm": "A",
+          "configured": "off",
+          "measured": "unmeasured"
+        },
+        {
+          "arm": "B",
+          "configured": "off",
+          "measured": "unmeasured"
+        }
+      ],
+      "vram": {},
+      "excluded_in_break": 0,
+      "gates": [
+        {
+          "sev": "P",
+          "code": "FG_UNMEASURED"
+        },
+        {
+          "sev": "P",
+          "code": "T0"
+        },
+        {
+          "sev": "P",
+          "code": "PARITY_UNKNOWN"
+        },
+        {
+          "sev": "I",
+          "code": "SPOOFED_VENDOR"
+        },
+        {
+          "sev": "I",
+          "code": "AMD_WORKAROUNDS_OFF"
+        }
+      ],
+      "verdict": "PARTIAL"
+    }
+  ],
+  "comparisons": [
+    {
+      "scene": "whole",
+      "a": "A",
+      "b": "B",
+      "n": 8,
+      "blocks": 2,
+      "df": 5,
+      "effect_pct": 3.0001478299988227,
+      "ci95_pct": [
+        1.8395841076298547,
+        4.173937334518074
+      ],
+      "mde_pct": 1.5504014443528558,
+      "claim": "B_FASTER"
+    }
+  ],
+  "limitations": [
+    "METER_WINDOWS_ONLY",
+    "DISPLAYED_NOT_MEASURED",
+    "INTERVALS_PROVISIONAL",
+    "REPORT_0_1_UNAVAILABLE",
+    "FILES_NOT_CHECKED"
+  ],
+  "verdict": "PARTIAL",
+  "reasons": [
+    {
+      "sev": "P",
+      "code": "FG_UNMEASURED"
+    },
+    {
+      "sev": "P",
+      "code": "T0"
+    },
+    {
+      "sev": "P",
+      "code": "PARITY_UNKNOWN"
+    },
+    {
+      "sev": "I",
+      "code": "SPOOFED_VENDOR"
+    },
+    {
+      "sev": "I",
+      "code": "AMD_WORKAROUNDS_OFF"
+    }
+  ]
+}

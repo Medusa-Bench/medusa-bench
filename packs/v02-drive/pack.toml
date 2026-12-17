@@ -1,0 +1,35 @@
+schema = "lbench-scenepack/1"
+
+# Benchmark v0.2 drive: the player drives a car along a highway in normal traffic (R21 S5 stress drive).
+# v0.3: the drive is the only scene (no static vista). The drive scene teleports the player to str-02-r1 (the road-flight start), spawns
+# one sedan 15 m ahead on the road (car-s1), seats the player (driver seat), and the Director steers
+# the car along the route (velocity and heading writes, at most 5 per second, 20 m/s cap), with the
+# player's own traffic and physics running. Runs only with: --probe vs-drive --spawn.
+# Coordinates: see anchors.toml and paths/ (UNSCOUTED ones are marked; approve with screenshots).
+[pack]
+id = "v02-drive"
+version = "0.2.0"
+title = "Benchmark v0.2: driving in traffic"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "spawn-vehicle"]
+order = ["drive"]
+warmup = "none"
+
+[[scene]]
+id = "drive"
+title = "Seated drive along the highway, populated (normal traffic)"
+class = "probe"
+tags = ["vehicles", "live-population", "streaming"]
+bottleneck_hint = "mixed"
+anchor = "str-02-r1"
+route = "paths/road-north.toml"
+requires = { backend = ["teleport", "clock", "weather", "spawn-vehicle"] }
+setup = { time = "14:30", weather = "clear", wanted_max = 0, population = "populated", population_level = 1.0 }
+camera = { type = "gameplay" }
+timeline = { settle_min_s = 10, settle_max_s = 45, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+events = [
+  { at_frame = 0, action = "spawn-vehicle", at = "car-s1", model = "sedan-a" },
+]
+vehicle = { mode = "drive", fallback = ["paths/road-near.toml"] }

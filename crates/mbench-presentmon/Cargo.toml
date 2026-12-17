@@ -1,0 +1,30 @@
+[package]
+name = "mbench-presentmon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mbench-core = { path = "../mbench-core" }
+mbench-detect = { version = "0.1.0", path = "../mbench-detect" }
+# S5c (R5-1): linear-time numeric validation of CSV fields (§5.2) and the
+# typed summary / capture JSON. Already in Cargo.lock through mbench-core.
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+# wintrust.dll and crypt32.dll are loaded at run time from System32 only
+# (never static imports, A#11); the WinTrust / Cryptography features are
+# used for their struct layouts only.
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Etw", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[features]
+# Test-only constructors (`VerifiedExe::for_test`). Never enabled by a normal
+# dependency: the SEC5-12 gate checks `cargo tree -e features,normal -p mbench`.
+testkit = []
+
+[dev-dependencies]
+mbench-testkit = { path = "../mbench-testkit" }
+# Test-only: `CommandLineToArgvW` round trip of the command line (§4.2).
+windows = { version = "0.101.0", features = ["Win32_UI_Shell"] }

@@ -1,0 +1,8 @@
+# FAKE camera pose for tests: 15 m up, looking east at the fx points.
+interp = "linear"
+
+[[key]]
+t_s = 0.0
+pos = [1012.5, -2020.75, 60.25]
+rot_deg = [-10.0, 0.0, 270.0]
+fov = 60.0

@@ -1,0 +1,5 @@
+# lbench vh-script/1 id=x10-storm.restore pin=61ea9b7 results-from=7 pred=x10-storm pred-sha256=97e07c79f15eaf44e01e78d15e8a300b42dac78c31e242911980c9f62a5ac931
+CLEAR_WEATHER_TYPE_PERSIST
+CLEAR_OVERRIDE_WEATHER
+PAUSE_CLOCK false false
+GET_GAME_TIMER

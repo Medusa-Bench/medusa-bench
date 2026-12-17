@@ -1,0 +1,22 @@
+# V0.1 city heavy slow yaw pan at its own spot: city-01 rank 1 (scouted in game by VIrage, tracks/zones/vice-city-downtown-1.toml, MIT), camera 3 m above the anchor,
+# pitch -6 deg, yaw -50 -> +50 -> -50 deg at 1.6 deg/s. UNSCOUTED by lbench: no read-back yet.
+# Never log or print these values.
+interp = "linear"
+
+[[key]]
+t_s = 0.0
+pos = [-765.245, -810.482, 6.82]
+rot_deg = [-6.0, 0.0, 299.4]
+fov = 60.0
+
+[[key]]
+t_s = 62.5
+pos = [-765.245, -810.482, 6.82]
+rot_deg = [-6.0, 0.0, 399.4]
+fov = 60.0
+
+[[key]]
+t_s = 125.0
+pos = [-765.245, -810.482, 6.82]
+rot_deg = [-6.0, 0.0, 299.4]
+fov = 60.0

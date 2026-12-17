@@ -1,0 +1,11 @@
+[package]
+name = "mbench-stats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mbench-core = { version = "0.1.0", path = "../mbench-core" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"

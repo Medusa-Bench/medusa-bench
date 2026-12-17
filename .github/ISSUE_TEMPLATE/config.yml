@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Website and downloads
+    url: https://medusabench.com
+    about: Releases, setup notes and the results site.
+  - name: Documentation
+    url: https://github.com/Medusa-Bench/medusa-bench#documentation-hub
+    about: "README docs hub - method, development, release checklist, dependencies and licences."
+  - name: Security policy
+    url: https://github.com/Medusa-Bench/medusa-bench/security/policy
+    about: Report a vulnerability privately. Do not open a public issue for security problems.

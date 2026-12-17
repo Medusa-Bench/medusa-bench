@@ -1,0 +1,23 @@
+# R21 drive pack anchors. base-01-r1 and str-02-r1 are copied verbatim from packs/v01/anchors.toml
+# (both reached in the 2026-12-13 live run). Every other anchor is UNSCOUTED (see its comment).
+# Never log or print these values.
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.200, 7141.200, 162.200]
+heading_deg = 177.0
+region_class = "inland-vista"
+
+# str-02-r1: copied verbatim from packs/v01/anchors.toml (the road-flight start; reached in the live run).
+[[anchor]]
+id = "str-02-r1"
+pos = [-2054.644, -5476.835, 7.680]
+heading_deg = 355.8
+region_class = "highway"
+
+# car-s1: the spawn point, 15 m ahead of str-02-r1 along the road. UNSCOUTED: on the VIrage fast-drive recording (road), z = recorded z - 10 m + 1 m; approve with screenshots.
+[[anchor]]
+id = "car-s1"
+pos = [-2053.045, -5461.921, 7.711]
+heading_deg = 355.5
+region_class = "highway"

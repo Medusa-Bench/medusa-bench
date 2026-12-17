@@ -1,0 +1,8 @@
+# V1-8 MO-1c motion-flight anchor: research/R15/anchors-candidates.toml str-02 rank 1 (confidence high),
+# x, y and heading copied verbatim; z = candidate z + 1 m (the vs-base rule). Never log or print these values.
+
+[[anchor]]
+id = "str-02-r1"
+pos = [-2054.644, -5476.835, 7.68]
+heading_deg = 355.8
+region_class = "highway"

@@ -1,0 +1,20 @@
+# V0.1 benchmark pack anchors: copied verbatim from the test packs and research/R15/anchors-candidates.toml.
+# Never log or print these values.
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.2, 7141.2, 162.2]
+heading_deg = 177.0
+region_class = "inland-vista"
+
+[[anchor]]
+id = "ngt-01-r1"
+pos = [2183.743, 1087.094, 3.36]
+heading_deg = 165.5
+region_class = "beach-strip"
+
+[[anchor]]
+id = "str-02-r1"
+pos = [-2054.644, -5476.835, 7.68]
+heading_deg = 355.8
+region_class = "highway"

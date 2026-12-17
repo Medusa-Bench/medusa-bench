@@ -1,0 +1,13 @@
+Scene pack data in this folder (pack.toml, anchors.toml, paths/*.toml) is
+licensed under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Attribution: scene definitions by lbench. Anchors are copied verbatim from
+packs/v01; paths/pan-city.toml and paths/pan-city-r1.toml are copied verbatim
+from packs/v01; paths/pan-vista.toml is copied verbatim from packs/v02;
+paths/pan-city-tele.toml is derived from packs/v01/paths/pan-city.toml (same
+camera pose, FOV sweep keys only). The city scenes are derived from the R12
+scene catalogue and research/R15/anchors-candidates.toml, and are UNSCOUTED
+as marked in the tags until approved with screenshots.
+
+No third-party path data is used in this pack.

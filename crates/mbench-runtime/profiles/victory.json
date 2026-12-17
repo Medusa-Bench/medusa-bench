@@ -1,0 +1,359 @@
+{
+ "id": {
+  "value": "victory",
+  "source": "compat P1-P3 fork runtime profile (victory); derived from larp.json victory family: victory run <exe> --execute --console, VICTORY_* env, fork-victory meter"
+ },
+ "lineage": {
+  "value": "victory",
+  "source": "R14 2.2 lineage row ([code] R10 3)"
+ },
+ "profile_version": {
+  "value": 1,
+  "source": "PLAN-V1 V1-0 (first compiled-in profile)"
+ },
+ "exe_names": {
+  "value": [
+   "victory.exe"
+  ],
+  "source": "compat P1-P3: fork runtime exe name(s) from local source-only clone docs (victory family: victory run <exe> --execute --console, VICTORY_* env, fork-victory meter)"
+ },
+ "exe_sha256_known": {
+  "value": [],
+  "source": "PLAN-V1 V1-0 scope 2: the exe sha256 is an identity label, not a gate; launch pins are V1-P (larp-testcopy-pins.json)"
+ },
+ "env": {
+  "prefix": {
+   "value": "VICTORY_",
+   "source": "lbench-lab rules.rs:80 @10f2d37"
+  },
+  "wipe": {
+   "value": "launch_ps1_wipes_prefix",
+   "source": "launch.ps1:43-53 (wipes every VICTORY_* var); lbench-detect launchenv.rs:141 @10f2d37"
+  },
+  "runtime_only_rc1": {
+   "value": [
+    "VICTORY_PRELOAD",
+    "VICTORY_KEEP_GRAPHICS_PIPELINES",
+    "VICTORY_KEEP_DRAWN_PIPELINES",
+    "VICTORY_KEEP_WORLD_LOAD",
+    "VICTORY_QUAD_PREWARM",
+    "VICTORY_QUAD_VARIANT_WAIT",
+    "VICTORY_PIPELINE_WAIT_MS",
+    "VICTORY_PIPELINE_HOLD_PRIORITY",
+    "VICTORY_PIPELINE_BLOBS_MEMORY_MB",
+    "VICTORY_WORKER_STACK_MB",
+    "VICTORY_LOG",
+    "VICTORY_CARD_TIMES",
+    "VICTORY_TRACY_FINE",
+    "VICTORY_TRACY_WAIT",
+    "VICTORY_WARM_MANIFEST"
+   ],
+   "source": "compat P1-P3: victory env prefix rename of the larp profile lists (closed launcher vars evidenced in source clone)"
+  },
+  "runtime_only_head_extra": {
+   "value": [
+    "VICTORY_STALL_S",
+    "VICTORY_STACKS",
+    "VICTORY_STACKS_AT_KILL",
+    "VICTORY_TITLE_WATCHDOG"
+   ],
+   "source": "compat P1-P3: victory env prefix rename of the larp profile lists (closed launcher vars evidenced in source clone)"
+  },
+  "places_head": {
+   "value": [
+    "VICTORY_DATA_DIR",
+    "VICTORY_CACHE_DIR",
+    "VICTORY_CAPTURE",
+    "VICTORY_INPUT_SCRIPT",
+    "VICTORY_CONTROLS_INI",
+    "VICTORY_DLSS_PATH",
+    "VICTORY_FSR_PATH",
+    "VICTORY_DITTOSR_PATH",
+    "VICTORY_STREAMLINE_DIR",
+    "VICTORY_SDL_PATH",
+    "VICTORY_MFG_UNLOCKER_DLL"
+   ],
+   "source": "compat P1-P3: victory env prefix rename of the larp profile lists (closed launcher vars evidenced in source clone)"
+  },
+  "runtime_only_prefixes": {
+   "value": [
+    "VICTORY_PRELOAD_",
+    "VICTORY_LOG_"
+   ],
+   "source": "lbench-lab rules.rs:83 @10f2d37"
+  },
+  "launch_defaults": {
+   "value": [
+    {
+     "name": "VICTORY_CACHE_DIR",
+     "kind": "pkg_path",
+     "value": "cache",
+     "when": "always"
+    },
+    {
+     "name": "VICTORY_DATA_DIR",
+     "kind": "pkg_path",
+     "value": "data",
+     "when": "always"
+    },
+    {
+     "name": "VICTORY_DLSS_PATH",
+     "kind": "pkg_path",
+     "value": "bin\\dlss",
+     "when": "always"
+    },
+    {
+     "name": "VICTORY_FSR_PATH",
+     "kind": "pkg_path",
+     "value": "bin\\fsr",
+     "when": "always"
+    },
+    {
+     "name": "VICTORY_DS_TRIGGERS",
+     "kind": "literal",
+     "value": "1",
+     "when": "always"
+    },
+    {
+     "name": "VICTORY_PROMPTS",
+     "kind": "literal",
+     "value": "auto",
+     "when": "always"
+    },
+    {
+     "name": "VICTORY_TRAINER",
+     "kind": "literal",
+     "value": "1",
+     "when": "always"
+    }
+   ],
+   "source": "compat P1-P3: victory env prefix rename of the larp profile lists (closed launcher vars evidenced in source clone)"
+  }
+ },
+ "data_dir_vars": {
+  "value": [
+   "VICTORY_DATA_DIR"
+  ],
+  "source": "compat P1-P3: victory data dir var"
+ },
+ "cache_dir_vars": {
+  "value": [
+   "VICTORY_CACHE_DIR",
+   "VICTORY_PIPELINE_CACHE_DIR"
+  ],
+  "source": "compat P1-P3: victory cache dir vars"
+ },
+ "input": {
+  "timed_script_var": {
+   "value": "VICTORY_INPUT_SCRIPT",
+   "source": "compat P1-P3: victory input script var (lineage name; not all forks evidence it)"
+  }
+ },
+ "log": {
+  "path": {
+   "value": "logs\\play.log",
+   "source": "R14 2.2 log row ([code] R10 2.1)"
+  },
+  "live_path": {
+   "value": "logs\\play.log.err",
+   "source": "R14 2.2 log row: play.log.err while running ([code] R10 2.1)"
+  }
+ },
+ "meter": {
+  "value": [
+   "fork-victory"
+  ],
+  "source": "compat P1-P3: fork meter grammar from local source-only clone/docs (victory family: victory run <exe> --execute --console, VICTORY_* env, fork-victory meter)"
+ },
+ "mods": {
+  "package_dirs": {
+   "value": [
+    {
+     "label": "root_mods",
+     "path": "mods"
+    },
+    {
+     "label": "root_bin_mods",
+     "path": "bin\\mods"
+    }
+   ],
+   "source": "lbench-vicehook state.rs:575-576 @10f2d37 (root_mods :377); the first entry is the hook-install folder"
+  },
+  "per_user_load_dirs": {
+   "value": [
+    {
+     "label": "localappdata_victory_mods",
+     "path": "victory\\mods"
+    }
+   ],
+   "source": "compat P1-P3 mods loader evidence (victory family: victory run <exe> --execute --console, VICTORY_* env, fork-victory meter)"
+  },
+  "mfg_dirs": {
+   "value": [
+    {
+     "label": "root_bin_mfg",
+     "base": "package",
+     "path": "bin\\mfg"
+    },
+    {
+     "label": "root_mfg",
+     "base": "package",
+     "path": "mfg"
+    },
+    {
+     "label": "localappdata_victory_mfg",
+     "base": "local_app_data",
+     "path": "victory\\mfg"
+    },
+    {
+     "label": "localappdata_victory_mfg_unlocker",
+     "base": "local_app_data",
+     "path": "victory\\mfg-unlocker"
+    }
+   ],
+   "source": "compat P1-P3 mfg loader evidence (victory family: victory run <exe> --execute --console, VICTORY_* env, fork-victory meter)"
+  },
+  "handoff": {
+   "value": {
+    "asi_hosts": [
+     "vicehook.dll"
+    ]
+   },
+   "source": "R14 2.2 mods row ([code] R10 2.1, 3.2)"
+  }
+ },
+ "lab": {
+  "root_refused_segment": {
+   "value": [
+    "victory"
+   ],
+   "source": "compat P1-P3: fork name; lab root refusal kept fork-shaped (victory family: victory run <exe> --execute --console, VICTORY_* env, fork-victory meter)"
+  },
+  "pinned_files": {
+   "value": [
+    "user.ps1",
+    "user.env",
+    "options.ini",
+    "optiscaler.ini",
+    "build.txt",
+    "game-dir.txt"
+   ],
+   "source": "lbench-lab plan.rs:40 @10f2d37 (PINNED)"
+  },
+  "slot_exclusions": {
+   "value": [
+    {
+     "dir": "data",
+     "reason": "SEEDED"
+    },
+    {
+     "dir": "cache",
+     "reason": "CACHED"
+    },
+    {
+     "dir": "logs",
+     "reason": "LOG"
+    },
+    {
+     "dir": "mods",
+     "reason": "FOREIGN_MODS"
+    }
+   ],
+   "source": "lbench-lab plan.rs:466-471 @10f2d37 (top level only)"
+  },
+  "env_redirects": {
+   "value": [
+    {
+     "name": "VICTORY_DATA_DIR",
+     "value": "<R>\\lab\\data"
+    },
+    {
+     "name": "VICTORY_CACHE_DIR",
+     "value": "<R>\\caches\\shared"
+    },
+    {
+     "name": "VICTORY_INPUT_SCRIPT",
+     "value": "<R>\\input\\menu.txt"
+    },
+    {
+     "name": "VICTORY_PIPELINE_CACHE_DIR",
+     "value": "<R>\\caches\\<IDENTITY>"
+    }
+   ],
+   "source": "lbench-lab plan.rs:523-526 @10f2d37"
+  }
+ },
+ "proxy_slots": {
+  "value": [
+   "dxgi.dll",
+   "d3d11.dll",
+   "d3d12.dll",
+   "dinput8.dll",
+   "version.dll",
+   "winmm.dll",
+   "wininet.dll",
+   "winhttp.dll",
+   "dbghelp.dll",
+   "xinput1_3.dll",
+   "xinput1_4.dll",
+   "nvngx.dll",
+   "opengl32.dll",
+   "d3d9.dll",
+   "d3dcompiler_47.dll"
+  ],
+  "source": "lbench-vicehook state.rs:42-57 and lbench-lab plan.rs:22-37 @10f2d37 (PROXY_DENYLIST, 14 names) plus d3dcompiler_47.dll (V1-P, SECV1-2; E3-3)"
+ },
+ "mods_off": {
+  "value": "file_presence",
+  "source": "R14 2.2 mods_off row: file presence only, never VICTORY_NO_MODS ([code] R13 2.3 Z9)"
+ },
+ "runner_caps": {
+  "value": {
+   "meter_draws": true,
+   "meter_pager": true,
+   "pipeline_events": true,
+   "rain_draws": false
+  },
+  "source": "R14 2.2 runner_caps row ([code] R12 7.3, 9)"
+ },
+ "override_switches": {
+  "value": [
+   "weather_fix",
+   "density_sliders",
+   "bench_route"
+  ],
+  "source": "R14 2.2 override_switches row ([code] R12 6 RUNNER_OVERRIDE)"
+ },
+ "known_detoured_ids": {
+  "value": [
+   {
+    "backend": "b1_vicehook",
+    "native": "PLAYER_PED_ID"
+   }
+  ],
+  "source": "PLAN-V1 F9; R14 C1 10 (ViceHook detours the PLAYER_PED_ID handler)"
+ },
+ "self_updates": {
+  "value": false,
+  "source": "R14 C5 v0.5a (self_updates field); the test copy is started directly"
+ },
+ "semantic_canaries": {
+  "value": [
+   "draws_band_base_01",
+   "meter_vs_presentmon_fps",
+   "meter_vs_director_frames"
+  ],
+  "source": "PLAN-V1 E7 (every run is a probe; C1 4, 5)"
+ },
+ "linux": {
+  "value": "log_only",
+  "source": "R14 C5 v0.5a (linux: log-only); PLAN-V1 E9"
+ },
+ "online": {
+  "value": {
+   "env_names": [],
+   "settings_keys": []
+  },
+  "source": "git grep online|multiplayer|lobby|matchmak over apps/larp/src at d61fde2: no switch [code] (PLAN-V1 SECV13-6)"
+ }
+}

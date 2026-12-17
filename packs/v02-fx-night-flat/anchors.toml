@@ -1,0 +1,38 @@
+# V0.1 benchmark pack anchors: copied verbatim from the test packs and research/R15/anchors-candidates.toml.
+# Never log or print these values.
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.2, 7141.2, 162.2]
+heading_deg = 177.0
+region_class = "inland-vista"
+
+[[anchor]]
+id = "fx-01-r2"
+pos = [-2479.7, 1822.9, 29.6]
+heading_deg = 240.7
+region_class = "port-industrial"
+
+[[anchor]]
+id = "fx-p1"
+pos = [-2439.65, 1771.71, 29.6]
+heading_deg = 0.0
+region_class = "port-industrial"
+
+[[anchor]]
+id = "fx-p2"
+pos = [-2405.61, 1781.25, 29.6]
+heading_deg = 0.0
+region_class = "port-industrial"
+
+[[anchor]]
+id = "fx-p3"
+pos = [-2415.15, 1815.29, 29.6]
+heading_deg = 0.0
+region_class = "port-industrial"
+
+[[anchor]]
+id = "fx-f1"
+pos = [-2420.65, 1769.43, 29.6]
+heading_deg = 0.0
+region_class = "port-industrial"

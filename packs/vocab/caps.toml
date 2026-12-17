@@ -1,0 +1,54 @@
+# Backend capability vocabulary (R12 §7.3 requires.backend) and the status of
+# each cap for the pinned backend. Status: in_game | static | unproven.
+schema = "lbench-vocab-caps/1"
+backend = "vicehook-0.6.0"
+
+[[cap]]
+name = "teleport"
+status = "unproven"
+
+[[cap]]
+name = "clock"
+status = "unproven"
+
+[[cap]]
+name = "weather"
+status = "unproven"
+
+[[cap]]
+name = "camera-c2lite"
+status = "unproven"
+
+[[cap]]
+name = "spawn-ped"
+status = "unproven"
+
+[[cap]]
+name = "spawn-vehicle"
+status = "unproven"
+
+[[cap]]
+name = "explosion"
+status = "unproven"
+
+[[cap]]
+name = "fire"
+status = "unproven"
+
+[[cap]]
+name = "density"
+status = "unproven"
+
+[[cap]]
+name = "entity-readback"
+status = "unproven"
+
+[[cap]]
+name = "fov"
+status = "unproven"
+
+# R14 §2.6 reconciliation 2: `c2lite` needs one tick per frame. ViceHook
+# documents one tick per frame change on its elected thread (R11 §5.2 [doc]).
+[[cap]]
+name = "per_frame_tick"
+status = "static"

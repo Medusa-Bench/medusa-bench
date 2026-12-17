@@ -1,0 +1,394 @@
+# Changelog
+
+Changes to Medusa Bench. The program is `mbench`; older logs, files and identifiers may
+still say `lbench` and are still read. Format follows Keep a Changelog; versions follow SemVer. A change
+that moves a score is a major version.
+
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
+## 0.1.0-rc4 (2026-12-16)
+
+Private tester build (build tag `v0.1.0-rc4`, binary version `0.1.0`). Nothing is uploaded by default.
+Compatibility groundwork, render-config recording and hosted-CI fixes.
+
+Added
+
+- Launch foundation driven by profiles: per-profile launch blocks (exe names, environment prefix/vars, run
+  args, log targets/grammar, banner/crash prefixes, mods folders, settings path, console flag) with strict
+  validation in Rust and in `tools\run-test.ps1`; explicit blocks for larpcity, larp-amd and vodka keep the
+  previous behaviour.
+- Launch blocks and runtime profiles for 16 fork profiles (larpcity-neo, cnf, delusion, larpslop, vespera,
+  kestrel, kestrel-next, thanos, clancy, darner, jaxe, victory, bogdy, revictory, sandbar, MiniXS play
+  template); log console prefixes accept clancy/darner/jaxe/victory logs; `bin\larp.exe` tie-break by folder
+  name; `larp-donpollo` added as detect-only (no official source found). All new rows stay detect-only until
+  live verification; pins and promotion come after live runs.
+- Every new run records `render_config` in `pack-run.json` (ray tracing, upscaler + version, OptiScaler layer
+  version, upscaler mode, ratio, internal>output resolution, frame generation on/off + factor + generator,
+  Anti-Lag 2) from the run's `play.log` options-set line and `settings.ini`; the launcher Details view shows a
+  "Render config" block and copy text. Missing values stay blank, never guessed.
+- Versioned comparability key `k3|…`: runs that differ in any render-config field do not compare; old results
+  keep their old key and stay readable; the share key bumps from `c2|` to `c3|` for new cards.
+- Site: `site/seed/packs.sql` regenerated for all current packs (packs endpoint test and site deploy fixed).
+- CI fixes for hosted Windows runners: `.gitattributes` LF checkouts (exact bytes for pinned CRLF fixtures),
+  test-only principal seam for the elevation guard in `director_run` tests, canonicalized short-path
+  assertions, ACL fixtures that work under an elevated token, GPU-optional guards, isolated FakeProfile in
+  sweep CLI tests, clean-profile e2e handles elevated/UTF-8/short paths.
+- PortWatch VI detect-only profile rows (victory-nvidia, port-gellhorn, dexnom, kelvaroq, nvictory, zettrox,
+  sixth-star, revive, victory-gta6, vitoriabr, tequesta, xcl, lnx-victory) with their verified official sources
+  in the profile notes; the launcher compatibility matrix and the site launcher list carry the new rows.
+- Launcher copy cleanups: Standard/Extended descriptions only name explosions when they are included; the
+  run-length labels are "Standard benchmark"/"Extended benchmark" everywhere (history, report, copy); the
+  Include Explosions toggle is hidden for Explosions only and never drops the active card; README and
+  session-mode docs show the current run lengths.
+
+Fixed
+
+- Windows PowerShell 5.1 launch failure: the launch arguments template returned a nested array, so
+  `Start-Process -ArgumentList` threw "Specified method is not supported." and no run could start.
+- Clean profiles: the run input script (`<runs_root>\input\menu.txt`) is now created from the canonical
+  default when missing (an existing plain file is never overwritten; non-plain files are refused).
+- Locked or disconnected Windows session: a run now refuses before launch with a plain message ("Windows is
+  locked or disconnected: unlock the PC and keep it unlocked during the run") instead of losing the game
+  window (every scene would be excluded).
+- Fixed-preset runs whose measured render config differs from the preset (frame generation, mode or output
+  resolution) now show a clear warning and are not counted in the Fixed comparability class.
+- Runner runtimes with a sparse `settings.ini` (e.g. VODKA with only a few `[picture]` keys) get the missing
+  preset keys inserted into the existing section (bytes and line endings preserved; duplicate keys or a
+  missing section still refuse).
+
+## 0.1.0-rc3 (2026-12-16)
+
+Private tester build (build tag `v0.1.0-rc3`, binary version `0.1.0`). Nothing is uploaded by default.
+Robustness/"not the dev PC" release: behaviour that only worked on the development machine is fixed and
+guarded by a fake-profile harness, gates and CI.
+
+Added
+
+- "Not the dev PC" test harness: `FakeProfile` fixtures (temp profile, non-dev paths, space/apostrophe/
+  non-ASCII variants, other-drive/long-path shapes), injectable launcher host, PowerShell environment
+  test, and the `no_dev_assumptions` gate over shipped source and `tools\run-test.ps1` (exact allowlist;
+  split PowerShell pieces with any spacing or backtick/`+` continuation, nested `concat!`/array literals
+  and comment/blank lines before `env!("CARGO_MANIFEST_DIR")` are caught).
+- Extended `tools\clean-profile-e2e.ps1`: existing real-package flow kept, plus `-Synthetic` fake-profile
+  cases needing no real game binary (absent config/store defaults, clean-profile recover no-op, fresh
+  marked copy without saves with first-start to-do and recover exit 0, missing bundle plain refusal,
+  apostrophe/space/non-ASCII profile root, persisted scan roots with a stub runner). Wired into the
+  `windows-latest` CI job. `mbench setup status --json` now reports `first_start_todo`.
+- `mbench recover` on a fresh configured copy with no saves/settings and no backup folder is a calm
+  exit-0 no-op (previously `SAVES_TARGET_REFUSED`).
+- PresentMon frame-time capture for runner runtimes (VODKA and other portable runners): runner launches
+  can be scored with rendered frame times.
+
+Changed
+
+- Process/environment hardening: forced PowerShell children no longer inherit `PSModulePath` (RB13);
+  `-ExecutionPolicy Bypass` is scoped to our own `tools\run-test.ps1` after a script-identity check;
+  PresentMon permission ("Performance Log Users") is checked up front with plain guidance and a
+  one-click "Start without frame times"; non-ASCII PresentMon paths are refused before launch; the busy
+  process precheck matches by image path and ignores our own helper children, with a Run anyway option;
+  single-instance mutex is re-acquired/keeps mutating actions disabled; helper children have timeouts and
+  job kill-on-close (recover 180 s); writability preflight, sharing-violation retry and partial-copy
+  cleanup.
+- Runtime/launch path: runner runtimes never get `--runtime` together with `--presentmon`; runner-only
+  clean profiles can launch without a marked benchmark copy; launchability labels for non-portable and
+  unpinned builds; direct-install "Use for runs" is forwarded consistently; custom scan roots persist
+  (`scan-roots.txt`) and reach `pack run`; saved default runner is honoured on reload; CLI detect-only
+  defaults are rejected; `play_install` is enforced outside setup; adopt guard; component-wise main
+  checks in Rust and PowerShell; dev fallbacks removed.
+- Clean-profile/setup: recover works on a clean configured profile and creates the missing runs folder;
+  fresh copy first-start is a clickable step (and the saves error offers it); the default
+  `%LOCALAPPDATA%\mbench\bench-copy` is discovered as a runtime; config errors get their own cards and
+  keep `CONFIG_*` codes; `lbench` migration rewrites paths, ignores `stage-*` leftovers and handles
+  cross-volume staging moves; snapshot is bound to copy identity; `last-tool-error.txt` uses the store.
+- Display/hardware: launcher window fits the work area and clamps restored size at the destination DPI;
+  per-monitor-v2 DPI with `WM_DPICHANGED` and overlay sized for the game monitor; GPU adapter selection
+  across all adapters and hybrid laptop handling; overlay excluded from screen captures; preset vs
+  monitor resolution warning; `CAP_LIMITED` records the real game-monitor refresh rate; focus keeper
+  handles unreadable foreground and overlay hosts with re-armed launch grab; game window ranking;
+  borderless coverage tolerance; S4b display advisories.
+- Path formats: apostrophe paths are quoted/parsed consistently in the config and PowerShell; cloud-sync
+  (OneDrive) paths are refused with a plain message; `longPathAware` + `asInvoker` manifests embedded in
+  the three release executables.
+- UI states/error catalogue: stale error cards cleared on Start; Results/Logs error card with Recover;
+  crash without score shown as ended early with its reason; `NO_MBENCH`/`SWEEP_PATH_REFUSED` catalogued;
+  Compare/Summary loading states; onboarding scanning state; History skipped-run warning (in-progress
+  run folders are no longer counted; open-folder failures show on History and Compare too); RECORD_CAP
+  raised to 64 KiB; async load request identity; clearer update/manual links.
+- Website/site and metrics changes from rc2 remain; no schema change in this build.
+
+Fixed
+
+- `SAVES_TARGET_REFUSED` ("Not the benchmark copy of the game") on launcher-made benchmark copies.
+- Receiving a refusal on History/Compare's "Open results folder" is visible instead of silent.
+- False "run folder could not be read" notice while a run is still in progress.
+
+## 0.1.0-rc2 (2026-12-16)
+
+Private tester build (build tag `v0.1.0-rc2`, binary version `0.1.0`). Nothing is uploaded by default.
+
+Added
+
+- Opt-in Advanced overlay: a larger live panel with stage, scene, part, overall progress, scene
+  timings and the last event (the standard strip stays the default).
+- Real dropdowns for console, resolution and upscaler; detections for 36 launcher/fork profiles with a
+  fail-closed compatibility matrix; detect-only runtimes are clearly marked and cannot be launched.
+- App icon embedded in all three executables.
+- Auto-update helper: `mbench-fetch update check` and `update download` verify size and SHA-256 of a
+  downloaded zip; the launcher shows an Updates card in System (no silent self-replace).
+- Night packs: city drive, highway drive, flight, coast and remote explosions (22:00, clear).
+- Skyline day/night core packs (city pans 1.0/3.0 + telephoto) and flat/no-walk night explosion
+  variants, plus 12 experimental `v02-exp-*` packs for validation (not wired into the launcher).
+- New metrics on scored runs and share files (`mbench-share/3`): frame-time percentile bands
+  (p50/p90/p95/p99.9, min frame, % >33 ms / >50 ms), worst 1-second fps, screenshot luma stats with
+  `NIGHT_BLIND`/`NIGHT_CLIPPED`/`DAY_TOO_DARK` warnings, day/night light delta, crowd density band
+  warnings, camera motion metadata, VRAM headroom and frame-generation ratio.
+- Release tooling and public-repo preparation: `make-release.ps1`, `check-public-tree.ps1`,
+  `check-diff-hygiene.ps1`, CI and draft-release workflows, issue/PR templates, CODEOWNERS and the
+  public-repo cutover guide.
+
+Changed
+
+- Standard is the default (quick); Extended is offered as the longer option; legacy test cards are
+  gone. Results combine parts into one overall score.
+- The in-game overlay strip has the Medusa logo and a monotonic, more accurate ETA and scene progress.
+- Remote explosions moved to sterile port-industrial ground (v02-combat 0.7.0).
+- Night city drive 0.2.0: faster (17 m/s) 96-waypoint route, smoother steering and lane alignment
+  through the grade curve.
+- Save handling: a non-anchor scene that cannot be reached is skipped and shown as partial (the anchor
+  scene and all-skipped runs stay invalid); the launcher shows the save bucket and a visible save
+  check, blocking a pre-tutorial save while an unknown save state warns and continues.
+- New metrics are shown in the launcher Results Summary (compact Run metrics card) and Details
+  (Detailed metrics card); older result files render cleanly without them.
+- Tick-coverage floors follow ViceHook's script-fiber tick semantics (exclude below 0.4, warn below
+  0.6; zero ticks/frames still fail closed); crowd density warning bands calibrated to observed day
+  and night traffic (warning-only).
+- Website: save completion buckets are never pooled on official boards; the site accepts
+  `mbench-share/3`, `/2` and `/1`; refreshed launcher/pack metadata and seed packs.
+- Fluxer/Discord server and bot: role-gated vendor/launcher channels and Archive, updated pinned
+  messages and placeholders, unified coral result embeds, dynamic `min_n` in help, corrected
+  `.lbshare` references.
+
+Fixed
+
+- A launcher-made benchmark copy on a clean profile could be refused with "Not the benchmark copy of
+  the game" (`SAVES_TARGET_REFUSED`): the saves guard now pins the configured benchmark copy and
+  creates a missing runs folder safely before the check.
+- Non-play-save headers (settings/profile slots) no longer affect the save bucket or trigger a false
+  tutorial warning.
+- Portable VODKA runtime resolution and its own save folder as the saves target.
+- Combined Results non-comparable header includes the partial count; result status validates
+  scene-partial/crash cases even when the stored status is Valid; held Enter/Space no longer toggles.
+- Removed hardcoded local paths from the public tree; docs aligned with the enforced combat camera
+  distance, share schema `/3` and board identity.
+
+Known issues
+
+- Executables are not code-signed; Windows SmartScreen may warn.
+- Start the benchmark copy once by hand before the first benchmark so it has saves and settings.
+- Drive teardown can still exit into adjacent traffic (Director behaviour, not controlled by the pack).
+- Experimental `v02-exp-*` packs are for validation and are not wired into the launcher or site.
+- Validated on one machine only: Windows 11, AMD RX 9070, game build 1.0.2.1, larp runtime profile.
+
+## Unreleased
+
+Added
+
+- Universal attach mode (no in-game plugin): start the game yourself or let mbench start it, attach to its
+  process and capture on a fixed timeline with PresentMon; results are a separate comparability class, and
+  screen-off (`DISPLAY_OFF`), locked-session and focus-lost cases are refused or named.
+- Save import for benchmark copies (`mbench import-save`; making a copy imports the save by default; a running
+  game and set-aside links are refused with plain reasons).
+- Generic path for recorded third-party builds: a runtime is recorded from its own files (record v2), its
+  launch facts are read from the engine exe, renamed engine families are supported (first live result:
+  Clancy 1.9.3 VALID and scored, key `fam=clancy`), and results carry the engine family line.
+- OptiScaler preset edit for comparable runs: a run-scoped edit of the gated copy's `bin\OptiScaler.ini`
+  turns frame generation off and pins the preset's upscaler fields; the file is restored afterwards
+  (byte-identical), pending edits self-heal, and runs whose measured render config differs from the preset
+  are excluded from the Fixed comparability class with a plain warning.
+- Release packaging: reproducible zip, deterministic link (`/Brepro`), licence texts of the bundled tools and
+  crate licences inside the zip, user-profile paths remapped out of the exes and checked, public-tree check.
+- Community: hardened Fluxer bot (rules-gate drift check, placeholder guard, id-matched message sync, paced
+  counters), bot computer runbook and go-live handoff; org docs, contributor/agent rules (`AGENTS.md`),
+  wider `.gitignore`.
+- Public repository preparation: update and release addresses name `Medusa-Bench/medusa-bench`; the website
+  is its own repository (no `site/` or site deploy workflow in the public snapshot); taken-down fork entries
+  in the compatibility table are neutralised (detection rows and labels stay, owner/repo names and legal
+  notes are removed).
+- GitHub Actions CI (`.github/workflows/ci.yml`): release build, clippy, workspace tests, run-test
+  probes and a hygiene job (no tracked binaries/logs/env, secrets or personal paths in the diff).
+- Draft release workflow (`.github/workflows/release-draft.yml`): on pushed `v*` tags it checks the tag
+  against `Cargo.toml` and `CHANGELOG.md`, runs the gates, packages the zip and creates a **draft**
+  GitHub Release with the zip and `SHA256SUMS`. It never publishes.
+- `tools\release\make-release.ps1` assembles `mbench-v<TAG>-windows-x64.zip` (three exes, pinned
+  `bundle\`, packs without `test` or experimental `v02-exp-*`, runtime profiles, `tools\run-test.ps1`,
+  docs) and writes `SHA256SUMS` beside it; `-SkipBuild` and `-DryRun` modes.
+- `tools\release\check-public-tree.ps1` and `tools\release\check-diff-hygiene.ps1` hygiene checks.
+- Public repository files: `.github/PULL_REQUEST_TEMPLATE.md`, issue forms, `.github/CODEOWNERS`,
+  `docs/PUBLIC-REPO-CUTOVER.md`; finalized `SECURITY.md` and `CONTRIBUTING.md`, README download/docs hub.
+
+Changed
+
+- `tools\run-test-probes.ps1`: neutral fixture paths in the larp-fixture probe instead of a personal
+  user folder name (probe logic and expected results unchanged).
+- The main-install folder is no longer compiled into the programs: it is a developer build variable
+  (`MBENCH_DEV_MAIN_ROOT`, empty in normal builds and releases); the play install configured in the setup
+  file is always refused by the general rule.
+- Frame generation on/off on cards, share text, share key and share image now comes from one source (the
+  recorded render config), so a frame-generation-off run never prints "with frame generation".
+- OptiScaler settings policy check follows OptiScaler's real parser rules (header rule, no `;`/`#` inside
+  policed values, `TTFFontPath` policed), and every stored record file is checked for its own permissions.
+
+Fixed
+
+- GitHub Actions on elevated Windows runners: the generic-run fixtures create the fake store folder
+  user-owned like production does (seven `generic_run` tests failed with `OutDirNotOwned` there).
+- `record-copy` replaces a stored record file that is refused for its own permissions when both folders are
+  protected, and asks for a fresh accept, instead of sending the user to delete the copy-records folder.
+- `score`: an unreadable `pack-run.json` makes frame generation unknown with no comparability key
+  (`RUN_RECORD_UNREADABLE`); scoring run folders with different frame generation or comparability keys is
+  refused (`SCORE_FG_MIXED`, `SCORE_RUNS_MIXED`).
+- Engine-family stems: Windows program names (explorer, svchost, lsass, winlogon, conhost, rundll32,
+  taskmgr, notepad, psmodule, complus, browser and system names) are on the deny list.
+- Launcher wording and refusals: plain `report` / `submit` refusals on a Director run folder, consent card on
+  Setup, HUD feed only on a real pipe, faster log analysis, truthful focus-lost and save-import texts.
+
+## 0.1.0-rc1 (2026-12-15)
+
+Private tester build (build tag `v0.1.0-rc1`, binary version `0.1.0`). Nothing is uploaded by default.
+
+Added
+
+- New launcher: four destinations (Benchmark, Results, Setup, System), a resizable window with keyboard
+  navigation, first-run onboarding, and real in-game captures on the benchmark cards. Warm light/dark
+  theme with the bundled Inter font (SIL OFL).
+- Results: Summary, Details (all setup rows, per-scene frame chart, stutters, screenshots), History
+  (sessions and chained parts, filter, compare selected), Compare (verdict, gap vs spread, incomparable
+  reasons, picture slider) and Sweep.
+- System: This PC, Game settings (read-only view of the runtime's settings) and Logs (filter, crash record,
+  copy diagnostics, copy report info).
+- Setup: detected installs and runners (VODKA and others; a runner starts the game itself, so no copy is
+  needed), benchmark copy creation, one-click tool install from the pinned `bundle` folder beside the
+  launcher or from the online fetch helper, runtime list with saved default, uninstall.
+- One-click dependencies: `mbench-fetch` downloads only the pinned PresentMon 2.6.1 over HTTPS, checks size
+  and SHA-256, and never overwrites a different file (networking DLL loaded from System32 at run time).
+- Portable release zip: flat app folder with `mbench.exe`, `mbench-launcher.exe`, `mbench-fetch.exe`,
+  `bundle\`, `packs\`, `tools\run-test.ps1`, runtime profiles and docs. The programs locate that folder
+  from their own exe path, so the same build works from a checkout or any extracted folder.
+- Clean-profile end-to-end check (`tools\clean-profile-e2e.ps1`) stages the release layout in a temp
+  profile and verifies setup status, copy creation, tool install and installed hashes.
+- Site: compare page, player page (`/p/<id>`), per-scene distribution, dynamic social/OG meta, canonical
+  domain `medusabench.com`, `contact@medusabench.com` forwarding.
+
+Changed
+
+- Setup install no longer requires the benchmark copy first (tools live in the per-user store; a runner
+  setup can install them without a copy).
+- The benchmark copy runs as the default path (no `--runtime`); `--runtime` is used only for external
+  runners. The launcher never preselects a runner when a copy or install is available.
+- The `ui-shell` rewrite replaces all launcher screens: consistent empty states, clickable to-dos,
+  error cards with the refusal code, and busy-process detection named with a "Check again" action.
+
+Fixed
+
+- Runner-only first-run no longer dead-ends at "Install the tools".
+- Setup management shows the active runtime ("In use") and lets a saved runner default be activated.
+- Logs scrolling moves one pane at a time; History selection resets on filter/reload; share modal copy
+  reports back; sweep footer matches the table; compare "since your last run" finds a part inside an older
+  chained session.
+- Release exes no longer depend on the build machine's source path for packs or the run script.
+
+Known issues
+
+- Executables are not code-signed; Windows SmartScreen may warn.
+- Validated on one machine only: Windows 11, AMD RX 9070, game build 1.0.2.1, larp runtime profile.
+- Explosions can crash some builds; a crash marks that run invalid.
+- Site uploads for evidence and device-approval sessions are not built yet.
+
+## 0.1-preview (unreleased)
+
+- Wednesday items (W2-W4): a **tutorial-finished check** before a pack run (read from the newest save header's completion; a save still at the start
+  says "Finish the opening tutorial first", an unreadable save says it could not tell; a warning, never a block); the **PortWatch Lab preset**
+  (`mbench pack run --preset portwatch` = 1440p internal upscaled to 4K output, frame generation off) and `mbench export portwatch <run folder>`
+  (the evidence line `launcher + version | GPU | CPU | RAM | profile | RT/FG`, average and 1 % low, and the run's frame-time log path); a
+  **picture-compare slider** in Compare ("Compare pictures": the per-scene screenshots of run A and run B with a draggable divider); a sweep
+  **repeat choice** (run once, twice A A B B, or twice A B A B so drift hits every setup alike); and a README with UI screenshots.
+- Launcher refinements (T9, T11): a **Runtimes** page (every detected runtime with version, Pinned or Untested, open folder, set
+  default; `mbench runtimes --set-default <id or exe>`), a read-only **Game** page (resolution, upscaler, frame generation, ray tracing,
+  quality preset from the runtime's `settings.ini`, against the benchmark preset; `mbench game-settings`), an unmeasured **warm-up run**
+  before the first timed run (option "Warm up first"; the timed runs are marked warm or cold in `warm-state.txt` and the Details setup
+  lines, the warm-up run is hidden from History), an **"is the gap real" verdict** on Compare (overall gap against the runs' own
+  spread; it refuses to guess without a spread), a **before-you-start check** (disk space: refuse below 5 GB; busy CPU or GPU: a
+  note with "Start anyway"; `mbench preflight`), **crash records** (driver reset or device removed = likely out of video memory, access
+  violation, out of memory, fail-fast, timeout; plain explanation on Results and Logs; `mbench crash-record <run folder>`), consistent
+  empty states, hover texts on the numbers, and keyboard navigation (Tab, arrows, Enter, Esc, Page Up/Down). Nothing here writes to
+  the game; the fixed preset still goes in through the existing run script, for the test copy only.
+- Session mode (T5): `mbench pack run --session <pack> <pack> ...` runs several packs in one game launch (no restart between parts) when
+  they share the probe step and preset and only the last carries an fx or vehicle-spawn scene; each pack still gets its own run folder, hash
+  and score. Packs that cannot chain are refused (`SESSION_CHAIN`); see `docs\SESSION-MODE.md` for which combinations work.
+- Overlay in recordings (T6): the launcher logs what its progress strip showed; `mbench overlay-burn <recording>` draws it into the video.
+- Run through any detected launcher (T3): `mbench pack run --runtime <exe> [--allow-unpinned]` and `tools\run-test.ps1 -Runtime <exe>`
+  start the game through another runtime (VODKA first: `vodka.exe run "<game>" --execute --console <profile>`, our plugin staged into
+  the mods folder beside `vodka.exe` for the run only and removed after, the runtime's own portable data folder for settings and saves).
+  The runtime exe must be on the pin list (`runtime-exe-pins.json`: LarpCity larp.exe, VODKA 0.7.3) or `--allow-unpinned` is given;
+  that choice is recorded in the run record (`build.runtime_unpinned`). The launcher's "Run with" line cycles the detected runtimes.
+  Without `--runtime` nothing changes. Not yet: `--presentmon` with another runtime.
+- "My settings" mode (M2): `mbench pack run --my-settings` (launcher toggle "My settings (personal)" next to "Fixed preset (comparable)")
+  measures the player's own in-game settings. The test copy's `settings.ini` is only read (never written, no preset backup); the
+  whitelisted values are recorded in `pack-run.json` (`personal`, `my_settings`). The card, the Details setup lines, the share file
+  (`settings.preset` = `my-settings`, null comparability key), the share card and Compare mark the run personal and not
+  comparable; `mbench repeat` leaves it out. The save and settings snapshot (SECST-9) is unchanged.
+- Renamed to Medusa Bench (formerly Leonida Bench): visible text only; crate, binary, env and schema names are unchanged until a later phase.
+- Rename to `mbench` (R2/R3): crates and binaries are `mbench*` (`mbench.exe`, `mbench-launcher.exe`); host knobs are
+  `MBENCH_*` (the old `LBENCH_*` names still work and print one note; the Director pair `LBENCH_PLAN_SHA256` / `LBENCH_PLAN_NONCE`
+  is unchanged); the data folder is `%LOCALAPPDATA%\mbench` (the old `lbench` folder is copied once, never deleted, and not
+  copied while a save backup or sweep marker is pending: run `mbench recover` first); new documents carry `mbench-*` schema ids and
+  old `lbench-*` documents, markers, backups (`.pre-lbench.bak`), stage leftovers (`.lbench-stage-*`) and ETW sessions
+  (`lbench-*`) are still read, restored and cleaned up. Unchanged on purpose: the scene-pack, manifest, vocabulary, plan and
+  pin formats and ids (`lbench-scenepack/1`, `LBPLAN`, `LB1.`), the Director and its `lbench-director.*` names, the ViceHook
+  build, the save-backup and sweep marker / journal ids, and the lock and kernel object names.
+
+First preview for testers. Validated on one machine only: Windows 11, an AMD RX 9070, game build 1.0.2.1,
+larp runtime profile.
+
+Added
+
+- Structured run log `lbench.log.jsonl` (`lbench-log/1`, levels TRACE..FATAL, INFO default) in every pack-run folder,
+  with the real DXGI adapter checked against the launcher banner (`adapter_mismatch`) and read-only Windows event
+  evidence in `os-events.json` (Display 4101, Application Error 1000, WER 1001).
+- `mbench bugbundle <run folder>`: a local, redacted, opt-in ZIP (`lbench-bugbundle/1`, 24 MiB cap) for bug reports;
+  the launcher log is included only with `--include-launcher-tail`. Nothing is uploaded.
+- `mbench` command line and `mbench-launcher` (cards: Quick, Full, Smoothness tests, opt-in Explosions;
+  setup chips; results screen with history and compare; "Copy results"; "Recover after an interrupted run").
+- A progress strip over the game during a run (scene n of N, percent, time left, elapsed).
+- Scene packs: `v01` (full), `v01-quick`, `v01-fx` (opt-in explosions), and `v02` (fast populated flights
+  plus an unscored "does it render" check). `v02` is started from the command line; the launcher does not
+  list it yet.
+- Global setup profile: Series X or Series S, 1080p / 1440p / 4K, default Series X 1440p.
+- Score: rendered fps is the headline, displayed (frame generation) fps second, per-scene noise tag.
+  Only gameplay-like scenes are scored.
+- Frame times from the pinned PresentMon (hash and signature checked), per scene window.
+- Per-scene screenshots in the run folder, so the scene spots can be approved.
+- Saves and settings backed up before a run and restored after it (also after a crash); `mbench recover`.
+- Run robustness: the screen is kept awake during a run; a dying game does not lose the logs; crash classes
+  are recorded and the scenes measured before a crash are kept.
+- Director: the in-game scene driver (C, reproducible build, pinned hash, AddressSanitizer test suite).
+- Offline share code (`LB1.`) and an offline HTML report.
+- Licence files (GPL-3.0-or-later client, MIT Director, CC BY 4.0 packs, CC0 results data notice), README,
+  `docs/METHOD.md` (v0.1) and `docs/RELEASE-CHECKLIST.md`.
+
+Compat
+
+- Game build 1.0.2.1, larp runtime profile, Windows 11, AMD RX 9070 (one machine). No compat matrix yet.
+
+Comparability
+
+- Score v1 (first). Results compare only when preset, game build, runtime, pack hash and save completion
+  bucket match.
+
+Known issues
+
+- No install wizard (`mbench setup` is not built). The benchmark copy and tool paths are fixed in the build.
+- Only one runtime profile (larp) and one game build (1.0.2.1).
+- Some v02 flight spots are still marked "unscouted": check the screenshots before trusting them.
+- Explosions may crash some game builds; a crash marks that run invalid.
+- Windows may show a SmartScreen warning: the executables are not signed.

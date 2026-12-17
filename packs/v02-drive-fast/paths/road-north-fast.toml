@@ -1,0 +1,271 @@
+# v0.4 fast highway drive: the recorded highway that CONTINUES past the end of the drive route (a different stretch than v02-drive: it starts where that route
+# ends), 3.3 km out to the first built-up blocks, 20 m/s (the cap) on straights, slowed in the corners (curvature-limited).
+# Derived from the in-game recorded drive research/src/VIrage-bench__VIrage/tracks/zones/fast-drive.toml (MIT; the game's autopilot drove it), resampled every 50 m
+# by arc length, z = recorded z - 9 m. UNSCOUTED; screenshots at the start and mid-route before it is trusted. Never log or print these values.
+kind = "route"
+bucket = "all"
+repeat = 1
+
+[[point]]
+pos = [-2473.631, -3973.268, 6.750]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2471.330, -3923.322, 7.335]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2469.474, -3873.356, 8.164]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2467.184, -3823.409, 9.351]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2464.339, -3773.490, 10.761]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2459.995, -3723.685, 12.511]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2452.784, -3674.213, 14.738]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2444.068, -3624.979, 16.219]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2435.147, -3575.782, 15.026]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2428.143, -3526.283, 12.958]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2423.504, -3476.499, 14.131]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2418.220, -3426.782, 18.216]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2411.067, -3377.299, 22.393]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2402.505, -3328.039, 24.337]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2392.416, -3279.070, 23.849]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2380.428, -3230.532, 22.603]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2366.414, -3182.541, 21.586]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2350.138, -3135.268, 21.088]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2332.802, -3088.369, 20.960]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2315.743, -3041.370, 20.924]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2299.048, -2994.240, 20.886]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2281.282, -2947.507, 20.831]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2261.205, -2901.719, 20.898]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2239.464, -2856.697, 21.240]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2214.494, -2813.410, 21.440]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2183.651, -2774.128, 20.984]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2146.444, -2740.838, 20.295]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2103.171, -2715.990, 20.036]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2056.053, -2699.372, 20.243]
+speed_mps = 20.0
+
+[[point]]
+pos = [-2007.645, -2686.876, 20.567]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1958.880, -2675.835, 20.660]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1909.991, -2665.353, 20.390]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1861.091, -2654.926, 19.882]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1812.413, -2643.514, 19.264]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1764.449, -2629.428, 18.298]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1717.801, -2611.483, 16.890]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1673.821, -2587.809, 15.459]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1634.947, -2556.503, 14.304]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1603.490, -2517.758, 13.455]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1579.699, -2473.835, 12.943]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1560.646, -2427.617, 12.806]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1543.285, -2380.728, 13.256]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1526.278, -2333.709, 14.568]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1509.618, -2286.568, 16.197]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1495.212, -2238.701, 17.007]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1485.737, -2189.638, 16.390]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1481.800, -2139.810, 14.862]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1480.300, -2089.833, 13.486]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1479.336, -2039.843, 12.860]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1478.376, -1989.852, 12.747]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1477.289, -1939.864, 12.850]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1476.634, -1889.868, 13.425]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1476.143, -1839.871, 14.292]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1474.209, -1789.914, 14.697]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1468.792, -1740.223, 14.608]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1459.363, -1691.133, 14.203]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1446.286, -1642.884, 13.663]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1430.390, -1595.483, 13.233]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1413.098, -1548.569, 12.967]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1395.212, -1501.878, 13.097]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1376.777, -1455.400, 13.557]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1358.149, -1409.000, 13.539]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1339.802, -1362.488, 13.130]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1321.686, -1315.885, 12.830]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1303.661, -1269.247, 12.604]
+speed_mps = 20.0
+
+[[point]]
+pos = [-1286.307, -1222.356, 11.977]
+speed_mps = 20.0

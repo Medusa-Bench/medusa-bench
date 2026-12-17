@@ -1,0 +1,14 @@
+# Experiment pack-lab anchors for the night city pan 1.0 pack: base-01-r1 and city-01-r2
+# copied verbatim from packs/v01/anchors.toml. Never log or print these values.
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.2, 7141.2, 162.2]
+heading_deg = 177.0
+region_class = "inland-vista"
+
+[[anchor]]
+id = "city-01-r2"
+pos = [-400.0, 0.0, 4.1]
+heading_deg = 0.0
+region_class = "city-core"

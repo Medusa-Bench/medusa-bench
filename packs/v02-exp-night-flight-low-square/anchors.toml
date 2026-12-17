@@ -1,0 +1,15 @@
+# Experiment pack-lab night flight anchors: base-01-r1 and fly-sq-r1 copied verbatim from
+# packs/v02/anchors.toml (the same values as packs/v02-night-flight). Never log or print these values.
+
+[[anchor]]
+id = "base-01-r1"
+pos = [-3060.2, 7141.2, 162.2]
+heading_deg = 177.0
+region_class = "inland-vista"
+
+# fly-sq-r1: the far end of the recorded dense streets, where flight-low-square starts its street-level run back out.
+[[anchor]]
+id = "fly-sq-r1"
+pos = [-396.149, 2315.714, 18.024]
+heading_deg = 144.265
+region_class = "city-core"

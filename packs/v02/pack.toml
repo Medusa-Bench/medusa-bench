@@ -1,0 +1,71 @@
+schema = "lbench-scenepack/1"
+
+# v0.2 pack: one quick unscored "does it render" spin first, then three fast, low, populated camera flights through busy areas (moving scenes only).
+# The first position is the unscored sanity scene (tag "unscored"): it is in no score. v0.3: the Director settles each scene settle_min_s..settle_max_s
+# (ending early once streaming is ready); every path still covers 120 s; the flight windows are 50 s so the path always outlasts settle + window (no PATH_EXHAUSTED). Flights are tagged "unscouted" until a supervised
+# scouting launch has read their anchors back and the user has approved the screenshots.
+# Loop 7 T4: every flight stays at street level on the recorded road line (no cruise over the blocks); flight 4 flies the dense streets outbound
+# (106 s path, 25 keys: the plan record cap; still covers settle_max + the Director window).
+# Anchors and camera paths are real coordinates in anchors.toml and paths/ only; never log or print them.
+[pack]
+id = "v02"
+version = "0.2.0"
+title = "Benchmark v0.2: fast populated flights"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["sanity-spin", "flight-hwy", "flight-city-entry", "flight-low-square"]
+anchor_scene = "sanity-spin"
+warmup = "none"
+
+[[scene]]
+id = "sanity-spin"
+title = "Does it render: inland vista, one quick yaw spin (unscored)"
+class = "probe"
+tags = ["unscored", "fast-traversal", "far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/pan-vista.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 20, window_s = 10, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "flight-hwy"
+title = "Highway, fast low flight at 40 m/s, normal traffic, midday"
+class = "probe"
+tags = ["fast-traversal", "streaming", "live-population", "vehicles", "unscouted"]
+bottleneck_hint = "stream"
+anchor = "fly-hwy-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, population = "populated", population_level = 1.0 }
+camera = { type = "c2lite", path = "paths/flight-hwy.toml" }
+timeline = { settle_min_s = 10, settle_max_s = 45, window_s = 50, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "flight-city-entry"
+title = "City entry, fast low flight at 50 m/s, heavy traffic"
+class = "probe"
+tags = ["fast-traversal", "streaming", "dense-city", "live-population", "density-multiplier", "crowd", "vehicles", "unscouted"]
+bottleneck_hint = "cpu"
+anchor = "fly-city-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "18:30", weather = "clear", wanted_max = 0, population = "populated", population_level = 3.0 }
+camera = { type = "c2lite", path = "paths/flight-city-entry.toml" }
+timeline = { settle_min_s = 10, settle_max_s = 45, window_s = 50, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "flight-low-square"
+title = "Dense streets outbound, street-level flight at 40 m/s"
+class = "probe"
+tags = ["fast-traversal", "streaming", "dense-city", "live-population", "vehicles", "unscouted"]
+bottleneck_hint = "stream"
+anchor = "fly-sq-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "15:00", weather = "clear", wanted_max = 0, population = "populated", population_level = 1.0 }
+camera = { type = "c2lite", path = "paths/flight-low-square.toml" }
+timeline = { settle_min_s = 10, settle_max_s = 45, window_s = 50, warm = true }
+measure = { primary = "rendered_fps" }

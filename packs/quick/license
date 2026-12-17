@@ -1,0 +1,9 @@
+Scene pack data in this folder (pack.toml, anchors.toml, paths/*.toml) is
+licensed under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Attribution: scene definitions by lbench, from the R12 scene catalogue
+(the scene source). The numbers in anchors.toml and paths/*.toml are
+synthetic placeholders (V1-5a) until V1-5b replaces them.
+
+No third-party path data is used in this pack.

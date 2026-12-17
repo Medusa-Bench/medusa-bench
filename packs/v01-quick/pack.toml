@@ -1,0 +1,53 @@
+schema = "lbench-scenepack/1"
+
+# v0.1 quick pack: static vista, dolly, road flight; the anchor scene opens and closes the run.
+# Anchors and camera paths are real coordinates in anchors.toml and paths/ only; never log or print them.
+[pack]
+id = "v01-quick"
+version = "0.1.0"
+title = "Benchmark v0.1 quick: vista, dolly and flight"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["vista-static", "town-dolly", "road-flight", "vista-static"]
+anchor_scene = "vista-static"
+warmup = "none"
+
+[[scene]]
+id = "vista-static"
+title = "Inland vista, static camera, clear midday"
+class = "probe"
+tags = ["far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "static", path = "paths/cam-vista-static.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "town-dolly"
+title = "Coastal strip, slow dolly, camera focus, night"
+class = "probe"
+tags = ["night", "local-lights", "streaming"]
+bottleneck_hint = "stream"
+anchor = "ngt-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/dolly-town.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "road-flight"
+title = "Highway, street-level flight, camera focus, midday"
+class = "probe"
+tags = ["fast-traversal", "streaming"]
+bottleneck_hint = "stream"
+anchor = "str-02-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "12:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/flight-road.toml" }
+timeline = { settle_min_s = 60, settle_max_s = 60, window_s = 60, warm = true }
+measure = { primary = "rendered_fps" }

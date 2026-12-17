@@ -1,0 +1,11 @@
+Scene pack data in this folder (pack.toml, anchors.toml, paths/*.toml) is
+licensed under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Attribution: scene definitions by lbench. Anchors and camera paths are copied
+verbatim from packs/v02 (anchors from research/R15/anchors-candidates.toml;
+flight paths derived from the VIrage project's fast-drive recording,
+github.com/VIrage-bench/VIrage, tracks/zones/fast-drive.toml, MIT licence,
+Copyright the VIrage authors); only the clock pins changed to 22:00.
+
+No other third-party path data is used in this pack.

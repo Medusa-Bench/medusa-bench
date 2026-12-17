@@ -1,0 +1,42 @@
+schema = "lbench-scenepack/1"
+
+# Experiment pack-lab: 22:00 clear night clone of the packs/v02 flight-low-square scene and path
+# (anchor fly-sq-r1, populated 1.0, 40 m/s street-level flight, fast-traversal). Anchors and camera
+# paths are copied verbatim; only the clock pin and the tags change. The unscored sanity-spin anchor
+# scene is copied from packs/v02-night-flight and opens the run; the flight anchor is UNSCOUTED.
+[pack]
+id = "v02-exp-night-flight-low-square"
+version = "0.1.0"
+title = "Benchmark v0.2 experiment: night low-square flight"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "camera-c2lite"]
+order = ["sanity-spin", "flight-low-square"]
+anchor_scene = "sanity-spin"
+warmup = "none"
+
+[[scene]]
+id = "sanity-spin"
+title = "Does it render: inland vista, night yaw spin (unscored)"
+class = "probe"
+tags = ["unscored", "night", "fast-traversal", "far-detail", "overhead-check"]
+bottleneck_hint = "gpu"
+anchor = "base-01-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/pan-vista.toml" }
+timeline = { settle_min_s = 5, settle_max_s = 20, window_s = 10, warm = true }
+measure = { primary = "rendered_fps" }
+
+[[scene]]
+id = "flight-low-square"
+title = "Dense streets outbound, street-level night flight, 40 m/s"
+class = "probe"
+tags = ["night", "local-lights", "emissive", "headlights", "fast-traversal", "streaming", "dense-city", "live-population", "vehicles", "unscouted"]
+bottleneck_hint = "stream"
+anchor = "fly-sq-r1"
+requires = { backend = ["teleport", "clock", "weather", "camera-c2lite"] }
+setup = { time = "22:00", weather = "clear", wanted_max = 0, population = "populated", population_level = 1.0 }
+camera = { type = "c2lite", path = "paths/flight-low-square.toml" }
+timeline = { settle_min_s = 10, settle_max_s = 45, window_s = 50, warm = true }
+measure = { primary = "rendered_fps" }

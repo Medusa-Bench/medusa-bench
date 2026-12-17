@@ -1,0 +1,14 @@
+# v02-drive-fast anchors (v0.4): a highway stretch past the end of the v02-drive route. On the in-game recorded drive
+# (research/src/VIrage-bench__VIrage/tracks/zones/fast-drive.toml, MIT), z = recorded z - 10 m + 1 m. UNSCOUTED; approve with screenshots. Never log or print these values.
+
+[[anchor]]
+id = "hwy-f-r1"
+pos = [-2475.437, -4003.213, 6.445]
+heading_deg = 356.4
+region_class = "highway"
+
+[[anchor]]
+id = "car-f1"
+pos = [-2474.503, -3988.243, 6.245]
+heading_deg = 356.7
+region_class = "highway"

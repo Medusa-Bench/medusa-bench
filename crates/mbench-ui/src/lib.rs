@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! UI-2 overlay + UI-3 launcher (N6). Everything except `ui` and `overlaywin`
+//! is plain logic with tests; those two hold the Win32 windows.
+
+pub mod args;
+pub mod chart;
+pub mod compare;
+pub mod consent;
+pub mod errors;
+pub mod follow;
+pub mod fonts;
+pub mod gfx;
+pub mod gamewin;
+pub mod history;
+pub mod host;
+pub mod hud;
+pub mod kit;
+pub mod overlay;
+pub mod overlaywin;
+pub use mbench_score::timelinelog;
+pub mod pages;
+pub mod parse;
+pub mod picker;
+pub mod precheck;
+pub mod prefs;
+pub mod profile;
+pub mod report;
+pub mod runtime_pick;
+pub mod session;
+pub mod setup_status;
+pub mod sharecard;
+pub mod shell;
+pub mod slider;
+pub mod spawn;
+pub mod sweep;
+pub mod taskbar;
+pub mod theme;
+pub mod thumb;
+pub mod ui;
+pub mod view;
+pub mod warmup;
+pub mod winstate;

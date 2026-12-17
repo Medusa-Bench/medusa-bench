@@ -1,0 +1,445 @@
+exit 0
+{
+  "schema": "mbench-labplan/1",
+  "rule_version": "rc.1",
+  "identity": {
+    "package_commit": "cd23ba3",
+    "larp_exe_sha256": "ca81284a56a23c7b5f13b629a7cbd080d923225a107b3a6b4b9c007c4f0a26cd",
+    "rule_version": "rc.1",
+    "affects_blobs": [
+      [
+        "LARP_CACHE_DIR",
+        "<R>\\caches\\shared"
+      ],
+      [
+        "LARP_DATA_DIR",
+        "<R>\\lab\\data"
+      ],
+      [
+        "LARP_DLSS_PATH",
+        "<SLOT>\\bin\\dlss"
+      ],
+      [
+        "LARP_DS_TRIGGERS",
+        "1"
+      ],
+      [
+        "LARP_FRAME_RATE",
+        "60"
+      ],
+      [
+        "LARP_FSR_PATH",
+        "<SLOT>\\bin\\fsr"
+      ],
+      [
+        "LARP_INPUT_SCRIPT",
+        "<R>\\input\\menu.txt"
+      ],
+      [
+        "LARP_PIPELINE_CACHE_DIR",
+        "<R>\\caches\\<IDENTITY>"
+      ],
+      [
+        "LARP_PROMPTS",
+        "keys"
+      ],
+      [
+        "LARP_TRAINER",
+        "1"
+      ]
+    ],
+    "optiscaler_version": "0.9.5-final (90d9568)",
+    "optiscaler_ini_sha256": "30477923097f1c2178309c3d13ad5634f758b481eea7c93bb93053fad4447e04",
+    "dxgi_spoof": "auto",
+    "umd_driver_version": "<LIVE>",
+    "d3d12": [
+      {
+        "name": "d3d12.dll",
+        "path_class": "in-slot",
+        "size": 18,
+        "mtime": 1790000000
+      },
+      {
+        "name": "D3D12Core.dll",
+        "path_class": "in-slot",
+        "size": 17,
+        "mtime": 1790000000
+      }
+    ],
+    "identity_key": "<LIVE>"
+  },
+  "preflight": {
+    "player_vs_lab": [
+      {
+        "key": "LARP_CACHE_DIR",
+        "player": "<LARP_DIR>\\cache",
+        "lab": "<R>\\caches\\shared"
+      },
+      {
+        "key": "LARP_DATA_DIR",
+        "player": "<LARP_DIR>\\data",
+        "lab": "<R>\\lab\\data"
+      },
+      {
+        "key": "LARP_DLSS_PATH",
+        "player": "<LARP_DIR>\\bin\\dlss",
+        "lab": "<SLOT>\\bin\\dlss"
+      },
+      {
+        "key": "LARP_FSR_PATH",
+        "player": "<LARP_DIR>\\bin\\fsr",
+        "lab": "<SLOT>\\bin\\fsr"
+      },
+      {
+        "key": "LARP_INPUT_SCRIPT",
+        "player": null,
+        "lab": "<R>\\input\\menu.txt"
+      },
+      {
+        "key": "LARP_PIPELINE_CACHE_DIR",
+        "player": null,
+        "lab": "<R>\\caches\\<IDENTITY>"
+      }
+    ],
+    "stable_across_launches": true,
+    "parity_unknown": false
+  },
+  "dstorage_policy": "snapshot",
+  "dstorage_baseline": null,
+  "per_launch": [
+    "RESTORE R:caches\\shared.snapshot\\dstorage -> R:caches\\shared\\dstorage",
+    "RESTORE R:caches\\shared.snapshot\\images -> R:caches\\shared\\images",
+    "WIPE+SEED R:lab\\data"
+  ],
+  "ops": [
+    {
+      "n": 1,
+      "op": "MKDIR",
+      "dst": "R:slot",
+      "sha256": null
+    },
+    {
+      "n": 2,
+      "op": "COPY",
+      "src": "package:bin\\D3D12\\d3d12.dll",
+      "dst": "R:slot\\bin\\D3D12\\d3d12.dll",
+      "size": 18,
+      "sha256": "4fe8678c344b704c2a787997f92c319e1899522eec52bb87296fdd6bd3f99c4b"
+    },
+    {
+      "n": 3,
+      "op": "COPY",
+      "src": "package:bin\\D3D12\\D3D12Core.dll",
+      "dst": "R:slot\\bin\\D3D12\\D3D12Core.dll",
+      "size": 17,
+      "sha256": "88524f7917fc1302129b74bd1cb16a26904ee57f6816dde23f51fa63c4b58e18"
+    },
+    {
+      "n": 4,
+      "op": "COPY",
+      "src": "package:bin\\d3dcompiler_47.dll",
+      "dst": "R:slot\\bin\\d3dcompiler_47.dll",
+      "size": 17,
+      "sha256": "fb3887faf6d579e2ba6e1b40d6b0308a1378c0a5b978ce3bd07c8461847c112d"
+    },
+    {
+      "n": 5,
+      "op": "COPY",
+      "src": "package:bin\\dxgi.dll",
+      "dst": "R:slot\\bin\\dxgi.dll",
+      "size": 1024,
+      "sha256": "fd5c9b34902e00fed75dab3b49a829179b2d972a4f250ed1f6ff408c450921ee"
+    },
+    {
+      "n": 6,
+      "op": "EXCLUDE",
+      "src": "package:bin\\fakenvapi.log",
+      "sha256": null,
+      "reason": "LOG"
+    },
+    {
+      "n": 7,
+      "op": "COPY",
+      "src": "package:bin\\larp.exe",
+      "dst": "R:slot\\bin\\larp.exe",
+      "size": 28,
+      "sha256": "ca81284a56a23c7b5f13b629a7cbd080d923225a107b3a6b4b9c007c4f0a26cd"
+    },
+    {
+      "n": 8,
+      "op": "COPY",
+      "src": "package:bin\\OptiScaler.ini",
+      "dst": "R:slot\\bin\\OptiScaler.ini",
+      "size": 23,
+      "sha256": "30477923097f1c2178309c3d13ad5634f758b481eea7c93bb93053fad4447e04"
+    },
+    {
+      "n": 9,
+      "op": "EXCLUDE",
+      "src": "package:bin\\version.dll",
+      "sha256": null,
+      "reason": "FOREIGN_PROXY"
+    },
+    {
+      "n": 10,
+      "op": "EXCLUDE",
+      "src": "package:bin\\winmm.dll",
+      "sha256": null,
+      "reason": "FOREIGN_PROXY"
+    },
+    {
+      "n": 11,
+      "op": "COPY",
+      "src": "package:BUILD.txt",
+      "dst": "R:slot\\BUILD.txt",
+      "size": 156,
+      "sha256": "f29c3a5f0cb733f1d67ec14563a5a9348e6286790989fc7c5366174d62c964f8"
+    },
+    {
+      "n": 12,
+      "op": "EXCLUDE",
+      "src": "package:cache",
+      "sha256": null,
+      "reason": "CACHED"
+    },
+    {
+      "n": 13,
+      "op": "EXCLUDE",
+      "src": "package:data",
+      "sha256": null,
+      "reason": "SEEDED"
+    },
+    {
+      "n": 14,
+      "op": "EXCLUDE",
+      "src": "package:logs",
+      "sha256": null,
+      "reason": "LOG"
+    },
+    {
+      "n": 15,
+      "op": "EXCLUDE",
+      "src": "package:mods",
+      "sha256": null,
+      "reason": "FOREIGN_MODS"
+    },
+    {
+      "n": 16,
+      "op": "COPY",
+      "src": "package:user.ps1",
+      "dst": "R:slot\\user.ps1",
+      "size": 28,
+      "sha256": "eeef467004ef9cb245d6d83e50da5945679903b433a0d224c81b124773c1540f"
+    },
+    {
+      "n": 17,
+      "op": "SEED_COPY",
+      "src": "package:data\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a\\SARC0016~f3ad38e1a05a82b9\\v2",
+      "dst": "R:seeds\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a\\SARC0016~f3ad38e1a05a82b9\\v2",
+      "size": 16,
+      "files": 1,
+      "sha256": null
+    },
+    {
+      "n": 18,
+      "op": "SEED_COPY",
+      "src": "package:data\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a\\Player~333dc56ddffd8ea0\\v1",
+      "dst": "R:seeds\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a\\Player~333dc56ddffd8ea0\\v1",
+      "size": 14,
+      "files": 1,
+      "sha256": null
+    },
+    {
+      "n": 19,
+      "op": "SEED_COPY",
+      "src": "package:data\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a\\SettingsProfileSettings~0b4e25fca06268d0\\v1",
+      "dst": "R:seeds\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a\\SettingsProfileSettings~0b4e25fca06268d0\\v1",
+      "size": 31,
+      "files": 1,
+      "sha256": null
+    },
+    {
+      "n": 20,
+      "op": "SEED_COPY",
+      "src": "package:data\\7952987A\\settings.ini",
+      "dst": "R:seeds\\7952987A\\settings.ini",
+      "size": 27,
+      "sha256": null
+    },
+    {
+      "n": 21,
+      "op": "SEED_COPY",
+      "src": "package:data\\7952987A\\storage\\settings\\settings.xml",
+      "dst": "R:seeds\\7952987A\\storage\\settings\\settings.xml",
+      "size": 11,
+      "sha256": null
+    },
+    {
+      "n": 22,
+      "op": "WIPE_IF_EXISTS",
+      "dst": "R:lab\\data",
+      "sha256": null
+    },
+    {
+      "n": 23,
+      "op": "SEED",
+      "src": "R:seeds\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a\\SARC0016~f3ad38e1a05a82b9\\v2",
+      "dst": "R:lab\\data\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a\\SARC0016~f3ad38e1a05a82b9\\v2",
+      "size": 16,
+      "files": 1,
+      "sha256": null
+    },
+    {
+      "n": 24,
+      "op": "SEED",
+      "src": "R:seeds\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a\\Player~333dc56ddffd8ea0\\v1",
+      "dst": "R:lab\\data\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a\\Player~333dc56ddffd8ea0\\v1",
+      "size": 14,
+      "files": 1,
+      "sha256": null
+    },
+    {
+      "n": 25,
+      "op": "SEED",
+      "src": "R:seeds\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a\\SettingsProfileSettings~0b4e25fca06268d0\\v1",
+      "dst": "R:lab\\data\\7952987A\\saves\\0009000000000001\\00000000-0000-0000-0000-00007952987a\\SettingsProfileSettings~0b4e25fca06268d0\\v1",
+      "size": 31,
+      "files": 1,
+      "sha256": null
+    },
+    {
+      "n": 26,
+      "op": "SEED",
+      "src": "R:seeds\\7952987A\\settings.ini",
+      "dst": "R:lab\\data\\7952987A\\settings.ini",
+      "size": 27,
+      "sha256": null
+    },
+    {
+      "n": 27,
+      "op": "SEED",
+      "src": "R:seeds\\7952987A\\storage\\settings\\settings.xml",
+      "dst": "R:lab\\data\\7952987A\\storage\\settings\\settings.xml",
+      "size": 11,
+      "sha256": null
+    },
+    {
+      "n": 28,
+      "op": "MKDIR",
+      "dst": "R:caches\\shared",
+      "sha256": null
+    },
+    {
+      "n": 29,
+      "op": "SNAPSHOT_SEED",
+      "src": "package:cache\\dstorage\\data.bin",
+      "dst": "R:caches\\shared.snapshot\\dstorage\\data.bin",
+      "size": 3000000,
+      "sha256": null
+    },
+    {
+      "n": 30,
+      "op": "SNAPSHOT_SEED",
+      "src": "package:cache\\dstorage\\index.bin",
+      "dst": "R:caches\\shared.snapshot\\dstorage\\index.bin",
+      "size": 1000000,
+      "sha256": null
+    },
+    {
+      "n": 31,
+      "op": "SNAPSHOT_SEED",
+      "src": "package:cache\\images",
+      "dst": "R:caches\\shared.snapshot\\images",
+      "size": 100000,
+      "files": 1,
+      "sha256": null
+    },
+    {
+      "n": 32,
+      "op": "MKDIR",
+      "dst": "R:caches\\<CACHE_ID>",
+      "sha256": null
+    },
+    {
+      "n": 33,
+      "op": "COPY",
+      "src": "package:cache\\pipelines",
+      "dst": "R:caches\\<CACHE_ID>\\pipelines",
+      "size": 2000000,
+      "files": 1,
+      "sha256": null
+    },
+    {
+      "n": 34,
+      "op": "COPY",
+      "src": "package:cache\\shaders",
+      "dst": "R:caches\\<CACHE_ID>\\shaders",
+      "size": 1500000,
+      "files": 1,
+      "sha256": null
+    },
+    {
+      "n": 35,
+      "op": "WRITE_FIXED",
+      "dst": "R:input\\menu.txt",
+      "size": 63,
+      "sha256": null,
+      "content": "# lbench lab input script (v0 placeholder: no scripted input)\r\n"
+    },
+    {
+      "n": 36,
+      "op": "MKDIR",
+      "dst": "R:runs",
+      "sha256": null
+    }
+  ],
+  "excluded": [
+    {
+      "path": "package:bin\\fakenvapi.log",
+      "reason": "LOG"
+    },
+    {
+      "path": "package:bin\\version.dll",
+      "reason": "FOREIGN_PROXY"
+    },
+    {
+      "path": "package:bin\\winmm.dll",
+      "reason": "FOREIGN_PROXY"
+    },
+    {
+      "path": "package:cache",
+      "reason": "CACHED"
+    },
+    {
+      "path": "package:data",
+      "reason": "SEEDED"
+    },
+    {
+      "path": "package:logs",
+      "reason": "LOG"
+    },
+    {
+      "path": "package:mods",
+      "reason": "FOREIGN_MODS"
+    }
+  ],
+  "disk": {
+    "required_bytes": 12871551,
+    "free_bytes": "<LIVE>",
+    "verdict": "<LIVE>"
+  },
+  "flags": [
+    {
+      "code": "IDENTITY_DIFFERS_FROM_PLAYER",
+      "sev": "I"
+    },
+    {
+      "code": "SEED_SELECTED_NEWEST",
+      "sev": "I"
+    },
+    {
+      "code": "SEED_FREEROAM_UNCHECKED",
+      "sev": "P"
+    }
+  ]
+}

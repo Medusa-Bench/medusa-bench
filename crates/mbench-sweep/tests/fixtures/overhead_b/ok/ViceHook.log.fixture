@@ -1,0 +1,5 @@
+[10:00:00.100] ViceHook 0.6.0 in C:\x\mods
+[10:00:00.200] game image at 00007FF850530000 (larp-image-0.dll), build 1794606036 (Xbox Series 1.0.2.1)
+[10:00:00.300] natives bound: 6820
+[10:00:00.400] no .asi plugins in C:\x\mods (ViceMenu.asi and other plugins go beside ViceHook.dll)
+[10:00:00.500] ready: ` opens the console, Insert reloads the plugins

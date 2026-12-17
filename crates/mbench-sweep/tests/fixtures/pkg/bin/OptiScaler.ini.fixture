@@ -1,0 +1,16 @@
+; OptiScaler synthetic fixture (lbench V1-1 tests; not a user file)
+[Upscalers]
+; xess, fsr21, fsr22, fsr31, dlss
+Dx11Upscaler = auto
+Dx12Upscaler = fsr31
+VulkanUpscaler = auto
+
+[Update]
+CheckForUpdate = false
+
+[Plugins]
+LoadAsiPlugins = auto
+Path = auto
+
+[Framerate]
+FramerateLimit = auto

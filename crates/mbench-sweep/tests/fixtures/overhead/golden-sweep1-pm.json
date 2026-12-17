@@ -1,0 +1,11 @@
+{
+  "schema": "lbench-sweep/1",
+  "baseline": { "id": "a-fsr31", "edits": [] },
+  "variants": [
+    { "id": "b-xess", "edits": [ { "kind": "optiscaler_ini", "section": "Upscalers", "key": "Dx12Upscaler", "value": "xess" } ] }
+  ],
+  "repeats": 2, "window_minutes": 5, "presentmon": true, "frame_cap": 60,
+  "budget": { "launches": 12, "wall_minutes": 240 },
+  "stop": { "variant_consecutive_failures": 2, "total_failures": 3, "disk_free_floor_mb": 4096 },
+  "timeouts": { "launch_minutes": 40, "world_minutes": 25 }
+}

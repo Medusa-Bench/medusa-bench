@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[workspace]
+resolver = "2"
+members = [
+    "crates/mbench-core",
+    "crates/mbench-detect",
+    "crates/mbench-logs",
+    "crates/mbench-stats",
+    "crates/mbench-report",
+    "crates/mbench-lab",
+    "crates/mbench-presentmon",
+    "crates/mbench-vicehook",
+    "crates/mbench-runtime",
+    "crates/mbench-pack",
+    "crates/mbench-sweep",
+    "crates/mbench-setup",
+    "crates/mbench-submit",
+    "crates/mbench-score",
+    "crates/mbench",
+    "crates/mbench-ui",
+    "crates/mbench-testkit",
+    "crates/mbench-testkit/canary",
+    "crates/mbench-testkit/helpers",
+]
+# A12: a plain `cargo build --release` leaves the A#12 test canary (a cdylib) out, so no
+# mbench_canary.dll lands beside mbench.exe in target\release. Its test builds it on its
+# own (`-p mbench-canary`, separate target dir); `--workspace` still includes it.
+default-members = [
+    "crates/mbench-core",
+    "crates/mbench-detect",
+    "crates/mbench-logs",
+    "crates/mbench-stats",
+    "crates/mbench-report",
+    "crates/mbench-lab",
+    "crates/mbench-presentmon",
+    "crates/mbench-vicehook",
+    "crates/mbench-runtime",
+    "crates/mbench-pack",
+    "crates/mbench-sweep",
+    "crates/mbench-setup",
+    "crates/mbench-submit",
+    "crates/mbench-score",
+    "crates/mbench",
+    "crates/mbench-ui",
+    "crates/mbench-testkit",
+    "crates/mbench-testkit/helpers",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+# SR7: every file is parsed under catch_unwind, which needs unwinding panics.
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"

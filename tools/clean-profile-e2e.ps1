@@ -678,7 +678,11 @@ try {
         Assert-True (@($st7 | Where-Object { $_ -ceq 'first start: to do (after the runtime is recorded and accepted)' }).Count -eq 1) "S7: status should hold the first start until the record is accepted:`n$($st7 -join "`n")"
         Assert-True (@($st7 | Where-Object { $_ -like 'runtime record: not accepted. Next: record and accept*' }).Count -eq 1) "S7: status should name the record step:`n$($st7 -join "`n")"
         # The first start refuses before anything starts while the record is not accepted (no tool, no launch).
-        $fs7 = Invoke-Refusal 'S7 (first-start before accept)' @('setup', 'first-start') 'COPY_CONSENT_MISSING'
+        # mbench setup first-start refuses to run elevated (ELEVATED) before anything else; on such a host
+        # (GitHub's runner) that refusal is what is verified, as for recover. No tool, no launch either way.
+        $fs7Code = $(if ($elevated) { 'ELEVATED' } else { 'COPY_CONSENT_MISSING' })
+        $fs7 = Invoke-Refusal 'S7 (first-start before accept)' @('setup', 'first-start') $fs7Code
+        if ($elevated) { Write-Host 'SKIP S7 (first-start before accept) body: the host token is elevated; the ELEVATED refusal was verified.' }
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $copy7 'data\7952987A\saves'))) 'S7: a refused first start made files'
         $rc7 = Invoke-Mbench 'S7 (setup record-copy)' @('setup', 'record-copy')
         $p7 = Get-S6Prefix $rc7
@@ -689,8 +693,13 @@ try {
         # synthetic exe is never started. Here the game-made files stand in for a first start.
         [void](New-Item -ItemType Directory -Path (Join-Path $copy7 'data\7952987A\saves') -Force -ErrorAction Stop)
         [System.IO.File]::WriteAllText((Join-Path $copy7 'data\7952987A\settings.ini'), "[picture]`r`n")
-        $fs7 = Invoke-Mbench 'S7 (first-start on a started copy: nothing started)' @('setup', 'first-start')
-        Assert-True (@($fs7 | Where-Object { $_ -like 'OK: The first start is already done*' }).Count -eq 1) "S7: a started copy is never started again:`n$($fs7 -join "`n")"
+        if ($elevated) {
+            $null = Invoke-Refusal 'S7 (first-start on a started copy)' @('setup', 'first-start') 'ELEVATED'
+            Write-Host 'SKIP S7 (first-start on a started copy) body: the host token is elevated; the ELEVATED refusal was verified.'
+        } else {
+            $fs7 = Invoke-Mbench 'S7 (first-start on a started copy: nothing started)' @('setup', 'first-start')
+            Assert-True (@($fs7 | Where-Object { $_ -like 'OK: The first start is already done*' }).Count -eq 1) "S7: a started copy is never started again:`n$($fs7 -join "`n")"
+        }
         $st7 = Invoke-Mbench 'S7 (setup status after the first start)' @('setup', 'status')
         Assert-True (@($st7 | Where-Object { $_ -ceq 'runtime record: recorded and accepted' }).Count -eq 1) "S7: the game's own files leave the record unchanged:`n$($st7 -join "`n")"
         foreach ($arm in @('none', 'director')) {

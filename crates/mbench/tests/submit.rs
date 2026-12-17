@@ -171,10 +171,10 @@ fn v1_7a_sources_do_not_use_pack_or_vicehook() {
     }
 }
 
-fn git(args: &[&str]) -> String {
-    let o = Command::new("git").current_dir(workspace()).args(args).output().expect("git");
-    assert!(o.status.success(), "git {args:?}");
-    String::from_utf8_lossy(&o.stdout).into_owned()
+/// `git args` when it succeeds (no history in the public repository: `None`).
+fn git_try(args: &[&str]) -> Option<String> {
+    let o = Command::new("git").current_dir(workspace()).args(args).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
 /// The text of `fn <name>(` up to the next `}` at column 0.
@@ -191,9 +191,22 @@ fn fn_text<'a>(text: &'a str, name: &str) -> &'a str {
 #[test]
 fn sr11_gate_unchanged_since_the_v1_7a_base() {
     // R2 rename: the base (at the old crate path) differs only by the lbench -> mbench names.
-    let base = git(&["show", "54f117c:crates/lbench/tests/gates.rs"]).replace("lbench", "mbench");
+    // The compared functions are vendored (the public repository has no history); where history
+    // exists they must equal git's copy, so the baseline cannot drift.
+    const FNS: [&str; 10] = ["is_testkit", "is_out_module", "is_fsread", "is_sweep_writer", "write_patterns", "write_violations", "sr11_write_api_grep_gate", "sr11_gate_probes", "sources", "rust_files"];
+    let vendored = std::fs::read_to_string(workspace().join("crates/mbench/tests/fixtures/base/sr11-54f117c.txt")).expect("vendored SR11 base");
+    let base = match git_try(&["show", "54f117c:crates/lbench/tests/gates.rs"]) {
+        Some(t) => {
+            let b = t.replace("lbench", "mbench");
+            for f in FNS {
+                assert_eq!(fn_text(&b, f), fn_text(&vendored, f), "vendored base {f} differs from git history at 54f117c");
+            }
+            b
+        }
+        None => vendored,
+    };
     let now = std::fs::read_to_string(workspace().join("crates/mbench/tests/gates.rs")).unwrap();
-    for f in ["is_testkit", "is_out_module", "is_fsread", "is_sweep_writer", "write_patterns", "write_violations", "sr11_write_api_grep_gate", "sr11_gate_probes", "sources", "rust_files"] {
+    for f in FNS {
         if f == "write_violations" {
             // Install wizard named edit: exactly one more exemption, `mbench-setup/src/store.rs`
             // (`is_setup_writer`, checked below); the rest of the function is byte-identical.

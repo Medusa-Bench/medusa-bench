@@ -1,0 +1,118 @@
+fn is_testkit(p: &Path) -> bool {
+    p.components().any(|c| c.as_os_str() == "mbench-testkit")
+}
+
+fn is_out_module(p: &Path) -> bool {
+    let comps: Vec<_> = p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    comps.ends_with(&["mbench-detect".to_string(), "src".to_string(), "out.rs".to_string()])
+}
+
+fn is_fsread(p: &Path) -> bool {
+    let comps: Vec<_> = p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    comps.ends_with(&["mbench-detect".to_string(), "src".to_string(), "fsread.rs".to_string()])
+}
+
+fn is_sweep_writer(p: &Path) -> bool {
+    let comps: Vec<_> = p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    let n = comps.len();
+    n >= 3 && comps[n - 3] == "mbench-sweep" && comps[n - 2] == "src" && (comps[n - 1] == "apply.rs" || comps[n - 1] == "durable.rs")
+}
+
+fn write_patterns() -> Vec<String> {
+    [
+        ["Open", "Options"],
+        ["File::", "create"],
+        ["File::", "options"],
+        ["fs::", "write"],
+        ["create", "_dir"],
+        ["Create", "Directory"],
+        ["ren", "ame("],
+        ["remove", "_"],
+        ["set_", "permissions"],
+        ["fs::", "copy"],
+        ["io::", "copy"],
+        ["hard", "_link"],
+        ["symlink", "_file"],
+        ["symlink", "_dir"],
+        ["os::windows::fs::", "symlink"],
+        ["Move", "File"],
+        ["Delete", "File"],
+        ["Create", "File"],
+        ["Copy", "File"],
+        ["Create", "HardLink"],
+        ["Create", "SymbolicLink"],
+        ["Replace", "File"],
+        ["SetFileInformation", "ByHandle"],
+        ["Write", "File"],
+        ["tempfile", "::"],
+    ]
+    .iter()
+    .map(|p| p.concat())
+    .collect()
+}
+
+fn write_violations(path: &Path, text: &str) -> Vec<String> {
+    if is_testkit(path) || is_out_module(path) || is_sweep_writer(path) {
+        return Vec::new();
+    }
+    let pats = write_patterns();
+    let open_options = ["Open", "Options"].concat();
+    let mut bad = Vec::new();
+    for (i, l) in text.lines().enumerate() {
+        if l.trim_start().starts_with("//") {
+            continue;
+        }
+        for pat in &pats {
+            if is_fsread(path) && *pat == open_options {
+                continue;
+            }
+            if l.contains(pat.as_str()) {
+                bad.push(format!("{}:{}: {pat}", path.display(), i + 1));
+            }
+        }
+    }
+    bad
+}
+
+fn sr11_write_api_grep_gate() {
+    let mut bad = Vec::new();
+    for (p, text) in sources() {
+        bad.extend(write_violations(&p, &text));
+    }
+    assert!(bad.is_empty(), "write APIs outside the output module:\n{}", bad.join("\n"));
+}
+
+fn sr11_gate_probes() {
+    let other = Path::new("crates/mbench-logs/src/x.rs");
+    let probe = |l: &str| write_violations(other, l).len();
+    assert!(probe(&["let f = File::", "options().write(true).open(p);"].concat()) >= 1);
+    assert!(probe(&["Create", "DirectoryW(p);"].concat()) >= 1);
+    assert!(probe(&["std::os::windows::fs::", "symlink", "_dir(a, b);"].concat()) >= 1);
+    assert!(probe(&["std::fs::remove", "_dir(p);"].concat()) >= 1);
+    assert_eq!(probe(&["let m = std::fs::symlink", "_metadata(p);"].concat()), 0);
+    let probe_text = ["File::", "options().write(true)"].concat();
+    assert!(write_violations(Path::new("crates/mbench-detect/src/out.rs"), &probe_text).is_empty());
+    assert!(write_violations(Path::new("crates/mbench-testkit/src/lib.rs"), &probe_text).is_empty());
+    // Not the whole crate: other files of mbench-detect are gated.
+    assert!(!write_violations(Path::new("crates/mbench-detect/src/guard.rs"), &probe_text).is_empty());
+    assert!(!write_violations(Path::new("crates/mbench-detect/tests/out.rs"), &probe_text).is_empty());
+}
+
+fn sources() -> Vec<(PathBuf, String)> {
+    let mut v = Vec::new();
+    rust_files(&workspace().join("crates"), &mut v);
+    v.into_iter().map(|p| (p.clone(), std::fs::read_to_string(&p).unwrap())).collect()
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let ft = e.file_type().unwrap();
+        if ft.is_dir() && !ft.is_symlink() && p.file_name().unwrap() != "target" {
+            rust_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}

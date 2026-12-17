@@ -982,8 +982,12 @@ fn s6_lock_delta(base: &str, now: &str) -> Vec<String> {
 #[test]
 fn s6_9_4_lock_package_set_unchanged() {
     // R2 rename: the base lock still names the crates lbench-*; the rename is the only difference, so normalise those names (registry packages are untouched).
-    let base = git(&["show", "1e3b54d:Cargo.lock"]).replace("name = \"lbench", "name = \"mbench");
-    assert!(lock_packages(&base).len() > 50, "base Cargo.lock not readable from git");
+    // The base is vendored (the public repository has no history); where history exists it must equal git's copy.
+    let vendored = std::fs::read_to_string(workspace().join("crates/mbench/tests/fixtures/base/cargo-lock-1e3b54d.txt")).expect("vendored base Cargo.lock");
+    let hist = git(&["show", "1e3b54d:Cargo.lock"]);
+    assert!(hist.is_empty() || hist == vendored, "vendored base Cargo.lock differs from git history at 1e3b54d");
+    let base = vendored.replace("name = \"lbench", "name = \"mbench");
+    assert!(lock_packages(&base).len() > 50, "base Cargo.lock not readable");
     let now = std::fs::read_to_string(workspace().join("Cargo.lock")).unwrap();
     for member in LOCK_MEMBERS {
         assert!(lock_packages(&now).contains(member), "{member}");

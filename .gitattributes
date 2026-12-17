@@ -29,3 +29,7 @@ crates/mbench/tests/report.rs -text
 tools/director/build.cmd -text
 tools/director/test.cmd -text
 tools/vicehook/build.cmd -text
+
+# Frozen baselines from the project history (compared byte for byte by tests; never normalised)
+crates/mbench-runtime/tests/golden/base-10f2d37/** -text
+crates/mbench/tests/fixtures/base/** -text

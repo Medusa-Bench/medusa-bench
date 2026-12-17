@@ -49,6 +49,12 @@ $remaps.Add((ConvertTo-TomlString '-Clink-arg=/Brepro'))
 $toml = "[target.x86_64-pc-windows-msvc]`nrustflags = [" + ($remaps -join ', ') + "]`n"
 [System.IO.File]::WriteAllText($remapConfig, $toml, $utf8)
 
+# A release never carries a developer's own install path: MBENCH_DEV_MAIN_ROOT is compiled into the
+# programs when it is set (option_env!), so a release build refuses to start with it.
+if ($env:MBENCH_DEV_MAIN_ROOT) {
+    Write-Host 'REFUSED: MBENCH_DEV_MAIN_ROOT is set. Release builds must not compile in a developer install path; clear it for this shell (Remove-Item Env:MBENCH_DEV_MAIN_ROOT) and run again.'
+    exit 1
+}
 $env:CARGO_INCREMENTAL = '0'
 Push-Location -LiteralPath $repo
 try {

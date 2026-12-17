@@ -102,6 +102,12 @@ function Get-PlainFile([string]$path, [string]$label) {
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $cwd = (Get-Location).ProviderPath
 
+# A release never carries a developer's own install path (MBENCH_DEV_MAIN_ROOT is compiled into the
+# programs when set). Refused for -SkipBuild too: the exes on disk may have been built with it.
+if ($env:MBENCH_DEV_MAIN_ROOT) {
+    Refuse 'MBENCH_DEV_MAIN_ROOT is set. Release builds must not compile in a developer install path; clear it for this shell (Remove-Item Env:MBENCH_DEV_MAIN_ROOT), rebuild and run again.'
+}
+
 # --- 1) Tag, workspace version and CHANGELOG entry -------------------------------------------
 if ($Tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
     Usage "Tag must look like v0.1.0 or v0.1.0-rc1 (got '$Tag')"

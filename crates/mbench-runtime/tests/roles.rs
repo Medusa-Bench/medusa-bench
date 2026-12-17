@@ -24,7 +24,8 @@ fn show(path: &str) -> String {
     // The base files are vendored (the public repository is one commit with no history). Where git
     // history exists, git's copy must equal the vendored bytes, so the baseline cannot drift.
     let name = Path::new(path).file_name().and_then(|n| n.to_str()).expect("file name");
-    let vendored = std::fs::read(workspace().join("crates/mbench-runtime/tests/golden/base-10f2d37").join(name)).unwrap_or_else(|_| panic!("vendored base {name} missing"));
+    // Stored as `<name>.txt` so that no source scanner takes a frozen base file for current code.
+    let vendored = std::fs::read(workspace().join("crates/mbench-runtime/tests/golden/base-10f2d37").join(format!("{name}.txt"))).unwrap_or_else(|_| panic!("vendored base {name} missing"));
     let o = Command::new("git").current_dir(workspace()).args(["show", &format!("{V1_0_BASE}:{}", path.replace("crates/mbench", "crates/lbench"))]).output().expect("git");
     if o.status.success() {
         assert_eq!(o.stdout, vendored, "vendored base {name} differs from git history at {V1_0_BASE}");

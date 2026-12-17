@@ -1994,9 +1994,10 @@ mod tests {
         // the public repository has no site/ folder.
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("site").join("public").join("downloads").join("latest.json");
         let Ok(bytes) = std::fs::read(&p) else { return };
+        // Valid and closed to the allowed hosts and paths (parse_manifest checks every field). Since
+        // the first published release it may name a real download; an unpublished one names none.
         let m = parse_manifest(&bytes).expect("valid mbench-update/1 manifest");
-        let (available, manual) = update_available(&m, BUILD_TAG, BUILD_VERSION).unwrap();
-        assert!(!available, "the committed manifest must not advertise a nonexistent download");
-        assert!(!manual);
+        let (available, _manual) = update_available(&m, BUILD_TAG, BUILD_VERSION).unwrap();
+        assert!(m.published || !available, "an unpublished manifest must not advertise a download");
     }
 }

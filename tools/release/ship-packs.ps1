@@ -41,7 +41,7 @@ function Get-ShipPackFiles([string]$PacksRoot) {
         foreach ($f in (Get-ChildItem -LiteralPath $item.FullName -Recurse -Force)) {
             if (($f.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { throw "a packs file is a link: $($f.FullName)" }
             if ($f.PSIsContainer) { continue }
-            $files.Add($f.FullName.Substring($root.Length + 1).Replace('\', '/'))
+            $files.Add(($name + '\' + $f.FullName.Substring($item.FullName.Length + 1)).Replace('\', '/'))
         }
     }
     $arr = $files.ToArray()

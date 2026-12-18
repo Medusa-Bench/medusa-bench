@@ -44,6 +44,7 @@ UA = "medusa-bench-community-bot"
 FATAL_CLOSE = {4004, 4010, 4011, 4012}
 THREAD_TYPES = (10, 11, 12)
 LEADERBOARD_MARKER = "**Medusa Bench Leaderboard**"
+LEADERBOARD_FOOTER = "Medusa Bench · score = geometric mean of rendered fps × 100 / 60 · self-reported, unverified"
 EMBED_COLOR = 0xFF7A45
 RESULT_FOOTER = "Medusa Bench · self-reported, unverified"
 DEFAULT_MIN_N = 20
@@ -571,9 +572,17 @@ class Medusa:
             log.warning("could not read messages in channel %s: %s", channel_id, e)
             return None
         for m in msgs:
-            if (m.get("content") or "").strip().startswith(marker):
+            if self._marker_match(m.get("content"), marker):
                 return m["id"]
+            for e in m.get("embeds") or []:
+                if self._marker_match(e.get("title"), marker):
+                    return m["id"]
         return None
+
+    @staticmethod
+    def _marker_match(text, marker):
+        t = (text or "").strip()
+        return bool(t) and (t.startswith(marker) or t.lstrip("*").startswith(marker.strip("*")))
 
     async def setup(self):
         """Resolve role ids, locate messages, seed reactions. Safe to repeat."""
@@ -1091,6 +1100,46 @@ class Medusa:
             lines.append(self.site_url("/leaderboard.html?group_key=" + urllib.parse.quote(data["group_key"], safe="")))
         return "\n".join(lines)[:1990]
 
+    def render_site_leaderboard_embed(self, data, title="Medusa Bench Leaderboard", limit=10):
+        """Embed for the pinned #leaderboard message: one row per GPU, ranked by median score."""
+        min_n = data.get("min_n") or self._min_n()
+        embed = {"title": title[:256], "color": EMBED_COLOR, "footer": {"text": LEADERBOARD_FOOTER}}
+        if not data.get("group_key"):
+            embed["description"] = "No validated runs for this group yet."
+            return embed
+        group = data.get("group") or {}
+        url = self.site_url("/leaderboard.html?group_key=" + urllib.parse.quote(data["group_key"], safe="")) if self.site else None
+        if url:
+            embed["url"] = url
+        desc = [f"**{self._group_line(group)}**",
+                f"Median score per GPU · needs {min_n} runs · {data.get('n_runs', 0)} runs in this group"]
+        if url:
+            desc.append(f"[Open full leaderboard]({url})")
+        embed["description"] = "\n".join(desc)[:2000]
+        rows = data.get("rows") or []
+        ranked = [r for r in rows if r.get("enough")][:limit]
+        ghosts = [r for r in rows if not r.get("enough")]
+        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        fields = []
+        for r in ranked:
+            rank = r.get("rank")
+            prefix = medals.get(rank, f"{rank}.")
+            fields.append({
+                "name": f"{prefix} {r.get('gpu') or 'GPU ?'}"[:256],
+                "value": f"**{fmt_num(r.get('median'))}** median · best {fmt_num(r.get('best'))}\n"
+                         f"P10–P90 {fmt_num(r.get('p10'))}–{fmt_num(r.get('p90'))} · n {r.get('n')}",
+                "inline": False,
+            })
+        if not ranked:
+            fields.append({"name": "No GPU has enough runs yet", "value": f"Needs {min_n} runs in this group.", "inline": False})
+        if ghosts:
+            shown = ", ".join(f"{g.get('gpu')} ({g.get('n')}/{min_n})" for g in ghosts[:5])
+            more = f" and {len(ghosts) - 5} more" if len(ghosts) > 5 else ""
+            fields.append({"name": f"Not enough data (need {min_n})", "value": (shown + more)[:1024], "inline": False})
+        if fields:
+            embed["fields"] = fields[:25]
+        return embed
+
     async def cmd_leaderboard(self, cid, text):
         words = text.split()[1:]
         q, n = self.parse_lb_args(words)
@@ -1571,6 +1620,18 @@ class Medusa:
             lines.append(f"{i}. **{r.get('gpu')}** — {r.get('avg_fps'):g} fps" + (f" · {extra}" if extra else ""))
         return "\n".join(lines)[:3900]
 
+    def _leaderboard_embed(self):
+        """Local/inbox fallback for the pinned #leaderboard message (same shape as the site embed)."""
+        ranked = sorted([r for r in self.results if self._is_ranked(r)], key=lambda r: -float(r.get("avg_fps") or 0))[:25]
+        lines = ["Validated results, sorted by average fps.", ""]
+        if not ranked:
+            lines.append("No validated results yet.")
+        for i, r in enumerate(ranked, 1):
+            extra = " / ".join(x for x in (r.get("resolution"), r.get("preset")) if x)
+            lines.append(f"{i}. **{r.get('gpu')}** — {r.get('avg_fps'):g} fps" + (f" · {extra}" if extra else ""))
+        return {"title": "Medusa Bench Leaderboard", "description": "\n".join(lines)[:4000], "color": EMBED_COLOR,
+                "footer": {"text": LEADERBOARD_FOOTER}}
+
     def _result_embed(self, r):
         """#share-results embed for the local/inbox path, same title/fields/color as site event embeds."""
         avg = _num(r.get("rendered_fps"))
@@ -1647,7 +1708,7 @@ class Medusa:
             except Exception as e:
                 log.warning("share-results post failed: %s", e)
         if self.leaderboard_ch and not self.site:   # with a site, the site owns the leaderboard message
-            await self.write_leaderboard(self._leaderboard_text())
+            await self.write_leaderboard(embed=self._leaderboard_embed())
         await self.stats_tick()
         log.info("result posted: %s %.1f fps (total %d)", entry["gpu"], entry["avg_fps"], len(self.results))
         return entry
@@ -1831,20 +1892,25 @@ class Medusa:
         query = fixed if fixed else urllib.parse.urlencode({"group_key": data_evt.get("group_key") or ""}) if data_evt.get("group_key") else ""
         try:
             data = await self.site_get("/api/v1/leaderboard?" + "&".join(x for x in (query, "view=gpus&limit=50") if x))
-            text = self.render_site_leaderboard(data)
+            embed = self.render_site_leaderboard_embed(data)
         except Exception as e:
             log.warning("site leaderboard refresh failed, using local list: %s", e)
-            text = self._leaderboard_text()
-        await self.write_leaderboard(text)
+            embed = self._leaderboard_embed()
+        await self.write_leaderboard(embed=embed)
         return True
 
-    async def write_leaderboard(self, text):
+    async def write_leaderboard(self, text=None, embed=None):
+        payload = {"content": "", "embeds": [embed]} if embed is not None else {"content": text or ""}
         mid = await self.find_message(self.leaderboard_ch, LEADERBOARD_MARKER)
         try:
             if mid:
-                await self.call("PATCH", f"/channels/{self.leaderboard_ch}/messages/{mid}", {"content": text})
-            else:
-                await self.call("POST", f"/channels/{self.leaderboard_ch}/messages", {"content": text})
+                try:
+                    await self.call("PATCH", f"/channels/{self.leaderboard_ch}/messages/{mid}", payload)
+                    return
+                except Exception as e:
+                    if "404" not in str(e):
+                        raise
+            await self.call("POST", f"/channels/{self.leaderboard_ch}/messages", payload)
         except Exception as e:
             log.warning("leaderboard update failed: %s", e)
 

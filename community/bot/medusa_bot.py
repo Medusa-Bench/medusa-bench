@@ -44,6 +44,7 @@ UA = "medusa-bench-community-bot"
 FATAL_CLOSE = {4004, 4010, 4011, 4012}
 THREAD_TYPES = (10, 11, 12)
 LEADERBOARD_MARKER = "**Medusa Bench Leaderboard**"
+LEADERBOARD_FOOTER = "Medusa Bench · score = geometric mean of rendered fps × 100 / 60 · self-reported, unverified"
 EMBED_COLOR = 0xFF7A45
 RESULT_FOOTER = "Medusa Bench · self-reported, unverified"
 DEFAULT_MIN_N = 20
@@ -393,6 +394,12 @@ def _num(v, default=None):
         return default
 
 
+def fps_from_score(score):
+    """Rendered fps equivalent of a score (score = geometric mean rendered fps * 100 / 60)."""
+    s = _num(score)
+    return None if s is None else s * 60.0 / 100.0
+
+
 def _fg_on(v):
     """Interpret frame-generation values from site events and local/inbox results."""
     if isinstance(v, bool):
@@ -571,9 +578,17 @@ class Medusa:
             log.warning("could not read messages in channel %s: %s", channel_id, e)
             return None
         for m in msgs:
-            if (m.get("content") or "").strip().startswith(marker):
+            if self._marker_match(m.get("content"), marker):
                 return m["id"]
+            for e in m.get("embeds") or []:
+                if self._marker_match(e.get("title"), marker):
+                    return m["id"]
         return None
+
+    @staticmethod
+    def _marker_match(text, marker):
+        t = (text or "").strip()
+        return bool(t) and (t.startswith(marker) or t.lstrip("*").startswith(marker.strip("*")))
 
     async def setup(self):
         """Resolve role ids, locate messages, seed reactions. Safe to repeat."""
@@ -1071,25 +1086,67 @@ class Medusa:
         if not data.get("group_key"):
             lines += ["", "No validated runs for this group yet."]
             return "\n".join(lines)
+        runs = data.get("n_runs", 0)
         lines.append(f"Group: {self._group_line(data.get('group'))}")
-        lines.append(f"Median score per GPU · needs {min_n} runs · {data.get('n_runs', 0)} runs in this group")
+        lines.append(f"Median score per GPU · {runs} run{'' if runs == 1 else 's'} in this group")
         lines.append("")
         rows = data.get("rows") or []
         ranked = [r for r in rows if r.get("enough")][:limit]
         ghosts = [r for r in rows if not r.get("enough")]
         if not ranked:
-            lines.append(f"Not enough data yet: no GPU has {min_n} runs in this group.")
+            lines.append(f"Not enough runs yet: no GPU has {min_n} run{'' if min_n == 1 else 's'} in this group.")
         for r in ranked:
-            lines.append(f"{r.get('rank')}. **{r.get('gpu')}** — median {fmt_num(r.get('median'))} · best {fmt_num(r.get('best'))}"
-                         f" · P10–P90 {fmt_num(r.get('p10'))}–{fmt_num(r.get('p90'))} · n {r.get('n')}")
+            med = r.get("median")
+            lines.append(f"{r.get('rank')}. **{r.get('gpu')}** — median {fmt_num(med)} score · {fmt_num(fps_from_score(med))} fps")
         if ghosts:
-            shown = ", ".join(f"{g.get('gpu')} ({g.get('n')}/{min_n})" for g in ghosts[:5])
+            shown = ", ".join(f"{g.get('gpu')} ({g.get('n')} of {min_n} runs)" for g in ghosts[:5])
             more = f" and {len(ghosts) - 5} more" if len(ghosts) > 5 else ""
-            lines.append(f"Not enough data (n/{min_n}): {shown}{more}")
+            lines.append(f"Not enough runs yet: {shown}{more}")
         lines += ["", "Score = geometric mean of rendered fps × 100 / 60. Self-reported, unverified."]
         if self.site and data.get("group_key"):
             lines.append(self.site_url("/leaderboard.html?group_key=" + urllib.parse.quote(data["group_key"], safe="")))
         return "\n".join(lines)[:1990]
+
+    def render_site_leaderboard_embed(self, data, title="Medusa Bench Leaderboard", limit=10):
+        """Embed for the pinned #leaderboard message: one row per GPU, ranked by median score."""
+        min_n = data.get("min_n") or self._min_n()
+        embed = {"title": title[:256], "color": EMBED_COLOR, "footer": {"text": LEADERBOARD_FOOTER}}
+        if not data.get("group_key"):
+            embed["description"] = "No validated runs for this group yet."
+            return embed
+        group = data.get("group") or {}
+        runs = data.get("n_runs", 0)
+        url = self.site_url("/leaderboard.html?group_key=" + urllib.parse.quote(data["group_key"], safe="")) if self.site else None
+        if url:
+            embed["url"] = url
+        desc = [f"**{self._group_line(group)}**",
+                f"Median score per GPU · {runs} run{'' if runs == 1 else 's'} in this group"]
+        if url:
+            desc.append(f"[Open full leaderboard]({url})")
+        embed["description"] = "\n".join(desc)[:2000]
+        rows = data.get("rows") or []
+        ranked = [r for r in rows if r.get("enough")][:limit]
+        ghosts = [r for r in rows if not r.get("enough")]
+        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        fields = []
+        for r in ranked:
+            rank = r.get("rank")
+            med = r.get("median")
+            prefix = medals.get(rank, f"{rank}.")
+            fields.append({
+                "name": f"{prefix} {r.get('gpu') or 'GPU ?'}"[:256],
+                "value": f"Median **{fmt_num(med)}** score · **{fmt_num(fps_from_score(med))}** fps",
+                "inline": False,
+            })
+        if not ranked:
+            fields.append({"name": "No runs yet", "value": f"No GPU has {min_n} run{'' if min_n == 1 else 's'} in this group yet.", "inline": False})
+        if ghosts:
+            shown = ", ".join(f"{g.get('gpu')} ({g.get('n')} of {min_n} runs)" for g in ghosts[:5])
+            more = f" and {len(ghosts) - 5} more" if len(ghosts) > 5 else ""
+            fields.append({"name": "Not enough runs yet", "value": (shown + more)[:1024], "inline": False})
+        if fields:
+            embed["fields"] = fields[:25]
+        return embed
 
     async def cmd_leaderboard(self, cid, text):
         words = text.split()[1:]
@@ -1120,7 +1177,8 @@ class Medusa:
                 lines = [f"**Top {len(rows)} runs** · {self._group_line(data.get('group'))}", ""]
                 for r in rows:
                     flag = " ⚠" if OUTLIER in (r.get("flags") or []) else ""
-                    lines.append(f"{r.get('rank')}. {fmt_num(r.get('score'))} — **{r.get('gpu')}** · {r.get('cpu') or '-'} · "
+                    sc = r.get("score")
+                    lines.append(f"{r.get('rank')}. {fmt_num(sc)} score · {fmt_num(fps_from_score(sc))} fps — **{r.get('gpu')}** · {r.get('cpu') or '-'} · "
                                  f"{r.get('verification')}{flag} · <{self.site_url('/r/' + str(r.get('upload_id')))}>")
                 await self._say(cid, "\n".join(lines))
                 return
@@ -1158,11 +1216,14 @@ class Medusa:
                 min_n = data.get("min_n") or self._min_n()
                 lines = [f"**{data.get('gpu')}** — {sum(g.get('n', 0) for g in data.get('groups') or [])} validated run(s)", ""]
                 for g in (data.get("groups") or [])[:8]:
+                    med, best = g.get("median"), g.get("best")
                     if g.get("enough"):
-                        lines.append(f"• {self._group_line(g)}: median {fmt_num(g.get('median'))} (#{g.get('rank')} of {g.get('n_gpus_ranked')} GPUs)"
-                                     f" · best {fmt_num(g.get('best'))} · n {g.get('n')}")
+                        lines.append(f"• {self._group_line(g)}: median {fmt_num(med)} score · {fmt_num(fps_from_score(med))} fps"
+                                     f" (#{g.get('rank')} of {g.get('n_gpus_ranked')} GPUs)"
+                                     f" · best {fmt_num(best)} score ({fmt_num(fps_from_score(best))} fps)")
                     else:
-                        lines.append(f"• {self._group_line(g)}: not enough data ({g.get('n')}/{min_n}) · best {fmt_num(g.get('best'))}")
+                        lines.append(f"• {self._group_line(g)}: not enough runs yet ({g.get('n')} of {min_n} runs)"
+                                     f" · best {fmt_num(best)} score ({fmt_num(fps_from_score(best))} fps)")
                 lines.append(self.site_url("/gpu/" + str(data.get("slug") or slug)))
                 await self._say(cid, "\n".join(lines))
                 return
@@ -1367,7 +1428,8 @@ class Medusa:
         res = r.get("results") or []
         lines = [f"**{(r.get('profile') or {}).get('display') or 'Your profile'}** — {len(res)} linked result(s)"]
         for it in (r.get("best_per_group") or [])[:5]:
-            lines.append(f"• best {fmt_num(it.get('score'))} — {it.get('gpu')} · {it.get('preset') or '-'} · {it.get('resolution') or '-'}"
+            sc = it.get("score")
+            lines.append(f"• best {fmt_num(sc)} score · {fmt_num(fps_from_score(sc))} fps — {it.get('gpu')} · {it.get('preset') or '-'} · {it.get('resolution') or '-'}"
                          f" · <{self.site_url('/r/' + str(it.get('upload_id')))}>")
         await self._say(cid, "\n".join(lines))
 
@@ -1571,6 +1633,18 @@ class Medusa:
             lines.append(f"{i}. **{r.get('gpu')}** — {r.get('avg_fps'):g} fps" + (f" · {extra}" if extra else ""))
         return "\n".join(lines)[:3900]
 
+    def _leaderboard_embed(self):
+        """Local/inbox fallback for the pinned #leaderboard message (same shape as the site embed)."""
+        ranked = sorted([r for r in self.results if self._is_ranked(r)], key=lambda r: -float(r.get("avg_fps") or 0))[:25]
+        lines = ["Validated results, sorted by average fps.", ""]
+        if not ranked:
+            lines.append("No validated results yet.")
+        for i, r in enumerate(ranked, 1):
+            extra = " / ".join(x for x in (r.get("resolution"), r.get("preset")) if x)
+            lines.append(f"{i}. **{r.get('gpu')}** — {r.get('avg_fps'):g} fps" + (f" · {extra}" if extra else ""))
+        return {"title": "Medusa Bench Leaderboard", "description": "\n".join(lines)[:4000], "color": EMBED_COLOR,
+                "footer": {"text": LEADERBOARD_FOOTER}}
+
     def _result_embed(self, r):
         """#share-results embed for the local/inbox path, same title/fields/color as site event embeds."""
         avg = _num(r.get("rendered_fps"))
@@ -1625,7 +1699,7 @@ class Medusa:
         if r.get("user"):
             desc_bits.append(f"Submitted by <@{r['user']}>")
         embed = {
-            "title": f"{r.get('gpu') or 'GPU ?'} — {fmt_num(score)}"[:250],
+            "title": f"{r.get('gpu') or 'GPU ?'} — {fmt_num(score)} score · {fmt_num(avg)} fps"[:250],
             "description": "\n".join(desc_bits).strip()[:2000],
             "color": EMBED_COLOR,
             "fields": fields,
@@ -1647,7 +1721,7 @@ class Medusa:
             except Exception as e:
                 log.warning("share-results post failed: %s", e)
         if self.leaderboard_ch and not self.site:   # with a site, the site owns the leaderboard message
-            await self.write_leaderboard(self._leaderboard_text())
+            await self.write_leaderboard(embed=self._leaderboard_embed())
         await self.stats_tick()
         log.info("result posted: %s %.1f fps (total %d)", entry["gpu"], entry["avg_fps"], len(self.results))
         return entry
@@ -1750,7 +1824,7 @@ class Medusa:
              + (" · ⚠ flagged for review" if flagged else ""), "inline": True},
         ]
         desc = "New #1 in this group." if st and st.get("enough") and st.get("rank") == 1 else ""
-        embed = {"title": f"{d.get('gpu') or 'GPU ?'} — {fmt_num(d.get('score'))}"[:250], "description": desc, "color": EMBED_COLOR,
+        embed = {"title": f"{d.get('gpu') or 'GPU ?'} — {fmt_num(d.get('score'))} score · {fmt_num(d.get('rendered_fps'))} fps"[:250], "description": desc, "color": EMBED_COLOR,
                  "fields": fields, "footer": {"text": RESULT_FOOTER}}
         if d.get("url"):
             embed["url"] = d["url"]
@@ -1831,20 +1905,25 @@ class Medusa:
         query = fixed if fixed else urllib.parse.urlencode({"group_key": data_evt.get("group_key") or ""}) if data_evt.get("group_key") else ""
         try:
             data = await self.site_get("/api/v1/leaderboard?" + "&".join(x for x in (query, "view=gpus&limit=50") if x))
-            text = self.render_site_leaderboard(data)
+            embed = self.render_site_leaderboard_embed(data)
         except Exception as e:
             log.warning("site leaderboard refresh failed, using local list: %s", e)
-            text = self._leaderboard_text()
-        await self.write_leaderboard(text)
+            embed = self._leaderboard_embed()
+        await self.write_leaderboard(embed=embed)
         return True
 
-    async def write_leaderboard(self, text):
+    async def write_leaderboard(self, text=None, embed=None):
+        payload = {"content": "", "embeds": [embed]} if embed is not None else {"content": text or ""}
         mid = await self.find_message(self.leaderboard_ch, LEADERBOARD_MARKER)
         try:
             if mid:
-                await self.call("PATCH", f"/channels/{self.leaderboard_ch}/messages/{mid}", {"content": text})
-            else:
-                await self.call("POST", f"/channels/{self.leaderboard_ch}/messages", {"content": text})
+                try:
+                    await self.call("PATCH", f"/channels/{self.leaderboard_ch}/messages/{mid}", payload)
+                    return
+                except Exception as e:
+                    if "404" not in str(e):
+                        raise
+            await self.call("POST", f"/channels/{self.leaderboard_ch}/messages", payload)
         except Exception as e:
             log.warning("leaderboard update failed: %s", e)
 

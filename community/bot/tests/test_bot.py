@@ -243,7 +243,9 @@ class LiveFeatureTests(Base):
         entry = await bot.post_result({"gpu": "RTX 4070", "avg_fps": 88.5, "low_1pct": 61, "validity": "Valid", "user": "42"})
         self.assertEqual(entry["avg_fps"], 88.5)
         self.assertTrue(self.rest.posts("ch-share-results")[0]["embeds"])
-        self.assertIn("RTX 4070", self.rest.posts("ch-leaderboard")[0]["content"])
+        lb_post = self.rest.posts("ch-leaderboard")[0]
+        self.assertEqual(lb_post["content"], "")
+        self.assertIn("RTX 4070", lb_post["embeds"][0]["description"])
         ren = [c for c in self.rest.calls if c[0] == "PATCH" and c[1] == "/channels/ch-Results: 0"]
         self.assertTrue(ren and ren[-1][2]["name"].endswith("Results: 1"))
         await bot.post_result({"gpu": "Bad GPU", "avg_fps": 999, "validity": "Invalid"})
@@ -268,7 +270,7 @@ class LiveFeatureTests(Base):
         self.assertEqual(local["color"], 0xFF7A45); self.assertEqual(site["color"], 0xFF7A45)
         self.assertEqual(local["footer"], {"text": "Medusa Bench · self-reported, unverified"})
         self.assertEqual(local["footer"], site["footer"])
-        self.assertEqual(local["title"], "RTX 4070 — 88.5")
+        self.assertEqual(local["title"], "RTX 4070 — 88.5 score · 88.5 fps")
         lf = {f["name"]: f["value"] for f in local["fields"]}
         self.assertEqual(lf["Score"], "88.5 (60 fps = 100)")
         self.assertEqual(lf["Avg / 1% low"], "88.5 / 61.0 fps")
@@ -279,7 +281,7 @@ class LiveFeatureTests(Base):
         await bot.post_result({"gpu": "RX 9070 XT", "score": 212.4, "avg_fps": 127.4, "low_1pct": 95, "resolution": "2560x1440",
                                "preset": "series-x", "framegen": "on", "validity": "Invalid", "rank": False})
         local2 = self.rest.posts("ch-share-results")[-1]["embeds"][0]
-        self.assertEqual(local2["title"], "RX 9070 XT — 212.4")
+        self.assertEqual(local2["title"], "RX 9070 XT — 212.4 score · 127.4 fps")
         self.assertEqual([f["name"] for f in local2["fields"]], names)
         lf2 = {f["name"]: f["value"] for f in local2["fields"]}
         self.assertEqual(lf2["Avg / 1% low"], "127.4 / 95.0 fps")
@@ -313,7 +315,7 @@ class LiveFeatureTests(Base):
         self.assertEqual((local["avg_fps"], local["score"], local["low_1pct"]), (88.5, 88.5, 61.0))
         le = self.rest.posts("ch-share-results")[-1]["embeds"][0]
         lf = {f["name"]: f["value"] for f in le["fields"]}
-        self.assertEqual(le["title"], "RTX 4070 — 88.5")
+        self.assertEqual(le["title"], "RTX 4070 — 88.5 score · 88.5 fps")
         self.assertEqual(lf["Avg / 1% low"], "88.5 / 61.0 fps")
         site_shaped = {"gpu": "RTX 4070", "score": 147.5, "rendered_fps": 88.5, "low1_fps": 61.0,
                        "console": "series-x", "resolution": "2560x1440", "frame_gen_on": False,
@@ -323,7 +325,7 @@ class LiveFeatureTests(Base):
         self.assertEqual(entry["validity"], "valid")
         se = self.rest.posts("ch-share-results")[-1]["embeds"][0]
         sf = {f["name"]: f["value"] for f in se["fields"]}
-        self.assertEqual(se["title"], "RTX 4070 — 147.5")
+        self.assertEqual(se["title"], "RTX 4070 — 147.5 score · 88.5 fps")
         self.assertEqual(sf["Score"], "147.5 (60 fps = 100)")
         self.assertEqual(sf["Avg / 1% low"], "88.5 / 61.0 fps")
         self.assertIn("series-x · 2560x1440 · FG off", sf["Preset · resolution · FG"])
@@ -453,7 +455,7 @@ class SiteBridgeTests(Base):
         posts = self.rest.posts("ch-share-results")
         self.assertEqual(len(posts), 2)                                       # personal run skipped
         e = posts[0]["embeds"][0]
-        self.assertEqual(e["title"], "RTX 4070 — 147.5")
+        self.assertEqual(e["title"], "RTX 4070 — 147.5 score · 88.5 fps")
         self.assertEqual(e["color"], 0xFF7A45)
         self.assertEqual(e["footer"], {"text": "Medusa Bench · self-reported, unverified"})
         self.assertEqual([x["name"] for x in e["fields"]],
@@ -474,11 +476,19 @@ class SiteBridgeTests(Base):
         self.assertEqual(saved["events_since"], "evt_0004"); self.assertIn(uid, saved["announcements"])
         # leaderboard.updated -> debounced refresh of the #leaderboard message from site rows
         self.assertTrue(await bot.flush_leaderboard())
-        lb = self.rest.posts("ch-leaderboard")[-1]["content"]
-        self.assertTrue(lb.startswith(mb.LEADERBOARD_MARKER))
-        self.assertIn("1. **RX 9070 XT** — median 212.4", lb)
-        self.assertIn("Arc B580 (9/20)", lb)
-        self.assertIn("v02 (8f3abbbb) · series-x · 2560x1440 · Frame gen OFF", lb)
+        lb_post = self.rest.posts("ch-leaderboard")[-1]
+        self.assertEqual(lb_post["content"], "")
+        e = lb_post["embeds"][0]
+        self.assertEqual(e["title"], "Medusa Bench Leaderboard")
+        self.assertEqual(e["color"], mb.EMBED_COLOR)
+        self.assertEqual(e["footer"], {"text": mb.LEADERBOARD_FOOTER})
+        self.assertIn("v02 (8f3abbbb) · series-x · 2560x1440 · Frame gen OFF", e["description"])
+        self.assertIn("https://bench.test/leaderboard.html?group_key=", e["url"])
+        names = [f["name"] for f in e["fields"]]
+        self.assertIn("🥇 RX 9070 XT", names)
+        values = " ".join(f["value"] for f in e["fields"])
+        self.assertIn("212.4", values); self.assertIn("127.4", values)
+        self.assertIn("Arc B580 (9 of 20 runs)", values)
         self.assertTrue(any("group_key=c2%7Ck" in c[1] for c in self.site.calls if c[1].startswith("/api/v1/leaderboard")))
         bot.lb_dirty = {"group_key": "c2|k"}
         self.assertFalse(await bot.flush_leaderboard())                       # debounced: < 60 s
@@ -503,6 +513,17 @@ class SiteBridgeTests(Base):
         n = len(self.rest.posts("ch-share-results"))
         await bot.poll_site_once()
         self.assertEqual(len(self.rest.posts("ch-share-results")), n)         # dedupe by event id
+
+    async def test_leaderboard_edits_existing_embed_message(self):
+        bot = await self.site_bot()
+        self.rest.msgs["ch-leaderboard"] = [{"id": "LB1", "content": "", "embeds": [{"title": "Medusa Bench Leaderboard"}]}]
+        bot.lb_dirty = {"group_key": "c2|k"}
+        bot.lb_last = -1e9
+        self.assertTrue(await bot.flush_leaderboard())
+        self.assertFalse(self.rest.posts("ch-leaderboard"))                    # no duplicate post
+        patch = [c for c in self.rest.calls if c[0] == "PATCH" and c[1] == "/channels/ch-leaderboard/messages/LB1"]
+        self.assertTrue(patch and patch[-1][2]["embeds"][0]["title"] == "Medusa Bench Leaderboard")
+        self.assertEqual(patch[-1][2]["content"], "")
 
     async def test_first_start_skips_history_and_survives_errors(self):
         bot = await self.site_bot()
@@ -553,7 +574,7 @@ class SiteBridgeTests(Base):
     async def test_site_commands(self):
         await self.site_bot()
         lb = await self.say("!mb leaderboard v02 rtx 4070 series-x fg off")
-        self.assertIn("RX 9070 XT", lb); self.assertIn("not enough data (n/20)".lower(), lb.lower())
+        self.assertIn("RX 9070 XT", lb); self.assertIn("not enough runs yet: arc b580 (9 of 20 runs)", lb.lower())
         self.assertIn("https://bench.test/leaderboard.html?group_key=", lb)
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse([c[1] for c in self.site.calls if c[1].startswith("/api/v1/leaderboard")][-1]).query))
         self.assertEqual((q["pack_id"], q["preset"], q["frame_gen"], q["gpu"]), ("v02", "series-x", "0", "rtx 4070"))

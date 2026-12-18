@@ -673,6 +673,17 @@ share_channel = "share-results"
 inbox_dir = "results_inbox"
 inbox_poll_seconds = 15
 
+# ---------------------------------------------------------------- release announcements (bot)
+# A rich announcement in `channel` for every newly published GitHub release (title, notes, Download /
+# SHA-256 / Verify fields). Posted through the channel's incoming webhook named `webhook_name` when it
+# exists (the message then shows as "MedusaBench Releases"), otherwise as the bot itself.
+[releases]
+enabled = true
+channel = "releases"
+repo = "Medusa-Bench/medusa-bench"
+webhook_name = "MedusaBench Releases"
+poll_seconds = 300
+
 # ---------------------------------------------------------------- forum automation (bot)
 [forums.bug_reports]
 channel = "bug-reports"

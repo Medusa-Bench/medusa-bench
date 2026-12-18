@@ -422,6 +422,66 @@ def _iso_ts(s):
         return None
 
 
+RELEASES_REPO = "Medusa-Bench/medusa-bench"
+
+
+def _fmt_mb(size):
+    n = _num(size)
+    return f"{n / 1048576:.1f} MB" if n else ""
+
+
+def release_embed(rel, repo=RELEASES_REPO):
+    """GitHub release JSON -> the rich #releases embed (title, notes, Download / SHA-256 / Verify fields)."""
+    tag = str(rel.get("tag_name") or "")
+    title = str(rel.get("name") or f"Medusa Bench {tag.lstrip('v')}").strip()
+    raw_body = (rel.get("body") or "").replace("\r\n", "\n").replace("\r", "\n")
+    body = re.sub(r"(?ms)^#{1,4}\s*SHA-?256\b.*\Z", "", raw_body)                                   # hash section -> field
+    body = re.sub(r"(?ms)^```[a-z]*\n(?:(?!```).)*Get-FileHash(?:(?!```).)*\n```[ \t]*\n?", "", body)  # verify snippet -> field
+    body = re.sub(r"(?m)^SHA-?256\b.*\n?", "", body)
+    lines = body.split("\n")
+    if lines and re.match(r"^#{1,2}\s+", lines[0]) and any(x and x in lines[0] for x in (title, tag, "Medusa Bench")):
+        lines = lines[1:]                                                                             # the title is the embed title
+    out = []
+    for ln in lines:
+        h = re.match(r"^#{1,4}\s+(.*\S)\s*$", ln)
+        out.append(f"**{h.group(1)}**" if h else ("• " + ln[2:] if ln.startswith("- ") else ln))
+    body = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    if rel.get("prerelease"):
+        body = ("**Pre-release build.**\n\n" + body).strip()
+    if len(body) > 3900:
+        body = body[:3900].rsplit("\n", 1)[0].rstrip() + "\n…"
+    assets = rel.get("assets") or []
+    zip_a = next((a for a in assets if str(a.get("name", "")).lower().endswith(".zip")), None)
+    sums_a = next((a for a in assets if str(a.get("name", "")).upper() == "SHA256SUMS"), None)
+    sha = ""
+    if zip_a and str(zip_a.get("digest") or "").startswith("sha256:"):
+        sha = zip_a["digest"].split(":", 1)[1]
+    if not sha:
+        m = re.search(r"\b([0-9a-f]{64})\b", raw_body.lower())
+        sha = m.group(1) if m else ""
+    fields = []
+    if zip_a:
+        size = _fmt_mb(zip_a.get("size"))
+        fields.append({"name": "Download", "inline": False,
+                       "value": f"[{zip_a['name']}]({zip_a.get('browser_download_url') or ''})" + (f" · {size}" if size else "")})
+    if sha:
+        fields.append({"name": "SHA-256", "value": f"`{sha}`", "inline": False})
+    if zip_a and sums_a:
+        fields.append({"name": "Verify", "inline": False,
+                       "value": f"[SHA256SUMS]({sums_a.get('browser_download_url') or ''}) · `Get-FileHash .\\{zip_a['name']} -Algorithm SHA256`"})
+    return {"title": title, "description": body,
+            "url": rel.get("html_url") or f"https://github.com/{repo}/releases/tag/{tag}",
+            "color": EMBED_COLOR, "footer": {"text": f"Medusa Bench · github.com/{repo}"}, "fields": fields}
+
+
+def fetch_releases(repo=RELEASES_REPO, opener=urllib.request.urlopen):
+    """Published releases from the GitHub API, newest first."""
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases?per_page=10",
+                                 headers={"User-Agent": UA, "Accept": "application/vnd.github+json"})
+    with opener(req, timeout=20) as r:
+        return json.loads(r.read())
+
+
 class Medusa:
     def __init__(self, cfg, guild, rest, sleep=asyncio.sleep, state_file=None, now=time.time, site=None):
         self.cfg, self.guild, self.rest, self.sleep, self.now = cfg, str(guild), rest, sleep, now
@@ -434,7 +494,7 @@ class Medusa:
         self.event_failures = {}    # event id -> failed attempts (skip after 5)
         self.flag_last = {}         # user id -> time of last !mb flag
         self.state = {"tickets": {}, "results": [], "watch": {}, "seen_threads": [],
-                      "events_since": None, "seen_events": [], "announcements": {}}
+                      "events_since": None, "seen_events": [], "announcements": {}, "announced_releases": []}
         if self.state_file and self.state_file.exists():
             try:
                 raw = json.loads(self.state_file.read_text(encoding="utf-8"))
@@ -464,6 +524,9 @@ class Medusa:
         self.ready_done = False
         self.opts = cfg.get("bot", {})
         self.results_cfg = cfg.get("results", {})
+        self.releases_cfg = cfg.get("releases") or {}
+        self.releases_ch = None      # #releases channel id (release announcements)
+        self.rel_webhook = None      # cached {"id", "token"} of the #releases incoming webhook (None = not looked up, {} = none)
         self.gate_drift = False      # rules_gate = false in config, but the server still hides member categories
         self.counter_last = {}       # counter channel id -> time of the last rename attempt
         self.site_runs = None        # runs_valid from the last /api/v1/stats read (None = unknown, use local count)
@@ -697,6 +760,8 @@ class Medusa:
         # results channels
         self.leaderboard_ch = need_channel(self.results_cfg.get("leaderboard_channel", "leaderboard"), "the #leaderboard message")
         self.share_ch = need_channel(self.results_cfg.get("share_channel", "share-results"), "result posts")
+        # releases: rich announcement for every new GitHub release (posted through the #releases webhook when there is one)
+        self.releases_ch = cid(self.releases_cfg.get("channel", "releases")) if self.releases_cfg.get("enabled", True) else None
         base_dir = self.state_file.parent if self.state_file else Path.cwd()
         self.inbox_dir = base_dir / self.results_cfg.get("inbox_dir", "results_inbox")
         try:
@@ -1927,6 +1992,97 @@ class Medusa:
         except Exception as e:
             log.warning("leaderboard update failed: %s", e)
 
+    # ---------------------------------------------------------------- release announcements
+    async def release_webhook(self):
+        """The #releases incoming webhook ({id, token}) when the channel has one, else None."""
+        if self.rel_webhook is not None:
+            return self.rel_webhook or None
+        self.rel_webhook = {}
+        if not self.releases_ch:
+            return None
+        name = self.releases_cfg.get("webhook_name", "MedusaBench Releases")
+        try:
+            hooks = await self.call("GET", f"/channels/{self.releases_ch}/webhooks") or []
+        except Exception as e:
+            log.warning("could not list webhooks in #releases: %s", e)
+            return None
+        for h in hooks:
+            if isinstance(h, dict) and str(h.get("name", "")) == name and h.get("id") and h.get("token"):
+                self.rel_webhook = {"id": h["id"], "token": h["token"]}
+                break
+        return self.rel_webhook or None
+
+    def webhook_execute(self, wh, payload):
+        """POST through a channel webhook without bot auth: the message shows as the webhook's name and avatar."""
+        r = urllib.request.Request(f"{self.rest.base}/webhooks/{wh['id']}/{wh['token']}?wait=true",
+                                   data=json.dumps(payload).encode(), method="POST")
+        r.add_header("Content-Type", "application/json")
+        r.add_header("User-Agent", UA)
+        with urllib.request.urlopen(r, timeout=30) as resp:
+            raw = resp.read()
+            return json.loads(raw) if raw else {}
+
+    async def post_release(self, rel):
+        """Announce one GitHub release in #releases. True when it was posted."""
+        if not self.releases_ch:
+            return False
+        embed = release_embed(rel, self.releases_cfg.get("repo", RELEASES_REPO))
+        wh = await self.release_webhook()
+        if wh:
+            try:
+                await asyncio.to_thread(self.webhook_execute, wh, {"embeds": [embed]})
+            except Exception as e:
+                log.warning("releases webhook failed (%s), posting as the bot", e)
+                self.rel_webhook = {}          # do not retry the webhook this session
+            else:
+                log.info("release %s announced in #releases (webhook)", rel.get("tag_name"))
+                return True
+        try:
+            await self.call("POST", f"/channels/{self.releases_ch}/messages", {"embeds": [embed]})
+        except Exception as e:
+            log.warning("could not post release %s: %s", rel.get("tag_name"), e)
+            return False
+        log.info("release %s announced in #releases", rel.get("tag_name"))
+        return True
+
+    async def release_check(self):
+        """Post every published GitHub release that has not been announced yet (oldest first). Returns the count posted."""
+        if not self.releases_ch:
+            return 0
+        rels = await asyncio.to_thread(fetch_releases, self.releases_cfg.get("repo", RELEASES_REPO))
+        rels = [r for r in (rels or []) if isinstance(r, dict) and not r.get("draft") and r.get("tag_name")]
+        seen = self.state["announced_releases"]
+        if not seen:
+            # first check: remember the existing releases and announce only the newest one
+            for r in rels[1:]:
+                seen.append(r["tag_name"])
+            self.save()
+            rels = rels[:1]
+        else:
+            rels = [r for r in rels if r["tag_name"] not in seen]
+        posted = 0
+        for r in reversed(rels):                 # oldest first
+            if not await self.post_release(r):
+                break
+            seen.append(r["tag_name"])
+            self.state["announced_releases"] = seen[-100:]
+            seen = self.state["announced_releases"]
+            self.save()
+            posted += 1
+        return posted
+
+    async def release_loop(self):
+        """Check GitHub for new releases every [releases] poll_seconds (default 300). Never raises."""
+        interval = max(60, int(self.releases_cfg.get("poll_seconds", 300)))
+        delay = 0
+        while True:
+            await self.sleep(delay)
+            delay = interval
+            try:
+                await self.release_check()
+            except Exception as e:
+                log.warning("release check failed: %s", e)
+
     async def site_loop(self):
         """Poll the site's event feed every [site] poll_seconds (backoff up to 10 min on errors). Never raises."""
         interval = max(5, int(self.site_cfg.get("poll_seconds", 30)))
@@ -2319,7 +2475,8 @@ async def amain(args):
     events = Dispatcher(bot.on_dispatch, value=bot.event_value, wanted=lambda t: t in Medusa.HANDLED)
     gw = Gateway(gw_url, token, events.submit, real_connect)
     tasks = [asyncio.ensure_future(bot.stats_loop()), asyncio.ensure_future(bot.sweep_loop()),
-             asyncio.ensure_future(bot.inbox_loop()), asyncio.ensure_future(bot.site_loop())]
+             asyncio.ensure_future(bot.inbox_loop()), asyncio.ensure_future(bot.site_loop()),
+             asyncio.ensure_future(bot.release_loop())]
     try:
         code = await gw.run()
     finally:

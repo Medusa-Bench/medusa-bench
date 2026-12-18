@@ -1005,7 +1005,7 @@ pub fn combine(parts: &[&Card]) -> Result<Combined, String> {
             }
         };
         if a.quick != b.quick {
-            note("Standard and Extended parts were mixed");
+            note("shortened and full-length parts were mixed");
         }
         if a.preset != b.preset {
             note("different settings presets were used");

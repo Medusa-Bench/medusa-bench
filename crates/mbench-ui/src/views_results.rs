@@ -102,7 +102,7 @@ pub(super) fn combine_reports(reports: &[&Report]) -> Combined {
     for pair in reports.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         if a.quick != b.quick {
-            note("Standard and Extended parts were mixed");
+            note("shortened and full-length parts were mixed");
         }
         if (a.preset.clone(), a.preset_text.clone()) != (b.preset.clone(), b.preset_text.clone()) {
             note("different settings presets were used");

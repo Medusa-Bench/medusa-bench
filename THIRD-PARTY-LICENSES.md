@@ -12,8 +12,8 @@ Not legal advice. The licence texts of the projects below are the authority, not
 
 ## 1. Tools bundled in the release zip
 
-The release zip's `bundle\` folder holds three pinned files, each checked against its exact size and
-SHA-256 (see `DEPENDENCIES.md`). Their licence texts are in the zip's `licenses\` folder, unchanged
+The release zip's `app\bundle\` folder holds three pinned files, each checked against its exact size and
+SHA-256 (see `DEPENDENCIES.md`). Their licence texts are in the zip's `app\licenses\` folder, unchanged
 from upstream. `tools\release\make-release.ps1` refuses to build a zip without them.
 
 ### ViceHook 0.6.0 (`bundle\ViceHook.dll`): MIT, with CC BY 4.0 data and MinHook (BSD-2-Clause)

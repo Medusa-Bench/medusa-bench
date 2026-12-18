@@ -82,8 +82,9 @@ pub const HASH_MAX_S: u64 = 60;
 /// How often the foreground owner is checked while a window is open (E6: the
 /// host polls no faster than 1 Hz).
 const FOCUS_POLL_MS: f64 = 1000.0;
-/// Our own programs: never a target.
-const OWN_EXES: [&str; 4] = ["mbench.exe", "mbench-launcher.exe", "mbench-sleeper.exe", "mbench-fetch.exe"];
+/// Our own programs: never a target (lower case). The release ships the launcher as
+/// `MedusaBench.exe` (0.1.1 one-program layout); a build folder has `mbench-launcher.exe`.
+const OWN_EXES: [&str; 5] = ["mbench.exe", "mbench-launcher.exe", "medusabench.exe", "mbench-sleeper.exe", "mbench-fetch.exe"];
 
 /// Stable codes: refusals (nothing measured, nothing written), run results,
 /// and per-window exclusions. Each has one plain sentence in [`sentence`].
@@ -1685,6 +1686,7 @@ mod tests {
             ("system pid", Box::new(|_| {}), Args { pid: 4, ..args(3, 20) }, codes::PID_REFUSED),
             ("own pid", Box::new(|_| {}), Args { pid: OWN, ..args(3, 20) }, codes::PID_REFUSED),
             ("launcher", img(r"D:\Apps\mbench-launcher.exe"), args(3, 20), codes::PID_REFUSED),
+            ("release launcher", img(r"D:\Apps\MedusaBench\MedusaBench.exe"), args(3, 20), codes::PID_REFUSED),
             ("sleeper", img(r"D:\Apps\MBENCH-SLEEPER.EXE"), args(3, 20), codes::PID_REFUSED),
             ("presentmon", img(r"D:\Apps\PresentMon-2.6.1-x64.exe"), args(3, 20), codes::PID_REFUSED),
             ("inside our install", img(r"E:\Tools\Medusa Bench\tools\helper.exe"), args(3, 20), codes::PID_REFUSED),

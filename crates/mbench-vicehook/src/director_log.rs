@@ -16,7 +16,7 @@
 //! <t> ARMED records=<u> scenes=<u> probe=<0|1>
 //! <t> SCENE <scene> <STEP>          (OL1: RESET right after GATE, after a clean seated scene or first in a sliced part)
 //! <t> READBACK <scene> <clock|coords|weather> <0|1>
-//! <t> WINDOW <scene> game_ms=<u> qpc_ms=<u> [qpc0_ms=<u15>]
+//! <t> WINDOW <scene> game_ms=<u> qpc_ms=<u> [qpc0_ms=<u15> [clamp_ms=<u>]]
 //! <t> SELF <scene> steps=<u> total_us=<u> max_us=<u> hist=<u>,<u>,<u>,<u>,<u>,<u>,<u>,<u>
 //! <t> MOTION <scene> ticks=<u> frames=<u> readbacks=<u> dev_max_dm=<u> off_ms=<u> exhausted=<0|1>
 //! <t> DENSITY <scene> ticks=<u> frames=<u> missed=<u>
@@ -154,6 +154,15 @@
 //! is the C Director's from S4a on (bits `DRIVE_SEAT`, `DRIVE_VEHICLE`,
 //! `DRIVE_WANTED`, `DRIVE_DEATH`).
 //!
+//! 0.1.1 (`COUNTER_DISAGREE`): `WINDOW` may end in `clamp_ms` (only after
+//! `qpc0_ms`): the window's long-frame excess, the sum over its fiber-step
+//! gaps of the part beyond [`FRAME_CAP_US`] (`director/director.h`). A value
+//! over [`CLAMP_MAX_MS`] or over the window's `qpc_ms` refuses the log. The
+//! timer check ([`counter_check`]) uses it only when the window's `MOTION` /
+//! `DENSITY` lines show one step per frame (ticks == frames > 0): then the
+//! sum is the time the capped game timer could not count. A log without
+//! `clamp_ms` keeps the old check.
+//!
 //! R21 S4b/S6 (SECST-7). `ROUTE <s> <k> <code>` is the result of route
 //! candidate `k` (0..=7) of the seated spawn scene: after its `SEAT`, before
 //! its `TEARDOWN` result, at most once per candidate, inside or outside a
@@ -248,6 +257,40 @@ pub const LOST_MS: u64 = 600_000;
 /// FIX-8: the longest `STALL` inside a measure window (`LB_LOST_WINDOW_MS`).
 pub const LOST_WINDOW_MS: u64 = 10_000;
 
+/// 0.1.1 (`director/director.h` `LB_FRAME_CAP_US`): the game timer advances
+/// at most about 1/15 s per frame; a step gap beyond this many us adds its
+/// excess to the window's `clamp_ms`.
+pub const FRAME_CAP_US: u64 = 66_667;
+/// 0.1.1 (`LB_CLAMP_MAX_MS`): `clamp_ms` saturates here; a larger value is
+/// refused (log fault).
+pub const CLAMP_MAX_MS: u64 = 600_000;
+
+/// 0.1.1: the window timer check, `(counter_disagree, long_frames)`. The old
+/// rule: the game timer and QPC differ by more than `max(100 ms, 2%)` of the
+/// window's QPC time. `clamp_ms` (`Some` only when exact: one fiber step per
+/// frame) is the time the capped game timer could not count; when the old
+/// rule fires and the game timer is within the same limit of `qpc_ms -
+/// clamp_ms`, the long frames explain the gap: kept, `long_frames`. A timer
+/// ahead of QPC is never explained (the clamp only lowers the reference).
+pub fn counter_check(game_ms: u64, qpc_ms: u64, clamp_ms: Option<u64>) -> (bool, bool) {
+    let tol = (qpc_ms / 50).max(100);
+    let old = game_ms.abs_diff(qpc_ms) > tol;
+    match clamp_ms {
+        Some(c) if old => {
+            let explained = game_ms.abs_diff(qpc_ms.saturating_sub(c)) <= tol;
+            (!explained, explained)
+        }
+        _ => (old, false),
+    }
+}
+
+/// 0.1.1: the scene's `MOTION`/`DENSITY` lines all show one fiber step per
+/// frame (ticks == frames > 0), and there is at least one.
+fn one_step_per_frame(f: &DirectorFacts, scene: u32) -> bool {
+    let lines: Vec<(u64, u64)> = f.motion.iter().filter(|m| m.scene == scene).map(|m| (m.ticks, m.frames)).chain(f.density.iter().filter(|d| d.scene == scene).map(|d| (d.ticks, d.frames))).collect();
+    !lines.is_empty() && lines.iter().all(|&(t, fr)| fr > 0 && t == fr)
+}
+
 /// Self-timing histogram bucket upper bounds in µs (the last is open).
 pub const HIST_BOUNDS_US: [u64; 7] = [10, 20, 50, 100, 200, 500, 1000];
 
@@ -290,12 +333,20 @@ pub struct Window {
     pub game_ms: u64,
     pub qpc_ms: u64,
     /// `COUNTER_DISAGREE`: the game timer and QPC differ by more than
-    /// `max(100 ms, 2%)` over the window.
+    /// `max(100 ms, 2%)` over the window, not explained by its long frames
+    /// ([`counter_check`]).
     pub counter_disagree: bool,
     /// V1-8 (SECMO-13): the absolute QPC ms of `MEASURE_OPEN` (raw log only:
     /// uptime is a weak fingerprint, so it is never serialised).
     #[serde(skip)]
     pub qpc0_ms: Option<u64>,
+    /// 0.1.1: the window's long-frame excess (`None`: an older Director).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clamp_ms: Option<u64>,
+    /// 0.1.1: the old timer rule fired but the long frames explain the gap
+    /// (the window counts; run code `LONG_FRAMES`, a note).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub long_frames: bool,
 }
 
 /// V1-8 MO-1b: one `MOTION` line (counts only, no pose).
@@ -779,20 +830,25 @@ fn line(f: &mut DirectorFacts, win: &mut Option<u32>, l: &str) -> Option<()> {
             f.readbacks += 1;
             f.readbacks_ok += u32::from(ok);
         }
-        ("WINDOW", [s, g, q, rest @ ..]) if rest.len() <= 1 => {
+        ("WINDOW", [s, g, q, rest @ ..]) if rest.len() <= 2 => {
             let scene = scene(s)?;
             if f.skipped & (1u64 << scene) != 0 {
                 return None;
             }
             let (game_ms, qpc_ms) = (num(kv(g, "game_ms")?)?, num(kv(q, "qpc_ms")?)?);
-            // V1-8 (SECMO-13): the optional absolute QPC ms (<= 15 digits).
-            let qpc0_ms = match rest {
-                [z] => Some(num15(kv(z, "qpc0_ms")?)?),
-                _ => None,
+            // V1-8 (SECMO-13): the optional absolute QPC ms (<= 15 digits);
+            // 0.1.1: then the optional clamp_ms, never over its caps.
+            let (qpc0_ms, clamp_ms) = match rest {
+                [z] => (Some(num15(kv(z, "qpc0_ms")?)?), None),
+                [z, c] => (Some(num15(kv(z, "qpc0_ms")?)?), Some(num(kv(c, "clamp_ms")?)?)),
+                _ => (None, None),
             };
-            let tol = (qpc_ms / 50).max(100);
+            if clamp_ms.is_some_and(|c| c > CLAMP_MAX_MS || c > qpc_ms) {
+                return None;
+            }
             f.windowed |= 1u64 << scene;
-            f.windows.push(Window { scene, game_ms, qpc_ms, counter_disagree: game_ms.abs_diff(qpc_ms) > tol, qpc0_ms });
+            // The timer check runs after the whole log (its MOTION/DENSITY lines follow).
+            f.windows.push(Window { scene, game_ms, qpc_ms, counter_disagree: false, qpc0_ms, clamp_ms, long_frames: false });
         }
         // V1-8 MO-1b: once per window of a path scene, after its WINDOW,
         // before its teardown, never inside a window; fields in this order.
@@ -1072,6 +1128,11 @@ pub fn parse(b: &[u8]) -> Result<DirectorFacts, LogStatus> {
         line(&mut f, &mut win, l).ok_or(LogStatus::ForeignLine)?;
     }
     flush(&mut f, None).ok_or(LogStatus::ForeignLine)?;
+    // 0.1.1: the timer check of every window, with its clamp only when exact.
+    let verdicts: Vec<(bool, bool)> = f.windows.iter().map(|w| counter_check(w.game_ms, w.qpc_ms, w.clamp_ms.filter(|_| one_step_per_frame(&f, w.scene)))).collect();
+    for (w, (dis, long)) in f.windows.iter_mut().zip(verdicts) {
+        (w.counter_disagree, w.long_frames) = (dis, long);
+    }
     Ok(f)
 }
 
@@ -1328,6 +1389,10 @@ pub fn analyze(director: Result<Vec<u8>, LogStatus>, hook: Result<Vec<String>, F
         }
         if f.windows.iter().any(|w| w.counter_disagree) {
             codes.push("COUNTER_DISAGREE");
+        }
+        // 0.1.1: a window kept because its long frames explain the timer gap (a note).
+        if f.windows.iter().any(|w| w.long_frames) {
+            codes.push("LONG_FRAMES");
         }
         // FIX2: the budget is per window; an over-budget SELF excludes its
         // own window only (a SELF of a scene without a window is a run code).
@@ -2230,5 +2295,98 @@ mod tests {
             assert!(is_metric_warning(c) && METRIC_WARNINGS.contains(&c), "{c}");
         }
         assert!(!is_metric_warning("CLOCK_DRIFT") && !is_metric_warning("CROWD_HIGH "));
+    }
+
+    /// 0.1.1: `ok_log` with its WINDOW line replaced by `window` (the part
+    /// after `WINDOW 0 `) and, when given, one `DENSITY 0` line after it.
+    fn clamp_log(window: &str, density: Option<(u64, u64)>) -> String {
+        let mut w = format!("40061 WINDOW 0 {window}");
+        if let Some((t, f)) = density {
+            w.push_str(&format!("\n40062 DENSITY 0 ticks={t} frames={f} missed={}", f.saturating_sub(t)));
+        }
+        ok_log().replace("40061 WINDOW 0 game_ms=40000 qpc_ms=40001", &w)
+    }
+
+    /// 0.1.1: the real run's long-frame window (game timer 2210 ms behind over
+    /// 60018 ms, six frames of about 435 ms, 2103 steps = 2103 frames).
+    const REAL: &str = "game_ms=57808 qpc_ms=60018 qpc0_ms=30660039";
+
+    #[test]
+    fn clamp_explains_long_frames_and_keeps_the_window() {
+        let a = analyze_ok(&clamp_log(&format!("{REAL} clamp_ms=2209"), Some((2103, 2103))));
+        let w = &a.director.as_ref().unwrap().windows[0];
+        assert!(a.valid() && !a.codes.contains(&"COUNTER_DISAGREE") && a.codes.contains(&"LONG_FRAMES") && a.window_exclusions.is_empty(), "{a:?}");
+        assert!(!w.counter_disagree && w.long_frames && w.clamp_ms == Some(2209), "{w:?}");
+        let j = serde_json::to_string(&a).unwrap();
+        assert!(j.contains("\"clamp_ms\":2209") && j.contains("\"long_frames\":true") && !j.contains("qpc0"), "{j}");
+        // The same window from an older Director (no clamp_ms): the old rule, unchanged.
+        for old in [REAL.to_string(), "game_ms=57808 qpc_ms=60018".to_string()] {
+            let a = analyze_ok(&clamp_log(&old, Some((2103, 2103))));
+            let w = &a.director.as_ref().unwrap().windows[0];
+            assert!(a.codes.contains(&"COUNTER_DISAGREE") && !a.codes.contains(&"LONG_FRAMES") && w.counter_disagree && w.clamp_ms.is_none(), "{a:?}");
+            let j = serde_json::to_string(&a).unwrap();
+            assert!(!j.contains("clamp_ms") && !j.contains("long_frames"), "an old log serialises as before: {j}");
+        }
+    }
+
+    #[test]
+    fn clamp_does_not_hide_a_wrong_timer() {
+        let dis = |window: &str, d: Option<(u64, u64)>| {
+            let a = analyze_ok(&clamp_log(window, d));
+            (a.codes.contains(&"COUNTER_DISAGREE"), a.codes.contains(&"LONG_FRAMES"))
+        };
+        // Not explained: the clamp covers 500 of the 2210 ms.
+        assert_eq!(dis(&format!("{REAL} clamp_ms=500"), Some((2103, 2103))), (true, false));
+        // A timer slow on short frames (no long frame): still flagged.
+        assert_eq!(dis(&format!("{REAL} clamp_ms=0"), Some((2103, 2103))), (true, false));
+        // A timer fast on short frames: flagged with or without long frames (the clamp never raises the reference).
+        assert_eq!(dis("game_ms=61300 qpc_ms=60018 qpc0_ms=1 clamp_ms=0", Some((2103, 2103))), (true, false));
+        assert_eq!(dis("game_ms=61300 qpc_ms=60018 qpc0_ms=1 clamp_ms=2209", Some((2103, 2103))), (true, false));
+        // Within the limit of QPC itself the window is kept as before: the clamp only explains a
+        // gap the old rule flags, it never adds a flag (a runtime whose timer is not capped stays as it was).
+        assert_eq!(dis("game_ms=59100 qpc_ms=60018 qpc0_ms=1 clamp_ms=2209", Some((2103, 2103))), (false, false));
+        // A clamp larger than the gap: the game timer then runs ahead of qpc - clamp by over the limit.
+        assert_eq!(dis(&format!("{REAL} clamp_ms=3500"), Some((2103, 2103))), (true, false));
+        // Agreeing timers stay quiet with any honest clamp.
+        assert_eq!(dis("game_ms=60018 qpc_ms=60018 qpc0_ms=1 clamp_ms=900", Some((2103, 2103))), (false, false));
+        // Not exact (a step spans several frames, or no MOTION/DENSITY line): the clamp is not used.
+        assert_eq!(dis(&format!("{REAL} clamp_ms=2209"), Some((2000, 2103))), (true, false));
+        assert_eq!(dis(&format!("{REAL} clamp_ms=2209"), Some((0, 0))), (true, false));
+        assert_eq!(dis(&format!("{REAL} clamp_ms=2209"), None), (true, false));
+    }
+
+    #[test]
+    fn clamp_counter_check_limits() {
+        // 60018 ms: the limit is 1200 ms (2%), at the line not flagged.
+        assert_eq!(counter_check(58818, 60018, None), (false, false));
+        assert_eq!(counter_check(58817, 60018, None), (true, false));
+        assert_eq!(counter_check(58817, 60018, Some(1)), (false, true));
+        // Explained iff |clamp - 2210| <= 1200.
+        assert_eq!(counter_check(57808, 60018, Some(3410)), (false, true));
+        assert_eq!(counter_check(57808, 60018, Some(3411)), (true, false));
+        assert_eq!(counter_check(57808, 60018, Some(1010)), (false, true));
+        assert_eq!(counter_check(57808, 60018, Some(1009)), (true, false));
+        assert_eq!(counter_check(61219, 60018, Some(60018)), (true, false), "ahead of QPC is never explained");
+        // Short windows keep the 100 ms floor; a clamp over the QPC span (refused by the parser) cannot wrap.
+        assert_eq!(counter_check(4800, 5000, Some(100)), (false, true));
+        assert_eq!(counter_check(0, 5000, Some(u64::MAX)), (false, true));
+    }
+
+    #[test]
+    fn clamp_malformed_values_refuse_the_log() {
+        let bad = |window: &str| parse(clamp_log(window, Some((2103, 2103))).as_bytes());
+        for c in ["-1", "+5", "1e3", "01", "inf", "nan", "NaN", "", "2209.0", "12345678901", "60019"] {
+            assert_eq!(bad(&format!("{REAL} clamp_ms={c}")), Err(LogStatus::ForeignLine), "clamp_ms={c}");
+        }
+        assert_eq!(bad("game_ms=57808 qpc_ms=60018 clamp_ms=2209"), Err(LogStatus::ForeignLine), "clamp_ms without qpc0_ms");
+        assert_eq!(bad("game_ms=57808 qpc_ms=60018 clamp_ms=2209 qpc0_ms=1"), Err(LogStatus::ForeignLine), "out of order");
+        assert_eq!(bad(&format!("{REAL} clamp_ms=1 clamp_ms=1")), Err(LogStatus::ForeignLine), "twice");
+        assert_eq!(bad(&format!("{REAL} clamp=1")), Err(LogStatus::ForeignLine), "another key");
+        // The caps: at most the window's QPC span and at most CLAMP_MAX_MS.
+        assert!(bad(&format!("{REAL} clamp_ms=60018")).is_ok());
+        assert!(bad("game_ms=700000 qpc_ms=700000 qpc0_ms=1 clamp_ms=600000").is_ok());
+        assert_eq!(bad("game_ms=700000 qpc_ms=700000 qpc0_ms=1 clamp_ms=600001"), Err(LogStatus::ForeignLine), "over CLAMP_MAX_MS");
+        let a = analyze(Ok(clamp_log(&format!("{REAL} clamp_ms=60019"), Some((2103, 2103))).into_bytes()), Ok(vec![]), HostFacts { marker_held: true });
+        assert!(!a.valid() && a.invalid.contains(&"DIRECTOR_LOG_REFUSED"), "{a:?}");
     }
 }

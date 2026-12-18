@@ -25,16 +25,33 @@ pub const ONE_LAUNCH_PROBE: &str = "vs-full";
 /// The environment variable `mbench` reads the PresentMon path from.
 pub const PRESENTMON_ENV: &str = "MBENCH_PRESENTMON";
 
-/// One entry of the picker.
+/// One pack the launcher knows: a part of an offered choice, or an old pack kept only to name
+/// old runs in History.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pack {
     V02,
-    /// Part 2 of the Full benchmark (driving in traffic); never a picker entry.
+    /// Driving in traffic (Standard and Extended); never a picker entry.
     V02Drive,
-    /// Part 3 of the Full benchmark (the fast highway drive); never a picker entry.
+    /// The fast highway drive (Extended); never a picker entry.
     V02DriveFast,
-    /// Part 4 of the Full benchmark (close explosions); never a picker entry.
+    /// The city drive (Extended); never a picker entry.
+    V02DriveCity,
+    /// The explosions part of Standard and Extended and the Explosions only card (`v02-explosions`).
     V02Fx,
+    /// The explosions pack of 0.1.0 (`v02-combat`): a History name only, never started.
+    V02Combat,
+    /// Night: the flights part.
+    V02NightFlight,
+    /// Night: the highway drive part.
+    V02NightHighway,
+    /// Night: the city drive part.
+    V02NightCity,
+    /// Night: the explosions part (`v02-fx-combat-cam`).
+    V02NightFx,
+    /// City skyline: the day part.
+    V02SkyDay,
+    /// City skyline: the night part.
+    V02SkyNight,
     V01Full,
     V01Quick,
     MotionPan,
@@ -45,14 +62,33 @@ pub enum Pack {
 
 pub const ALL: [Pack; 7] = [Pack::V02, Pack::V01Full, Pack::V01Quick, Pack::MotionPan, Pack::MotionDolly, Pack::MotionFlight, Pack::Explosions];
 
-/// The launcher's offered tests: the v0.2 benchmark and Explosions only (the
-/// current explosions pack, `v02-combat`). The legacy v0.1, v0.1 explosions and
-/// motion packs stay in the tables below only to name old runs in History; the
-/// launcher never starts them (see [`Pack::launchable`]).
+/// The launcher's test cards: the v0.2 benchmark (Standard, Extended, Night or City skyline,
+/// see [`Choice`]) and Explosions only (`v02-explosions`). The legacy v0.1, v0.1 explosions,
+/// motion and 0.1.0 explosions (`v02-combat`) packs stay in the tables below only to name old
+/// runs in History; the launcher never starts them (see [`Pack::launchable`]).
 pub const OFFERED: [Pack; 2] = [Pack::V02, Pack::V02Fx];
 
-/// Every pack the launcher can run, picker entries and session parts (history names, scene tables).
-pub const EVERY: [Pack; 10] = [Pack::V02, Pack::V02Drive, Pack::V02DriveFast, Pack::V02Fx, Pack::V01Full, Pack::V01Quick, Pack::MotionPan, Pack::MotionDolly, Pack::MotionFlight, Pack::Explosions];
+/// Every pack the launcher knows, picker entries and session parts (history names, scene tables).
+pub const EVERY: [Pack; 18] = [
+    Pack::V02,
+    Pack::V02Drive,
+    Pack::V02DriveFast,
+    Pack::V02DriveCity,
+    Pack::V02Fx,
+    Pack::V02Combat,
+    Pack::V02NightFlight,
+    Pack::V02NightHighway,
+    Pack::V02NightCity,
+    Pack::V02NightFx,
+    Pack::V02SkyDay,
+    Pack::V02SkyNight,
+    Pack::V01Full,
+    Pack::V01Quick,
+    Pack::MotionPan,
+    Pack::MotionDolly,
+    Pack::MotionFlight,
+    Pack::Explosions,
+];
 
 impl Pack {
     /// The picker text.
@@ -61,7 +97,15 @@ impl Pack {
             Pack::V02 => "Full benchmark v0.2",
             Pack::V02Drive => "Full benchmark v0.2: driving",
             Pack::V02DriveFast => "Full benchmark v0.2: fast highway drive",
+            Pack::V02DriveCity => "Full benchmark v0.2: city drive",
             Pack::V02Fx => "Full benchmark v0.2: explosions",
+            Pack::V02Combat => "Full benchmark v0.2: explosions (older pack)",
+            Pack::V02NightFlight => "Night benchmark: flights",
+            Pack::V02NightHighway => "Night benchmark: highway drive",
+            Pack::V02NightCity => "Night benchmark: city drive",
+            Pack::V02NightFx => "Night benchmark: explosions",
+            Pack::V02SkyDay => "City skyline: day",
+            Pack::V02SkyNight => "City skyline: night",
             Pack::V01Full => "v0.1 Full",
             Pack::V01Quick => "v0.1 Quick (scenes 1, 3, 4)",
             Pack::MotionPan => "Motion test: pan",
@@ -77,7 +121,15 @@ impl Pack {
             Pack::V02 => "Flights",
             Pack::V02Drive => "Driving",
             Pack::V02DriveFast => "Fast drive",
+            Pack::V02DriveCity => "City drive",
             Pack::V02Fx => "Explosions",
+            Pack::V02Combat => "Explosions (older pack)",
+            Pack::V02NightFlight => "Night flights",
+            Pack::V02NightHighway => "Night highway drive",
+            Pack::V02NightCity => "Night city drive",
+            Pack::V02NightFx => "Night explosions",
+            Pack::V02SkyDay => "Skyline day",
+            Pack::V02SkyNight => "Skyline night",
             Pack::V01Full => "v0.1 Full",
             Pack::V01Quick => "v0.1 Quick",
             Pack::MotionPan => "Motion pan",
@@ -90,107 +142,100 @@ impl Pack {
     /// The pack folder below the repo root, as path parts.
     pub fn dir_parts(self) -> &'static [&'static str] {
         match self {
-            Pack::V02 => &["packs", "v02"],
-            Pack::V02Drive => &["packs", "v02-drive"],
-            Pack::V02DriveFast => &["packs", "v02-drive-fast"],
-            Pack::V02Fx => &["packs", "v02-combat"],
             Pack::V01Full => &["packs", "v01"],
             Pack::V01Quick => &["packs", "v01-quick"],
             Pack::MotionPan => &["packs", "test", "motion-pan"],
             Pack::MotionDolly => &["packs", "test", "motion-dolly"],
             Pack::MotionFlight => &["packs", "test", "motion-flight"],
             Pack::Explosions => &["packs", "v01-fx"],
+            Pack::V02 => &["packs", "v02"],
+            Pack::V02Drive => &["packs", "v02-drive"],
+            Pack::V02DriveFast => &["packs", "v02-drive-fast"],
+            Pack::V02DriveCity => &["packs", "v02-drive-city"],
+            Pack::V02Fx => &["packs", "v02-explosions"],
+            Pack::V02Combat => &["packs", "v02-combat"],
+            Pack::V02NightFlight => &["packs", "v02-night-flight"],
+            Pack::V02NightHighway => &["packs", "v02-night-highway-drive"],
+            Pack::V02NightCity => &["packs", "v02-night-city-drive"],
+            Pack::V02NightFx => &["packs", "v02-fx-combat-cam"],
+            Pack::V02SkyDay => &["packs", "v02-sky-day-core"],
+            Pack::V02SkyNight => &["packs", "v02-sky-night-core"],
         }
     }
 
     /// The pack id `pack-run.json` records (the folder name).
     pub fn pack_id(self) -> &'static str {
         match self {
-            Pack::V02 => "v02",
-            Pack::V02Drive => "v02-drive",
-            Pack::V02DriveFast => "v02-drive-fast",
-            Pack::V02Fx => "v02-combat",
             Pack::V01Full => "v01",
             Pack::V01Quick => "v01-quick",
             Pack::MotionPan => "motion-pan",
             Pack::MotionDolly => "motion-dolly",
             Pack::MotionFlight => "motion-flight",
             Pack::Explosions => "v01-fx",
+            p => p.dir_parts()[1],
         }
     }
 
     /// The approved probe step passed as `--probe`.
     pub fn probe(self) -> &'static str {
         match self {
-            Pack::V02 | Pack::V01Full | Pack::V01Quick => "v01",
+            Pack::V02 | Pack::V02NightFlight | Pack::V02SkyDay | Pack::V02SkyNight | Pack::V01Full | Pack::V01Quick => "v01",
             Pack::Explosions => "vs-fx",
-            // G1-G3: the combat scene (gunfire, burning cars, the walk, a crowd).
-            Pack::V02Fx => "vs-combat",
-            Pack::V02Drive | Pack::V02DriveFast => "vs-drive",
+            // G1-G3: the combat scenes (gunfire, burning cars, explosions).
+            Pack::V02Fx | Pack::V02Combat | Pack::V02NightFx => "vs-combat",
+            Pack::V02Drive | Pack::V02DriveFast | Pack::V02DriveCity | Pack::V02NightHighway | Pack::V02NightCity => "vs-drive",
             Pack::MotionPan | Pack::MotionDolly | Pack::MotionFlight => "vs-motion",
         }
     }
 
-    /// `--max-wall-minutes`: the launch's wall time cap.
+    /// `--max-wall-minutes`: the launch's wall time cap (the longest recorded v0.2 launch,
+    /// the flights with the game start, took about 12 minutes).
     pub fn max_wall_minutes(self) -> u32 {
         match self {
-            Pack::V02 | Pack::V02Drive | Pack::V02DriveFast | Pack::V02Fx => 30,
             Pack::V01Full => 60,
             Pack::V01Quick => 30,
             Pack::MotionPan | Pack::MotionDolly | Pack::MotionFlight => 20,
             Pack::Explosions => 40,
+            _ => 30,
         }
     }
 
-    /// Passes `--fx` (only the Explosions pack).
+    /// Passes `--fx` (the explosions packs).
     pub fn is_fx(self) -> bool {
-        matches!(self, Pack::Explosions | Pack::V02Fx)
+        matches!(self, Pack::Explosions | Pack::V02Fx | Pack::V02Combat | Pack::V02NightFx)
     }
 
-    /// Passes `--spawn` (the driving part: one sedan is spawned).
+    /// Passes `--spawn` (the drives spawn one sedan; the explosions packs spawn the cars).
     pub fn is_spawn(self) -> bool {
-        matches!(self, Pack::V02Drive | Pack::V02DriveFast | Pack::V02Fx)
+        self.is_drive() || matches!(self, Pack::V02Fx | Pack::V02Combat | Pack::V02NightFx)
     }
 
-    /// The parts one press of Start runs, in order, as one session. The Full
-    /// benchmark is the moving set: flights, then driving in traffic, then
-    /// (unless skipped) close explosions. Every other entry is one part.
-    /// Packs cannot mix spawn and fx in one plan, hence the chain.
-    pub fn parts(self, explosions: bool) -> Vec<Pack> {
-        self.parts_q(explosions, false)
-    }
-
-    /// [`Pack::parts`] with Quick mode: one drive only (the city and fast-highway drives are left out).
-    pub fn parts_q(self, explosions: bool, quick: bool) -> Vec<Pack> {
-        match self {
-            Pack::V02 if quick && explosions => vec![Pack::V02, Pack::V02Drive, Pack::V02Fx],
-            Pack::V02 if quick => vec![Pack::V02, Pack::V02Drive],
-            Pack::V02 if explosions => vec![Pack::V02, Pack::V02Drive, Pack::V02DriveFast, Pack::V02Fx],
-            Pack::V02 => vec![Pack::V02, Pack::V02Drive, Pack::V02DriveFast],
-            p => vec![p],
-        }
-    }
-
-    /// Rough share of a chained session's wall time (minutes: game start,
-    /// then each scene), used only to spread the overall progress bar.
+    /// Rough share of a chained session's wall time (minutes of the recorded launches, game
+    /// start included), used only to spread the overall progress bar.
     pub fn weight(self) -> u32 {
         match self {
-            // v0.3: per-scene settle (10..45 s moving, 5..20 s spin); drive and fx are one scene each.
-            Pack::V02 => 9,
-            Pack::V02Drive | Pack::V02DriveFast | Pack::V02Fx => 4,
+            Pack::V02 => 11,
+            Pack::V02SkyDay | Pack::V02SkyNight => 9,
+            Pack::V02NightFlight => 7,
+            Pack::V02Fx | Pack::V02Combat | Pack::V02NightFx => 5,
+            p if p.is_drive() => 4,
             _ => 1,
         }
     }
 
     /// Scene names for the overlay, from this table only (SECUI-7): the child
-    /// never names a scene. Index 0 is scene 1. Beyond the table the overlay
-    /// shows no name.
+    /// never names a scene. Index 0 is scene 1, in the pack's `order`. Beyond
+    /// the table the overlay shows no name.
     pub fn scene_names(self) -> &'static [&'static str] {
         match self {
             Pack::V02 => &["sanity-spin", "flight-hwy", "flight-city-entry", "flight-low-square"],
-            Pack::V02Drive => &["drive"],
+            Pack::V02Drive | Pack::V02NightHighway => &["drive"],
             Pack::V02DriveFast => &["drive-highway-fast"],
-            Pack::V02Fx => &["combat"],
+            Pack::V02DriveCity | Pack::V02NightCity => &["drive-city"],
+            Pack::V02Fx | Pack::V02Combat | Pack::V02NightFx => &["combat"],
+            Pack::V02NightFlight => &["sanity-spin", "flight-hwy", "flight-city-entry"],
+            Pack::V02SkyDay => &["sanity-spin", "city-pan-1", "city-pan-3", "city-telephoto"],
+            Pack::V02SkyNight => &["sanity-spin", "night-pan-1", "night-pan-3", "night-city-telephoto"],
             Pack::V01Full => &["vista-static", "vista-spin", "town-dolly", "road-flight", "city-traffic", "city-heavy", "vista-static"],
             Pack::V01Quick => &["vista-static", "town-dolly", "road-flight", "vista-static"],
             Pack::MotionPan => &["pan"],
@@ -203,9 +248,11 @@ impl Pack {
     /// What the test does, in plain words (no path, no scene story).
     pub fn plain(self) -> &'static str {
         match self {
-            Pack::V02 => "One quick check that the game renders, then everything moving: fast flights through busy areas, driving in traffic and close explosions. The score you can share and compare. About 16 to 20 minutes.",
+            Pack::V02 => "One quick check that the game renders, then everything moving: fast flights through busy areas, driving in traffic and explosions. The score you can share and compare. About 13 to 15 minutes.",
             Pack::V01Full => "Every scene, in order. Gives the score you can share and compare. About 25 minutes.",
-            Pack::V02Drive | Pack::V02DriveFast | Pack::V02Fx => "Part of the Full benchmark.",
+            Pack::V02Drive | Pack::V02DriveFast | Pack::V02DriveCity | Pack::V02Fx | Pack::V02Combat => "Part of the Full benchmark.",
+            Pack::V02NightFlight | Pack::V02NightHighway | Pack::V02NightCity | Pack::V02NightFx => "Part of the Night benchmark.",
+            Pack::V02SkyDay | Pack::V02SkyNight => "Part of the City skyline benchmark.",
             Pack::V01Quick => "Three scenes. A fast check after a driver or settings change. About 10 minutes.",
             Pack::MotionPan => "Turns the camera on the spot and checks how smooth motion looks. About 5 minutes.",
             Pack::MotionDolly => "Moves the camera along a street and checks smoothness while travelling. About 5 minutes.",
@@ -225,21 +272,126 @@ impl Pack {
 
     /// OL1: a drive part (it owns the plan's one seated-vehicle scene).
     pub fn is_drive(self) -> bool {
-        matches!(self, Pack::V02Drive | Pack::V02DriveFast)
+        matches!(self, Pack::V02Drive | Pack::V02DriveFast | Pack::V02DriveCity | Pack::V02NightHighway | Pack::V02NightCity)
     }
 
-    /// uiwire item 2: a pack the launcher may start. Only the current v0.2
-    /// packs; the legacy v0.1, v0.1 explosions (`v01-fx`) and motion packs are
-    /// History names only, and every launch argument builder refuses them.
+    /// uiwire item 2: a pack the launcher may start: the parts of the offered choices. The
+    /// legacy v0.1, v0.1 explosions (`v01-fx`), motion and 0.1.0 explosions (`v02-combat`)
+    /// packs are History names only, and every launch argument builder refuses them.
     pub fn launchable(self) -> bool {
-        matches!(self, Pack::V02 | Pack::V02Drive | Pack::V02DriveFast | Pack::V02Fx)
+        matches!(
+            self,
+            Pack::V02
+                | Pack::V02Drive
+                | Pack::V02DriveFast
+                | Pack::V02DriveCity
+                | Pack::V02Fx
+                | Pack::V02NightFlight
+                | Pack::V02NightHighway
+                | Pack::V02NightCity
+                | Pack::V02NightFx
+                | Pack::V02SkyDay
+                | Pack::V02SkyNight
+        )
+    }
+}
+
+/// What one press of Start runs: the picker's choices, in the picker's order. Standard,
+/// Extended, Night and City skyline are the v0.2 benchmark card; Explosions only is its own card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Standard,
+    Extended,
+    Night,
+    Skyline,
+    ExplosionsOnly,
+}
+
+/// Every choice, in the picker's order (Standard is the default).
+pub const CHOICES: [Choice; 5] = [Choice::Standard, Choice::Extended, Choice::Night, Choice::Skyline, Choice::ExplosionsOnly];
+/// The choices of the v0.2 benchmark card, in the order of its selector.
+pub const BENCH_CHOICES: [Choice; 4] = [Choice::Standard, Choice::Extended, Choice::Night, Choice::Skyline];
+
+impl Choice {
+    /// The selector text.
+    pub fn name(self) -> &'static str {
+        match self {
+            Choice::Standard => "Standard",
+            Choice::Extended => "Extended",
+            Choice::Night => "Night",
+            Choice::Skyline => "City skyline",
+            Choice::ExplosionsOnly => "Explosions only",
+        }
+    }
+
+    /// The test name on the card, the Running view and Results.
+    pub fn title(self) -> &'static str {
+        match self {
+            Choice::Standard => "Standard benchmark",
+            Choice::Extended => "Extended benchmark",
+            Choice::Night => "Night benchmark",
+            Choice::Skyline => "City skyline",
+            Choice::ExplosionsOnly => "Explosions only",
+        }
+    }
+
+    /// Whether the Include Explosions box adds a part to this choice.
+    pub fn has_explosions_part(self) -> bool {
+        !matches!(self, Choice::Skyline)
+    }
+
+    /// The parts one press of Start runs, in order, as one session (one launch
+    /// when [`one_launch`] allows it, else one launch per part). The explosions
+    /// part comes last and only when `explosions` (the opt-in box) is ticked.
+    pub fn parts(self, explosions: bool) -> Vec<Pack> {
+        let (mut v, fx) = match self {
+            Choice::Standard => (vec![Pack::V02, Pack::V02Drive], Some(Pack::V02Fx)),
+            Choice::Extended => (vec![Pack::V02, Pack::V02Drive, Pack::V02DriveFast, Pack::V02DriveCity], Some(Pack::V02Fx)),
+            Choice::Night => (vec![Pack::V02NightFlight, Pack::V02NightHighway, Pack::V02NightCity], Some(Pack::V02NightFx)),
+            Choice::Skyline => (vec![Pack::V02SkyDay, Pack::V02SkyNight], None),
+            Choice::ExplosionsOnly => return vec![Pack::V02Fx],
+        };
+        if let (true, Some(f)) = (explosions, fx) {
+            v.push(f);
+        }
+        v
+    }
+
+    /// What the choice runs, in plain words (no path, no scene story).
+    pub fn about(self, explosions: bool) -> &'static str {
+        match (self, explosions) {
+            (Choice::Standard, true) => "Flights, driving and explosions in one game launch. The score you can share and compare.",
+            (Choice::Standard, false) => "Flights and driving in one game launch. The score you can share and compare.",
+            (Choice::Extended, true) => "Every flight, three drives and explosions, one game launch per part. The score you can share and compare.",
+            (Choice::Extended, false) => "Every flight and three drives, one game launch per part. The score you can share and compare.",
+            (Choice::Night, true) => "Flights, two drives and explosions, all at night, one game launch per part. Compares with other Night runs.",
+            (Choice::Night, false) => "Flights and two drives, all at night, one game launch per part. Compares with other Night runs.",
+            (Choice::Skyline, _) => "Slow camera moves over the city, by day and by night, one game launch each. Compares with other City skyline runs.",
+            (Choice::ExplosionsOnly, _) => "Explosions, gunfire and burning cars in one scene. Opt-in, and some builds crash in it.",
+        }
+    }
+
+    /// An honest wall-time estimate (the recorded launches of each part, game start included).
+    pub fn duration(self, explosions: bool) -> &'static str {
+        match (self, explosions) {
+            (Choice::Standard, true) => "About 15 minutes",
+            (Choice::Standard, false) => "About 13 minutes",
+            (Choice::Extended, true) => "About 30 minutes",
+            (Choice::Extended, false) => "About 25 minutes",
+            (Choice::Night, true) => "About 22 minutes",
+            (Choice::Night, false) => "About 16 minutes",
+            (Choice::Skyline, _) => "About 20 minutes",
+            (Choice::ExplosionsOnly, _) => "About 5 minutes",
+        }
     }
 }
 
 /// OL1: whether these parts of the Full benchmark can run in ONE game launch
 /// (`--session ... --probe vs-full`): two or more parts, all of the Full
 /// benchmark, flights first if present, at most one drive, the explosions part
-/// last if present. Otherwise the launcher starts one launch per part.
+/// last if present. Otherwise the launcher starts one launch per part. Of the
+/// offered choices only Standard qualifies (Extended has three drives; Night and
+/// City skyline run one launch per part, exactly as their packs were recorded).
 pub fn one_launch(parts: &[Pack]) -> bool {
     let full = |p: &Pack| matches!(p, Pack::V02 | Pack::V02Drive | Pack::V02DriveFast | Pack::V02Fx);
     MBENCH_HAS_ONE_LAUNCH
@@ -366,9 +518,11 @@ pub fn overlay_args(overlay: bool) -> Vec<OsString> {
     }
 }
 
-/// Quick mode: `--quick` for the parts of the Full benchmark (the other packs are never shortened).
+/// Quick mode: `--quick` for a launchable pack. Since 0.1.1 the launcher passes it only for
+/// the unmeasured shader warm-up launch; every scored part runs in full (`--quick` stays a
+/// command-line option of `mbench pack run`).
 pub fn quick_args(quick: bool, pack: Pack) -> Vec<OsString> {
-    if quick && matches!(pack, Pack::V02 | Pack::V02Drive | Pack::V02DriveFast | Pack::V02Fx) {
+    if quick && pack.launchable() {
         vec!["--quick".into()]
     } else {
         Vec::new()
@@ -515,11 +669,34 @@ pub fn presentmon_env(config: &mbench_detect::config::Config, presentmon: bool) 
     (presentmon && MBENCH_HAS_PRESENTMON).then(|| config.presentmon.to_string_lossy().into_owned())
 }
 
-/// The `mbench.exe` to spawn for `repo_root`: the file beside this exe, else
-/// the one in the checkout `repo_root` names. Fixed; no override.
-pub fn mbench_exe_for(repo_root: &Path) -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("mbench.exe")));
-    beside.into_iter().chain([repo_root.join("target").join("release").join("mbench.exe")]).find(|p| mbench_detect::fsread::is_plain_file(p))
+/// The `mbench.exe` this launcher starts, from its own app root
+/// ([`mbench_sweep::paths::try_app_root`], the same resolution as the launcher's
+/// `repo_root`) by [`mbench_exe_in`]. Fixed; no override.
+pub fn mbench_exe_for() -> Option<PathBuf> {
+    mbench_exe_in(mbench_sweep::paths::try_app_root().as_ref())
+}
+
+/// The runner for an app root, by fixed names only and only inside the
+/// program's own folder:
+/// - [`RootShape::App`](mbench_sweep::paths::RootShape::App): `<launcher dir>\app\mbench.exe`
+///   (it wins over a stale `mbench.exe` beside the launcher);
+/// - [`RootShape::Own`](mbench_sweep::paths::RootShape::Own): `mbench.exe` in the launcher's own
+///   folder (the flat 0.1.0 layout);
+/// - [`RootShape::Checkout`](mbench_sweep::paths::RootShape::Checkout): `mbench.exe` beside the
+///   launcher in `target\release` or `target\debug`, else the checkout's
+///   `target\release\mbench.exe`. This is the only shape that allows `target\release`.
+///
+/// No root (the app files are missing): no runner path at all. Every candidate
+/// must be a plain file (no link or reparse point). No PATH, working directory,
+/// parent folder, registry or environment lookup.
+pub fn mbench_exe_in(root: Option<&mbench_sweep::paths::AppRoot>) -> Option<PathBuf> {
+    use mbench_sweep::paths::RootShape;
+    let r = root?;
+    let cands: Vec<PathBuf> = match r.shape() {
+        RootShape::App | RootShape::Own => vec![r.root().join("mbench.exe")],
+        RootShape::Checkout => vec![r.exe_dir().join("mbench.exe"), r.root().join("target").join("release").join("mbench.exe")],
+    };
+    cands.into_iter().find(|p| mbench_detect::fsread::is_plain_file(p))
 }
 
 #[cfg(test)]
@@ -533,14 +710,30 @@ mod tests {
     }
 
     #[test]
-    fn full_benchmark_chains_flights_driving_and_optional_explosions() {
-        assert_eq!(Pack::V02.parts(true), [Pack::V02, Pack::V02Drive, Pack::V02DriveFast, Pack::V02Fx]);
-        assert_eq!(Pack::V02.parts(false), [Pack::V02, Pack::V02Drive, Pack::V02DriveFast]);
-        assert_eq!(Pack::V01Quick.parts(true), [Pack::V01Quick]);
-        assert_eq!(Pack::V02.parts_q(false, true), [Pack::V02, Pack::V02Drive]);
-        assert_eq!(Pack::V02.parts_q(true, true), [Pack::V02, Pack::V02Drive, Pack::V02Fx]);
-        assert_eq!(s(quick_args(true, Pack::V02Drive)), ["--quick"]);
-        assert!(quick_args(true, Pack::V01Full).is_empty() && quick_args(false, Pack::V02).is_empty());
+    fn choices_chain_their_parts_with_the_explosions_part_last_and_optional() {
+        use Pack::*;
+        assert_eq!(Choice::Standard.parts(true), [V02, V02Drive, V02Fx]);
+        assert_eq!(Choice::Standard.parts(false), [V02, V02Drive]);
+        assert_eq!(Choice::Extended.parts(true), [V02, V02Drive, V02DriveFast, V02DriveCity, V02Fx]);
+        assert_eq!(Choice::Extended.parts(false), [V02, V02Drive, V02DriveFast, V02DriveCity]);
+        assert_eq!(Choice::Night.parts(true), [V02NightFlight, V02NightHighway, V02NightCity, V02NightFx]);
+        assert_eq!(Choice::Night.parts(false), [V02NightFlight, V02NightHighway, V02NightCity]);
+        assert_eq!(Choice::Skyline.parts(true), [V02SkyDay, V02SkyNight], "no explosions part");
+        assert_eq!(Choice::Skyline.parts(false), [V02SkyDay, V02SkyNight]);
+        assert_eq!(Choice::ExplosionsOnly.parts(false), [V02Fx]);
+        assert_eq!(CHOICES.map(|c| c.name()), ["Standard", "Extended", "Night", "City skyline", "Explosions only"]);
+        for c in CHOICES {
+            for fx in [false, true] {
+                let parts = c.parts(fx);
+                assert!(parts.iter().all(|p| p.launchable() && p.supported()), "{c:?}");
+                // Only the last part may carry the plan's fx scene.
+                assert!(parts.iter().rev().skip(1).all(|p| !p.is_fx()), "{c:?}");
+                assert!(c.duration(fx).starts_with("About ") && c.about(fx).is_ascii() && !c.about(fx).contains('/'));
+            }
+        }
+        // `--quick` only for a launchable pack (the warm-up); never for a History-only pack.
+        assert_eq!(s(quick_args(true, Pack::V02NightFlight)), ["--quick"]);
+        assert!(quick_args(true, Pack::V01Full).is_empty() && quick_args(true, Pack::V02Combat).is_empty() && quick_args(false, Pack::V02).is_empty());
         let repo = Path::new(r"C:\r");
         let s = |p: Pack| argv(p, repo, false, true).unwrap().iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         let (d, f, v) = (s(Pack::V02Drive), s(Pack::V02Fx), s(Pack::V02));
@@ -548,35 +741,43 @@ mod tests {
         assert!(f.contains(&"--fx".to_string()) && f.contains(&"--spawn".to_string()) && f.contains(&"vs-combat".to_string()));
         assert!(!v.contains(&"--spawn".to_string()) && !v.contains(&"--fx".to_string()));
         assert_eq!(argv(Pack::V02Fx, repo, false, false), Err(ArgsErr::FxNotOptedIn));
+        assert_eq!(argv(Pack::V02NightFx, repo, false, false), Err(ArgsErr::FxNotOptedIn));
     }
 
     use super::*;
 
-    /// OL1: the Quick Full benchmark (flights, drive, combat) and flights + drive run in one
-    /// launch; the long Full run (two drives) falls back to one launch per part.
+    /// OL1: Standard (flights, drive and the explosions part, or flights and drive) runs in one
+    /// launch, never shortened; Extended (three drives), Night and City skyline fall back to one
+    /// launch per part.
     #[test]
-    fn ol1_full_benchmark_one_launch_when_the_parts_chain() {
-        assert!(one_launch(&Pack::V02.parts_q(true, true)));
-        assert!(one_launch(&Pack::V02.parts_q(false, true)));
-        assert!(!one_launch(&Pack::V02.parts_q(true, false)), "two drives: separate launches");
-        assert!(!one_launch(&Pack::V02.parts_q(false, false)));
+    fn ol1_standard_is_one_launch_and_the_other_choices_chain() {
+        assert!(one_launch(&Choice::Standard.parts(true)));
+        assert!(one_launch(&Choice::Standard.parts(false)));
+        for c in [Choice::Extended, Choice::Night, Choice::Skyline, Choice::ExplosionsOnly] {
+            for fx in [false, true] {
+                assert!(!one_launch(&c.parts(fx)), "{c:?} fx={fx}");
+            }
+        }
         assert!(!one_launch(&[Pack::V02]) && !one_launch(&[Pack::V01Quick, Pack::V02Drive]));
         assert!(!one_launch(&[Pack::V02, Pack::V02Fx, Pack::V02Drive]), "explosions last");
         assert!(!one_launch(&[Pack::V02Drive, Pack::V02]), "flights first");
         assert!(!one_launch(&[Pack::V02, Pack::V02]));
+        assert!(!one_launch(&[Pack::V02, Pack::V02Drive, Pack::V02Combat]), "never the 0.1.0 explosions pack");
         let repo = Path::new(r"C:\r");
-        let v = s(argv_session(&Pack::V02.parts_q(true, true), repo, true, true, Setup::default()).unwrap().unwrap());
+        let v = s(argv_session(&Choice::Standard.parts(true), repo, true, true, Setup::default()).unwrap().unwrap());
         let head: Vec<String> = [
-            "pack", "run", "--session", r"C:\r\packs\v02", r"C:\r\packs\v02-drive", r"C:\r\packs\v02-combat", "--probe", "vs-full", "--max-launches", "1", "--max-wall-minutes", "90", "--presentmon", "--fx", "--spawn",
+            "pack", "run", "--session", r"C:\r\packs\v02", r"C:\r\packs\v02-drive", r"C:\r\packs\v02-explosions", "--probe", "vs-full", "--max-launches", "1", "--max-wall-minutes", "90", "--presentmon", "--fx", "--spawn",
         ]
         .map(String::from)
         .to_vec();
         assert_eq!(v[..head.len()], head[..]);
-        let nofx = s(argv_session(&Pack::V02.parts_q(false, true), repo, false, false, Setup::default()).unwrap().unwrap());
+        assert!(!v.contains(&"--quick".to_string()));
+        let nofx = s(argv_session(&Choice::Standard.parts(false), repo, false, false, Setup::default()).unwrap().unwrap());
         assert!(nofx.contains(&"--spawn".to_string()) && !nofx.contains(&"--fx".to_string()) && nofx.contains(&"vs-full".to_string()));
-        assert_eq!(argv_session(&Pack::V02.parts_q(true, true), repo, false, false, Setup::default()), Some(Err(ArgsErr::FxNotOptedIn)));
-        assert_eq!(argv_session(&Pack::V02.parts_q(true, false), repo, false, true, Setup::default()), None);
-        assert_eq!(s(quick_args(true, Pack::V02)), ["--quick"]);
+        assert_eq!(argv_session(&Choice::Standard.parts(true), repo, false, false, Setup::default()), Some(Err(ArgsErr::FxNotOptedIn)));
+        assert_eq!(argv_session(&Choice::Extended.parts(true), repo, false, true, Setup::default()), None);
+        assert_eq!(argv_session(&Choice::Night.parts(true), repo, false, true, Setup::default()), None);
+        assert_eq!(argv_session(&Choice::Skyline.parts(false), repo, false, true, Setup::default()), None);
     }
 
     /// OL1: the part (and its own scene number) of a scene of the one launch.
@@ -630,8 +831,15 @@ mod tests {
                         Pack::V02 => (r"C:\r\packs\v02", "v01", "30"),
                         Pack::V02Drive => (r"C:\r\packs\v02-drive", "vs-drive", "30"),
                         Pack::V02DriveFast => (r"C:\r\packs\v02-drive-fast", "vs-drive", "30"),
-                        Pack::V02Fx => (r"C:\r\packs\v02-combat", "vs-combat", "30"),
-                        Pack::V01Full | Pack::V01Quick | Pack::MotionPan | Pack::MotionDolly | Pack::MotionFlight | Pack::Explosions => unreachable!("legacy"),
+                        Pack::V02DriveCity => (r"C:\r\packs\v02-drive-city", "vs-drive", "30"),
+                        Pack::V02Fx => (r"C:\r\packs\v02-explosions", "vs-combat", "30"),
+                        Pack::V02NightFlight => (r"C:\r\packs\v02-night-flight", "v01", "30"),
+                        Pack::V02NightHighway => (r"C:\r\packs\v02-night-highway-drive", "vs-drive", "30"),
+                        Pack::V02NightCity => (r"C:\r\packs\v02-night-city-drive", "vs-drive", "30"),
+                        Pack::V02NightFx => (r"C:\r\packs\v02-fx-combat-cam", "vs-combat", "30"),
+                        Pack::V02SkyDay => (r"C:\r\packs\v02-sky-day-core", "v01", "30"),
+                        Pack::V02SkyNight => (r"C:\r\packs\v02-sky-night-core", "v01", "30"),
+                        Pack::V02Combat | Pack::V01Full | Pack::V01Quick | Pack::MotionPan | Pack::MotionDolly | Pack::MotionFlight | Pack::Explosions => unreachable!("legacy"),
                     };
                     let mut want = expect(dir, probe, wall);
                     if pm {
@@ -663,7 +871,7 @@ mod tests {
     fn recover_is_the_tools_own_verb_and_card_text_is_plain() {
         assert_eq!(s(recover_argv()), ["recover"]);
         assert_eq!(s(stop_argv()), ["pack", "stop"]);
-        for p in ALL {
+        for p in EVERY {
             let t = p.plain();
             assert!(t.is_ascii() && !t.contains('\\') && !t.contains('/'), "{t}");
         }
@@ -723,15 +931,83 @@ mod tests {
         assert_eq!(offered_with(true, all), vec![Pack::V02, Pack::V02Fx]);
         // Legacy v0.1, v0.1 explosions and motion packs stay out of the picker even when present,
         // and no launch argument builder accepts them (uiwire item 2).
-        for old in [Pack::V01Full, Pack::V01Quick, Pack::MotionPan, Pack::MotionDolly, Pack::MotionFlight, Pack::Explosions] {
+        for old in [Pack::V02Combat, Pack::V01Full, Pack::V01Quick, Pack::MotionPan, Pack::MotionDolly, Pack::MotionFlight, Pack::Explosions] {
             assert!(offered_with(true, |p| p == old).is_empty(), "{old:?}");
             assert!(!old.launchable() && argv_setup(old, Path::new(r"C:\r"), true, true, Setup::default()) == Err(ArgsErr::Legacy), "{old:?}");
             assert!(argv_session(&[Pack::V02, old], Path::new(r"C:\r"), true, true, Setup::default()).is_none(), "{old:?}");
         }
         assert_eq!(offered_with(true, |p| p == Pack::V02Fx), vec![Pack::V02Fx]);
         assert_eq!(offered_with(false, |p| p == Pack::V02Fx), Vec::new());
-        assert_eq!(Pack::V02Fx.dir_parts(), &["packs", "v02-combat"]);
+        assert_eq!(Pack::V02Fx.dir_parts(), &["packs", "v02-explosions"]);
         assert!(offered_with(true, |_| false).is_empty());
+    }
+
+    /// The repo's `packs` folder and its ship list (`packs/ship-list.txt`, read by
+    /// `tools/release/make-release.ps1`).
+    fn packs_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("packs")
+    }
+
+    fn ship_list() -> Vec<String> {
+        let t = std::fs::read_to_string(packs_root().join("ship-list.txt")).expect("packs/ship-list.txt");
+        t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect()
+    }
+
+    fn pack_toml(p: Pack) -> String {
+        std::fs::read_to_string(p.dir(&packs_root().join("..")).join("pack.toml")).unwrap_or_default()
+    }
+
+    /// Item I: the release zip ships exactly the packs the launcher can start (plus the pack
+    /// data licence); every listed entry exists; nothing is listed twice.
+    #[test]
+    fn ship_list_is_exactly_the_launchable_packs_and_every_entry_exists() {
+        let list = ship_list();
+        let mut seen = std::collections::BTreeSet::new();
+        for e in &list {
+            assert!(seen.insert(e.clone()), "listed twice: {e}");
+            assert!(!e.contains(['/', '\\', ' ']) && e != "." && e != "..", "one plain name per line: {e:?}");
+            let path = packs_root().join(e);
+            assert!(path.is_dir() || path.is_file(), "listed entry missing: {e}");
+            if path.is_dir() {
+                assert!(path.join("pack.toml").is_file() && path.join("anchors.toml").is_file() && path.join("license").is_file(), "not a pack folder: {e}");
+                assert!(EVERY.iter().any(|p| p.launchable() && p.pack_id() == e), "listed pack the launcher cannot start: {e}");
+            }
+        }
+        assert!(list.iter().any(|e| e == "LICENSE"), "the pack data licence ships");
+        for p in EVERY.into_iter().filter(|p| p.launchable()) {
+            assert_eq!(p.dir_parts().len(), 2, "{p:?}");
+            assert!(list.iter().any(|e| e == p.pack_id()), "launchable pack not shipped: {p:?}");
+        }
+        for c in CHOICES {
+            for fx in [false, true] {
+                assert!(c.parts(fx).iter().all(|p| list.iter().any(|e| e == p.pack_id())), "{c:?}");
+            }
+        }
+    }
+
+    /// Item G: each launchable pack's id is its folder name, the overlay scene table is the
+    /// pack's `order`, and the launcher's probe step and `--fx`/`--spawn` follow the pack: an
+    /// fx opt-in pack runs under vs-combat with both flags, a pack with a drive route under
+    /// vs-drive with `--spawn`, every other pack under v01 with neither.
+    #[test]
+    fn launchable_packs_match_their_pack_files() {
+        for p in EVERY.into_iter().filter(|p| p.launchable()) {
+            let t = pack_toml(p);
+            assert!(t.contains(&format!("id = \"{}\"\n", p.pack_id())), "{p:?}: pack id");
+            let order_line = t.lines().find(|l| l.starts_with("order")).unwrap_or_else(|| panic!("{p:?}: order"));
+            let order: Vec<&str> = order_line.split('"').skip(1).step_by(2).collect();
+            assert_eq!(order, p.scene_names(), "{p:?}: scene table");
+            let fx = t.lines().any(|l| l.trim() == "fx_opt_in = true");
+            let drive = t.lines().any(|l| l.starts_with("route = "));
+            let (probe, is_fx, is_spawn) = if fx {
+                ("vs-combat", true, true)
+            } else if drive {
+                ("vs-drive", false, true)
+            } else {
+                ("v01", false, false)
+            };
+            assert_eq!((p.probe(), p.is_fx(), p.is_spawn(), p.is_drive()), (probe, is_fx, is_spawn, drive), "{p:?}");
+        }
     }
 
     #[test]
@@ -739,5 +1015,116 @@ mod tests {
         assert_eq!(scene_name(Pack::MotionPan, 1), "pan");
         assert_eq!(scene_name(Pack::MotionPan, 2), "");
         assert_eq!(scene_name(Pack::V01Full, 0), "");
+    }
+
+    /// 0.1.1 one-program layout: the runner comes only from the launcher's own app root plus
+    /// fixed names; `app\mbench.exe` wins over a stale flat one; the old layouts still work;
+    /// `target\release\mbench.exe` only for a checkout root (I-1).
+    #[test]
+    fn runner_lookup_app_flat_checkout_and_refusals() {
+        use mbench_sweep::paths::resolve_app_root;
+        use mbench_testkit as tk;
+        let t = tk::temp();
+        let exe = |d: &Path| d.join("mbench.exe");
+        let files = |d: &Path| {
+            tk::mkdir(d, "packs");
+            tk::put(d, "tools/run-test.ps1", b"# test");
+        };
+        let runner = |d: &Path| mbench_exe_in(resolve_app_root(d).as_ref());
+        // One-program layout.
+        let top = t.path().join("MedusaBench");
+        tk::put(&top, "MedusaBench.exe", b"MZ");
+        tk::put(&top, "app/mbench.exe", b"MZ");
+        let root = top.join("app");
+        files(&root);
+        assert_eq!(runner(&top), Some(exe(&root)));
+        // A stale 0.1.0 runner beside the launcher does not win.
+        tk::put(&top, "mbench.exe", b"MZ old");
+        assert_eq!(runner(&top), Some(exe(&root)));
+        // Flat layout (no app folder).
+        let flat = t.path().join("Flat");
+        files(&flat);
+        tk::put(&flat, "mbench.exe", b"MZ");
+        assert_eq!(runner(&flat), Some(exe(&flat)));
+        // Flat files but no runner beside them: nothing (never target\release of a non-checkout).
+        let flat2 = t.path().join("Flat2");
+        files(&flat2);
+        tk::put(&flat2, "target/release/mbench.exe", b"MZ planted");
+        assert_eq!(runner(&flat2), None);
+        // Developer layout: the launcher in target\release or target\debug of a checkout.
+        let repo = t.path().join("Repo");
+        files(&repo);
+        tk::put(&repo, "Cargo.toml", b"[workspace]\nmembers = []\n");
+        let rel = repo.join("target").join("release");
+        let dbg = repo.join("target").join("debug");
+        tk::put(&rel, "mbench.exe", b"MZ");
+        tk::mkdir(&repo, "target/debug");
+        assert_eq!(runner(&rel), Some(exe(&rel)));
+        assert_eq!(runner(&dbg), Some(exe(&rel)), "the checkout's release runner");
+        tk::put(&dbg, "mbench.exe", b"MZ");
+        assert_eq!(runner(&dbg), Some(exe(&dbg)), "the runner beside the launcher first");
+        // The same checkout without the workspace marker: no root, no runner.
+        tk::rmfile(&repo.join("Cargo.toml"));
+        assert_eq!(runner(&rel), None);
+        assert_eq!(runner(&dbg), None);
+        // `app` is a file: not the one-program layout; the flat files beside it are used.
+        let file_app = t.path().join("FileApp");
+        tk::put(&file_app, "app", b"x");
+        files(&file_app);
+        tk::put(&file_app, "mbench.exe", b"MZ");
+        assert_eq!(runner(&file_app), Some(exe(&file_app)));
+        // `app\mbench.exe` is a folder: refused, nothing else there.
+        let dir_exe = t.path().join("DirExe");
+        tk::mkdir(&dir_exe, "app/mbench.exe");
+        assert_eq!(runner(&dir_exe), None);
+        // `app` is a junction to a real app folder: never followed.
+        let linked = t.path().join("Linked");
+        tk::mkdir(t.path(), "Linked");
+        if tk::try_junction(&linked.join("app"), &root) {
+            assert!(linked.join("app").join("mbench.exe").is_file(), "the junction resolves");
+            assert_eq!(runner(&linked), None);
+        } else {
+            eprintln!("skipped: junction not created");
+        }
+        // No root, or a relative folder: nothing (never a path relative to the working directory).
+        assert_eq!(mbench_exe_in(None), None);
+        assert_eq!(runner(Path::new("MedusaBench")), None);
+    }
+
+    /// I-1 (0.1.1 security check): a launcher alone in a folder whose ancestors (1 to 6
+    /// levels up) hold planted `packs`, `tools\run-test.ps1`, a workspace manifest and
+    /// `target\release\mbench.exe` (and an `app` folder without its runner) gets no root
+    /// and no runner path.
+    #[test]
+    fn launcher_alone_never_takes_a_planted_ancestor_runner() {
+        use mbench_sweep::paths::resolve_app_root;
+        use mbench_testkit as tk;
+        let t = tk::temp();
+        let plant = |d: &Path| {
+            tk::mkdir(d, "packs");
+            tk::put(d, "tools/run-test.ps1", b"# planted");
+            tk::put(d, "Cargo.toml", b"[workspace]\n");
+            tk::put(d, "target/release/mbench.exe", b"MZ planted");
+            tk::put(d, "mbench.exe", b"MZ planted");
+        };
+        plant(t.path());
+        let mut dir = t.path().to_path_buf();
+        for k in 0..6 {
+            dir = dir.join(format!("up{k}"));
+            plant(&dir);
+        }
+        let prog = dir.join("Prog");
+        tk::put(&prog, "MedusaBench.exe", b"MZ launcher");
+        assert_eq!(resolve_app_root(&prog), None);
+        assert_eq!(mbench_exe_in(resolve_app_root(&prog).as_ref()), None);
+        // `app` present with its files but `app\mbench.exe` missing.
+        tk::mkdir(&prog, "app/packs");
+        tk::put(&prog, "app/tools/run-test.ps1", b"# test");
+        assert_eq!(resolve_app_root(&prog), None);
+        assert_eq!(mbench_exe_in(resolve_app_root(&prog).as_ref()), None);
+        // Nothing outside Prog is ever named.
+        tk::put(&prog, "app/mbench.exe", b"MZ runner");
+        let r = resolve_app_root(&prog).expect("the real app folder");
+        assert_eq!(mbench_exe_in(Some(&r)), Some(prog.join("app").join("mbench.exe")));
     }
 }

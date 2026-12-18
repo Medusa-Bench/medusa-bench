@@ -1,0 +1,43 @@
+schema = "lbench-scenepack/1"
+
+# v0.2 explosions: the 14:00 day twin of packs/v02-fx-combat-cam. Only the clock pin, the id, the titles, this line and the
+# scene tags differ (the night-only tags "night" and "local-lights" are left out, as on the other day packs).
+# A fixed elevated camera, no walk (opt-in: `--probe vs-combat --fx --spawn`).
+# Clone of packs/v02-night-fx with the walk fields removed and the shoulder camera replaced by a
+# fixed c2lite camera path (paths/cam-combat.toml): 6 m behind the carrier horizontally, 7 m up,
+# pitch -13 deg toward the look anchor, FOV 60, two identical keys holding the pose over settle
+# plus the 45 s window. The elevated view keeps the whole open-ground event ring and every blast
+# in frame over any local rise; the player stays at the carrier (no pushback). Same anchors,
+# spawned sedans, fires, 12 explosions 3 s apart and 30 shots; combat distance rules and budgets
+# are unchanged. A c2lite camera is allowed in a combat fx scene under vs-combat (every key far
+# beyond the 2.5 m combat camera minimum). The player is invincible for the scene; the cars are
+# deleted at the teardown and every fire stopped. The points are UNSCOUTED.
+[pack]
+id = "v02-explosions"
+version = "0.1.0"
+title = "Benchmark v0.2: explosions, elevated camera (day)"
+license = "CC-BY-4.0"
+game_build = { version = "1.0.2.1" }
+requires_backend = ["teleport", "clock", "weather", "explosion", "camera-c2lite"]
+order = ["combat"]
+warmup = "none"
+fx_opt_in = true
+
+[[scene]]
+id = "combat"
+title = "Combat, elevated camera: gunfire, cars, explosions"
+class = "probe"
+tags = ["explosions", "particles", "smoke", "fire", "gunfire"]
+bottleneck_hint = "mixed"
+anchor = "fx-near-c"
+requires = { backend = ["teleport", "clock", "weather", "explosion", "camera-c2lite"] }
+setup = { time = "14:00", weather = "clear", wanted_max = 0, clear_area_m = 150.0, population = "sterile" }
+camera = { type = "c2lite", path = "paths/cam-combat.toml" }
+timeline = { settle_min_s = 10, settle_max_s = 30, window_s = 45, warm = true }
+measure = { primary = "rendered_fps" }
+events = [
+  { at_frame = 0, action = "spawn-vehicle", at = "car-1", model = "sedan-a" },
+  { at_frame = 720, action = "spawn-vehicle", at = "car-2", model = "sedan-a" },
+  { at_frame = 1440, action = "spawn-vehicle", at = "car-3", model = "sedan-a" },
+]
+fx = { kind = "both", start_s = 2, rate_s = 3, max_events = 12, points = ["c-p1", "c-p2", "car-1", "c-p3", "c-p4", "car-2", "c-p5", "car-3", "c-p6", "c-p7", "c-p8"], tags = ["grenade", "car", "gas", "bullet"], fire_points = ["car-2", "car-3"], combat = true, shots = 30, shot_every_ms = 1130, shot_from = ["s-f1", "s-f2", "s-f3"], shot_to = ["s-t1", "s-t2", "s-t3", "s-t4", "s-t5", "s-t6"] }

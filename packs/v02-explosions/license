@@ -1,0 +1,12 @@
+Scene pack data in this folder (pack.toml, anchors.toml, paths/*.toml) is
+licensed under the Creative Commons Attribution 4.0 International licence
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Attribution: scene definitions by lbench. The anchors are copied verbatim
+from packs/v02-combat; the fx block is the packs/v02-night-fx combat setup
+with the walk fields removed. paths/cam-combat.toml is derived from the
+fx-near-c carrier and look anchors of packs/v02-combat (fixed elevated pose
+behind the carrier toward the look anchor) and is UNSCOUTED until approved
+with screenshots.
+
+No third-party path data is used in this pack.

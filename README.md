@@ -29,7 +29,7 @@ describes the public results API it serves.
 
 | File | What it is |
 |---|---|
-| `MedusaBench-X.Y.Z-windows.zip` | The portable release (`-rcN` after the version for test builds, which are pre-releases). Unzip it anywhere and run `Start Medusa Bench.cmd` (or `mbench-launcher.exe`). It holds `mbench.exe`, `mbench-launcher.exe`, `mbench-fetch.exe`, the pinned `bundle\` with its `licenses\`, scene packs, runtime profiles, `tools\run-test.ps1` and the docs. |
+| `MedusaBench-X.Y.Z-windows.zip` | The portable release (`-rcN` after the version for test builds, which are pre-releases). Unzip it into a new, empty folder and start `MedusaBench.exe` in its `MedusaBench` folder: that is the only program there. Everything else is in `app\`: the benchmark tool `mbench.exe`, the online helper `mbench-fetch.exe`, the pinned `bundle\`, `licenses\`, scene packs, runtime profiles, `tools\run-test.ps1` and the docs; `README.txt` beside the program says where. |
 | `SHA256SUMS` | The SHA-256 of the zip file. |
 
 Verify the download before running it:
@@ -58,7 +58,8 @@ Compare two runs, with a verdict on whether the gap is real or just noise, or ex
 
 ## How it works
 
-1. You pick a test card (Standard, Extended or Explosions only) and a setup (console, resolution, upscaler).
+1. You pick a test (Standard, Extended, Night, City skyline or Explosions only) and a setup (console, resolution,
+   upscaler).
 2. Medusa Bench starts a separate benchmark copy of the game with a small in-game scene driver (the
    Director, in `director\`).
 3. The Director moves the camera through a pinned scene pack. Each scene gets a settle time, then a
@@ -144,10 +145,15 @@ change only an administrator makes, and it takes effect after signing out and ba
 ## Running a test
 
 1. Close the game and anything else that uses the GPU.
-2. Unzip the release zip and start `Start Medusa Bench.cmd`, or start `mbench-launcher.exe` directly (it
-   must sit beside `mbench.exe`).
-3. Step 1: pick a test card. Standard is about 10 minutes, Extended about 30, and Explosions only about 15.
-   Explosions is opt-in (tick Include Explosions in step 3) and may crash some game builds.
+2. Unzip the release zip into a new, empty folder and start `MedusaBench.exe` in its `MedusaBench` folder
+   (keep the `app` folder beside it). To update, unzip the new version into a new folder, or delete the
+   old folder first; do not unzip it over the old folder.
+3. Step 1: pick a test card and, under the benchmark card, Standard, Extended, Night or City skyline.
+   Standard (the default, every flight and a drive in one game launch) is about 15 minutes, Extended (every
+   flight and three drives) about 30, Night (flights and two drives at night) about 22, City skyline (slow
+   camera moves over the city, day and night) about 20, and Explosions only about 5. The explosions part is opt-in
+   (tick Include Explosions in step 3; City skyline has none) and may crash some game builds. Each test
+   compares only with runs of the same test.
 4. Step 2: pick the setup (console, resolution, upscaler). The default is Series X, 1440p.
 5. Step 3: leave "Record frame times (PresentMon)" ticked and press Start benchmark. Frame-time capture
    needs Windows permission to read graphics timing events: your account must be in the built-in group
@@ -236,7 +242,7 @@ different existing destination file (identical existing files are kept):
 | File | Size (bytes) | SHA-256 |
 |---|---:|---|
 | `ViceHook.dll` | 1,039,872 | `8e33f6193ec134f386ffcd88c6d2aa9bb9ae156afe7818697a034bce1580f78c` |
-| `lbench-director.asi` | 178,176 | `25445bf25a6044ad2dd4e2271cefde29bbf09871fc950f0dc2b329b64ec8be30` |
+| `lbench-director.asi` | 178,176 | `bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee` |
 | `PresentMon-2.6.1-x64.exe` | 980,320 | `809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a` |
 
 When no bundle is shipped, `mbench-fetch.exe` (built from the same crate as `mbench.exe`) can fetch the
@@ -268,7 +274,7 @@ replaces any program file. The zip is accepted only from the GitHub release of t
 Sharing a result online uses the same helper, and only on request:
 
 ```powershell
-mbench-fetch upload --file <result.lbshare> [--file <result.lbshare> ...]   # 1 to 4 files
+mbench-fetch upload --file <result.lbshare> [--file <result.lbshare> ...]   # 1 to 6 files
 ```
 
 Each file must be a plain `.lbshare` in your runs folder (no links), at most 65,536 bytes, and must pass
@@ -287,7 +293,7 @@ tools\release\make-release.ps1 -Tag v0.2.0-rc1
 tools\release\make-manifest.ps1 -ZipPath dist\MedusaBench-0.2.0-rc1-windows.zip -Version 0.2.0-rc1 -BuildTag v0.2.0-rc1
 ```
 
-`make-release.ps1` assembles the flat release layout into `MedusaBench-<version>-windows.zip` (the tag without the `v`, e.g. `MedusaBench-0.1.0-windows.zip`) and writes
+`make-release.ps1` assembles the one-program release layout into `MedusaBench-<version>-windows.zip` (the tag without the `v`, e.g. `MedusaBench-0.1.0-windows.zip`) and writes
 `SHA256SUMS` beside it. `make-manifest.ps1` writes the update manifest `latest.json` (pass `-OutFile`;
 the default path matches the website repository layout) and a `SHA256SUMS` file beside the zip. The
 manifest URL rules allow only GitHub release assets of `Medusa-Bench/medusa-bench` for the same build
@@ -305,12 +311,14 @@ missing bundle, apostrophe/space/non-ASCII profile, persisted scan roots with a 
 Developer details are in `docs/DEVELOPMENT.md`, build/branch rules in `CONTRIBUTING.md`, and pins in
 `DEPENDENCIES.md`.
 
-A release zip is a flat app folder (`MedusaBench\` when unzipped) holding `mbench.exe`,
-`mbench-launcher.exe`, `mbench-fetch.exe`, `Start Medusa Bench.cmd`, `bundle\`, `packs\` (except
-`test` and experimental `v02-exp-*`), `crates\mbench-runtime\profiles\`, `tools\run-test.ps1`,
-`docs\METHOD.md`, `README.md`, `LICENSE`, `THIRD-PARTY-LICENSES.md`, `CHANGELOG.md`,
-`DEPENDENCIES.md` and `licenses\` (the licence texts of the bundled tools). The programs locate that folder from their own exe path, so the same build works
-from the checkout and from any extracted folder.
+A release zip unzips to one `MedusaBench\` folder holding only `MedusaBench.exe` (the launcher, built as
+`mbench-launcher.exe`), `README.txt` and `app\`. `app\` holds `mbench.exe`, `mbench-fetch.exe`,
+`bundle\`, `packs\` (except `test` and experimental `v02-exp-*`), `crates\mbench-runtime\profiles\`,
+`tools\run-test.ps1`, `docs\METHOD.md`, `README.md`, `LICENSE`, `NOTICE`, `THIRD-PARTY-LICENSES.md`,
+`CHANGELOG.md`, `DEPENDENCIES.md` and `licenses\` (the licence texts of the bundled tools and crates).
+The launcher starts only `app\mbench.exe` beside its own exe (else, for a build folder or an older flat
+folder, `mbench.exe` beside it); the programs in `app\` locate their files from their own exe path, so
+the same build works from the checkout and from any extracted folder.
 
 ## Documentation hub
 

@@ -33,6 +33,22 @@
 #define LB_LOST_MS 600000u
 #define LB_LOST_WINDOW_MS 10000u
 #define LB_HEARTBEAT_MS 10000u
+/* 0.1.1 (COUNTER_DISAGREE): the game timer (GET_GAME_TIMER) advances by at
+ * most about 1/15 s per frame however long the frame took, so a window with
+ * long frames falls behind the PC clock by their excess (stored runs: 59-68 ms
+ * apparent cap per single long frame; six ~435 ms frames = -2210 ms). The
+ * Director reads QPC once per script-fiber step, never the game timer per
+ * step, so a window's clamp_ms (WINDOW line) is
+ *   sum over the window's step gaps g (QPC us, each from the later of the
+ *   previous step and MEASURE_OPEN) of max(0, g - LB_FRAME_CAP_US), / 1000.
+ * A gap at or under the cap adds nothing. When every step is one frame
+ * (MOTION/DENSITY ticks == frames) this is the time the game timer could not
+ * count; when a step spans several frames it is only an upper bound (the
+ * analyzer then ignores it). LB_FRAME_CAP_US is 1/15 s rounded up, so the
+ * value never exceeds the frames' real excess. The sum saturates at
+ * LB_CLAMP_MAX_MS. */
+#define LB_FRAME_CAP_US 66667u
+#define LB_CLAMP_MAX_MS 600000u
 #define LB_HOOK_VERSION_PIN 0x000600u
 /* V1-8 MO-1b (SECMO-7): a scene with a camera path waits after CAMERA until
  * IS_CAM_RENDERING(camera) is true (low 32 bits == 1) on LB_READY_HOLD
@@ -255,6 +271,8 @@ void lb_director_test_forget_camera(void);
 int lb_director_test_call(uint32_t dni);
 /* MO-4 (SECMO4-7): 1 iff any pre-window phase filter admits plan native `index`. */
 int lb_director_test_phase_admits(uint16_t index);
+/* 0.1.1: one clamp_add on the given open-window state; the new clamp_us. */
+uint64_t lb_director_test_clamp(uint64_t win_open_us, uint64_t clamp_us, uint64_t prev_us, uint64_t now);
 #endif
 
 #endif

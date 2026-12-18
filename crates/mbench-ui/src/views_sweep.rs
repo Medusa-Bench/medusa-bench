@@ -118,8 +118,8 @@ impl App {
         let ix = x + 20;
         let mut iy = y + 20;
         ui.text_left(Rc::new(ix, iy, iw - 260, 24), "Queue", Font::semibold(15), th::FG_TITLE);
-        let test = match self.selected_pack() {
-            Some(p) => self.test_label(p),
+        let test = match self.selected_choice() {
+            Some(c) => c.title().to_string(),
             None => "no test".into(),
         };
         let rep = sweep::REPEATS[self.sweep_rep % sweep::REPEATS.len()].2;

@@ -231,21 +231,82 @@ fn path_overlaps(a: &str, b: &str) -> bool {
     }
 }
 
-/// The app or release root of the running program: the nearest folder at or
-/// above the executable's folder that holds a plain `packs` folder and a plain
-/// `tools\run-test.ps1` file. A source checkout has the exe in
-/// `<root>\target\release\); a release zip has it in `<root>\`. When neither
-/// exists this is `None` (the launcher shows a plain missing-files message).
-pub fn try_repo_root() -> Option<PathBuf> {
-    static ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+/// The fixed folder of the one-program release layout (0.1.1): the zip's top
+/// folder holds only the launcher (`MedusaBench.exe`) and `README.txt`; the
+/// tool, helper, packs, tools, bundle and texts are in `<top>\app\`.
+pub const APP_SUBDIR: &str = "app";
+
+/// `<exe_dir>\app` when it is a plain folder (not a junction, link or other
+/// reparse point) that holds a plain `mbench.exe`: the one-program release
+/// layout. One fixed relative path below the program's own folder; nothing is
+/// searched (no PATH, working directory, parent folder, registry or env).
+pub fn app_subdir(exe_dir: &Path) -> Option<PathBuf> {
+    let app = exe_dir.join(APP_SUBDIR);
+    (mbench_detect::fsread::is_plain_dir(&app) && mbench_detect::fsread::is_plain_file(&app.join("mbench.exe"))).then_some(app)
+}
+
+/// Which of the three accepted layouts an [`AppRoot`] was found by. Nothing
+/// else is ever a root: there is no walk up the parent folders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootShape {
+    /// (a) The one-program release layout seen from the launcher: the root is
+    /// `<exe dir>\app` ([`app_subdir`]).
+    App,
+    /// (a)/(b) The program's own folder: the runner or helper inside a 0.1.1
+    /// `app` folder, or the flat 0.1.0 layout (launcher, runner, packs and
+    /// tools side by side).
+    Own,
+    /// (c) A source checkout: the exe sits in `<checkout>\target\release` or
+    /// `<checkout>\target\debug`, and the checkout holds the app files and a
+    /// cargo workspace manifest ([`has_workspace_marker`]).
+    Checkout,
+}
+
+/// The app root of a program and the layout it was found by. Built only by
+/// [`resolve_app_root`], so a [`RootShape::Checkout`] root (the only one that
+/// allows `target\release\mbench.exe`) always passed the checkout rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppRoot {
+    root: PathBuf,
+    shape: RootShape,
+    exe_dir: PathBuf,
+}
+
+impl AppRoot {
+    /// The folder holding `packs\` and `tools\run-test.ps1`.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    /// The layout the root was found by.
+    pub fn shape(&self) -> RootShape {
+        self.shape
+    }
+    /// The folder of the program image the root was resolved from.
+    pub fn exe_dir(&self) -> &Path {
+        &self.exe_dir
+    }
+}
+
+/// The app root of the running program ([`resolve_app_root`] on the folder of
+/// its own image), resolved once. `None` when the app files are not in one of
+/// the three accepted places (the launcher shows a plain missing-files message;
+/// the runner refuses with `APP_FILES_MISSING`).
+pub fn try_app_root() -> Option<AppRoot> {
+    static ROOT: std::sync::OnceLock<Option<AppRoot>> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
         let exe = std::env::current_exe().ok()?;
-        exe.parent().and_then(resolve_root)
+        exe.parent().and_then(resolve_app_root)
     })
     .clone()
 }
 
-/// [`try_repo_root`]; an empty path when the app files are missing.
+/// The folder of [`try_app_root`].
+pub fn try_repo_root() -> Option<PathBuf> {
+    try_app_root().map(|r| r.root)
+}
+
+/// [`try_repo_root`]; an empty path when the app files are missing (never
+/// joined into a lookup: callers check [`repo_root_ok`] first).
 pub fn repo_root() -> PathBuf {
     try_repo_root().unwrap_or_default()
 }
@@ -255,18 +316,83 @@ pub fn repo_root_ok(root: &Path) -> bool {
     !root.as_os_str().is_empty() && mbench_detect::fsread::is_plain_dir(&root.join("packs")) && mbench_detect::fsread::is_plain_file(&root.join("tools").join("run-test.ps1"))
 }
 
-/// Nearest ancestor of `exe_dir` (including itself, at most six levels up) that
-/// holds `packs\` as a plain folder and `tools\run-test.ps1` as a plain file.
-fn resolve_root(exe_dir: &Path) -> Option<PathBuf> {
-    let mut cur = Some(exe_dir);
-    for _ in 0..6 {
-        let d = cur?;
-        if mbench_detect::fsread::is_plain_dir(&d.join("packs")) && mbench_detect::fsread::is_plain_file(&d.join("tools").join("run-test.ps1")) {
-            return Some(d.to_path_buf());
-        }
-        cur = d.parent();
+/// An absolute path made only of a drive or UNC prefix, a root and at least
+/// one plain name (no `.` or `..`), and not a volume root itself: never a
+/// drive root (`D:\`) or a share root (`\\server\share`), where other local
+/// accounts may be able to create folders.
+fn is_program_folder(p: &Path) -> bool {
+    use std::path::Component;
+    p.is_absolute() && p.components().all(|c| matches!(c, Component::Prefix(_) | Component::RootDir | Component::Normal(_))) && p.components().any(|c| matches!(c, Component::Normal(_)))
+}
+
+/// The largest `Cargo.toml` read when looking for the workspace marker.
+const WORKSPACE_MANIFEST_CAP: u64 = 256 * 1024;
+
+/// True when `root\Cargo.toml` is a plain file (at most 256 KiB, UTF-8) with a
+/// `[workspace]` table header on a line of its own (a trailing `#` comment is
+/// allowed): the marker of a source checkout. A release folder never holds a
+/// `Cargo.toml`. `tools\run-test.ps1` (`Get-MbenchExeDecision`) uses the same rule.
+pub fn has_workspace_marker(root: &Path) -> bool {
+    let Ok(bytes) = mbench_detect::fsread::read_capped(&root.join("Cargo.toml"), WORKSPACE_MANIFEST_CAP) else {
+        return false;
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        return false;
+    };
+    text.lines().any(|l| l.split('#').next().unwrap_or("").trim() == "[workspace]")
+}
+
+/// Shape (c): `exe_dir` is `<checkout>\target\release` or
+/// `<checkout>\target\debug` (names compared without case; `target` and the
+/// profile folder plain folders, not links), and `<checkout>` is a program
+/// folder holding the app files and the workspace marker.
+fn checkout_root(exe_dir: &Path) -> Option<PathBuf> {
+    let profile = exe_dir.file_name()?.to_str()?;
+    if !(profile.eq_ignore_ascii_case("release") || profile.eq_ignore_ascii_case("debug")) {
+        return None;
     }
-    None
+    let target = exe_dir.parent()?;
+    if !target.file_name()?.to_str()?.eq_ignore_ascii_case("target") {
+        return None;
+    }
+    let root = target.parent()?;
+    let ok = is_program_folder(root) && mbench_detect::fsread::is_plain_dir(target) && mbench_detect::fsread::is_plain_dir(exe_dir) && repo_root_ok(root) && has_workspace_marker(root);
+    ok.then(|| root.to_path_buf())
+}
+
+/// The app root for a program whose image is in `exe_dir`. Exactly three
+/// shapes are accepted, tried in this order, and nothing else (no walk up the
+/// parent folders, no PATH, working directory, registry or environment):
+///
+/// 1. [`RootShape::App`][]: `exe_dir\app` is the one-program layout
+///    ([`app_subdir`]); the root is that `app` folder, and only when it holds
+///    the app files (no fallback that mixes layouts, so a stale flat 0.1.0
+///    folder around it is never used);
+/// 2. [`RootShape::Own`][]: `exe_dir` itself holds a plain `packs` folder and a
+///    plain `tools\run-test.ps1` (the runner and helper in `app`, or a flat
+///    0.1.0 folder);
+/// 3. [`RootShape::Checkout`][]: [`checkout_root`].
+///
+/// `exe_dir` must be an absolute program folder that is not a drive or share
+/// root, and so is every root.
+pub fn resolve_app_root(exe_dir: &Path) -> Option<AppRoot> {
+    if !is_program_folder(exe_dir) {
+        return None;
+    }
+    let found = |root: PathBuf, shape: RootShape| Some(AppRoot { root, shape, exe_dir: exe_dir.to_path_buf() });
+    if let Some(app) = app_subdir(exe_dir) {
+        return if repo_root_ok(&app) { found(app, RootShape::App) } else { None };
+    }
+    if repo_root_ok(exe_dir) {
+        return found(exe_dir.to_path_buf(), RootShape::Own);
+    }
+    checkout_root(exe_dir).and_then(|root| found(root, RootShape::Checkout))
+}
+
+/// The folder of [`resolve_app_root`].
+#[cfg(test)]
+fn resolve_root(exe_dir: &Path) -> Option<PathBuf> {
+    resolve_app_root(exe_dir).map(|r| r.root)
 }
 
 /// A final path in comparison form (SECV11-10): `\\?\` stripped, `/` as
@@ -349,6 +475,21 @@ mod tests {
         tk::put(root, "tools/run-test.ps1", b"# test");
     }
 
+    /// A source checkout: the app files and the cargo workspace manifest.
+    fn checkout(root: &Path) {
+        app(root);
+        tk::put(root, "Cargo.toml", b"# SPDX-License-Identifier: GPL-3.0-or-later\n[workspace]\nresolver = \"2\"\nmembers = [\"crates/x\"]\n");
+    }
+
+    /// Everything a planted ancestor folder could offer: app files, a workspace
+    /// manifest, a runner in `target\release` and one beside them.
+    fn plant(dir: &Path) {
+        checkout(dir);
+        tk::put(dir, "target/release/mbench.exe", b"MZ planted");
+        tk::put(dir, "target/debug/mbench.exe", b"MZ planted");
+        tk::put(dir, "mbench.exe", b"MZ planted");
+    }
+
     #[test]
     fn resolve_root_finds_a_flat_release_app_and_a_checkout_target_dir() {
         let t = tk::temp();
@@ -356,14 +497,129 @@ mod tests {
         app(&app_root);
         // Flat release layout: the exe sits in the app root.
         assert_eq!(resolve_root(&app_root).as_deref(), Some(app_root.as_path()));
-        // Source checkout layout: the exe sits in <root>\target\release.
-        tk::mkdir(&app_root, "target/release");
-        let rel = app_root.join("target").join("release");
-        assert_eq!(resolve_root(&rel).as_deref(), Some(app_root.as_path()));
+        assert_eq!(resolve_app_root(&app_root).map(|r| r.shape()), Some(RootShape::Own));
+        // Source checkout layout: the exe sits in <root>\target\release or target\debug.
+        let repo = t.path().join("Repo");
+        checkout(&repo);
+        for profile in ["release", "debug", "Release"] {
+            tk::mkdir(&repo, &format!("target/{profile}"));
+            let dir = repo.join("target").join(profile);
+            let r = resolve_app_root(&dir).expect("checkout shape");
+            assert_eq!((r.root(), r.shape(), r.exe_dir()), (repo.as_path(), RootShape::Checkout, dir.as_path()), "{profile}");
+        }
+        // Not the profile folder itself: target\debug\deps, target, other names.
+        for sub in ["target/debug/deps", "target", "target/other", "build/release"] {
+            tk::mkdir(&repo, sub);
+            assert_eq!(resolve_root(&repo.join(sub)), None, "{sub}");
+        }
         // An unrelated folder outside any app root finds nothing.
         tk::mkdir(t.path(), "other/bin");
         let other = t.path().join("other").join("bin");
         assert_eq!(resolve_root(&other), None);
+    }
+
+    /// I-1 (0.1.1 security check): no walk up the parent folders. A launcher
+    /// alone in a folder (or beside an `app` folder without its runner, or a
+    /// runner whose `app` folder lacks the tool script) never takes a planted
+    /// ancestor (1 to 6 levels up) as its root, so no runner or script path
+    /// outside the program folder is ever built.
+    #[test]
+    fn resolve_root_never_uses_a_planted_ancestor() {
+        let t = tk::temp();
+        // t\L0\L1\...\L6\Prog, every Lk planted (and t itself).
+        plant(t.path());
+        let mut dir = t.path().to_path_buf();
+        for k in 0..=6 {
+            dir = dir.join(format!("L{k}"));
+            plant(&dir);
+        }
+        let prog = dir.join("Prog");
+        // The launcher alone.
+        tk::put(&prog, "MedusaBench.exe", b"MZ launcher");
+        assert_eq!(resolve_app_root(&prog), None);
+        // `app` present but `app\mbench.exe` missing (quarantined), with the app files.
+        let app_dir = prog.join(APP_SUBDIR);
+        app(&app_dir);
+        assert_eq!(resolve_app_root(&prog), None);
+        // A folder named like a build profile is not a checkout unless its
+        // parent is `target`, whatever its ancestors hold.
+        tk::mkdir(&prog, "release");
+        assert_eq!(resolve_app_root(&prog.join("release")), None);
+        // The runner in `app` with `app\tools\run-test.ps1` missing refuses (its
+        // ancestors `Prog` and `L6..L0` hold planted scripts).
+        tk::put(&app_dir, "mbench.exe", b"MZ runner");
+        tk::rmfile(&app_dir.join("tools").join("run-test.ps1"));
+        assert_eq!(resolve_app_root(&app_dir), None, "the runner");
+        assert_eq!(resolve_app_root(&prog), None, "the launcher: app\\ lacks its files");
+        // Restored: the launcher and the runner find app\, never an ancestor.
+        tk::put(&app_dir, "tools/run-test.ps1", b"# test");
+        assert_eq!(resolve_root(&prog).as_deref(), Some(app_dir.as_path()));
+        assert_eq!(resolve_root(&app_dir).as_deref(), Some(app_dir.as_path()));
+        // The tool script rule never accepts an ancestor's script for this root.
+        assert!(tool_cmd(&app_dir, &dir.join("tools").join("run-test.ps1")).is_err());
+    }
+
+    /// Shape (c) needs the workspace marker: a planted `packs` + `tools` +
+    /// `target\release` without a cargo workspace manifest is refused, and so is
+    /// a manifest that is a package only, too large, a folder or a link.
+    #[test]
+    fn checkout_shape_requires_the_workspace_marker() {
+        let t = tk::temp();
+        let repo = t.path().join("Repo");
+        app(&repo);
+        tk::mkdir(&repo, "target/release");
+        let rel = repo.join("target").join("release");
+        assert_eq!(resolve_root(&rel), None, "no Cargo.toml");
+        for (text, ok) in [
+            ("[package]\nname = \"x\"\n", false),
+            ("# [workspace]\n", false),
+            ("[workspace.dependencies]\n", false),
+            ("x = \"[workspace]\"\n", false),
+            ("[workspace]\n", true),
+            ("  [workspace]   # the members\n", true),
+            ("[package]\nname = \"x\"\r\n\r\n[workspace]\r\n", true),
+        ] {
+            tk::put(&repo, "Cargo.toml", text.as_bytes());
+            assert_eq!(has_workspace_marker(&repo), ok, "{text:?}");
+            assert_eq!(resolve_root(&rel).is_some(), ok, "{text:?}");
+        }
+        // Too large (over the cap) or not UTF-8: refused.
+        let mut big = b"[workspace]\n".to_vec();
+        big.resize(WORKSPACE_MANIFEST_CAP as usize + 1, b' ');
+        tk::put(&repo, "Cargo.toml", &big);
+        assert!(!has_workspace_marker(&repo));
+        tk::put(&repo, "Cargo.toml", b"[workspace]\n\xff\n");
+        assert!(!has_workspace_marker(&repo));
+        // A folder named Cargo.toml: refused.
+        tk::rmfile(&repo.join("Cargo.toml"));
+        tk::mkdir(&repo, "Cargo.toml");
+        assert_eq!(resolve_root(&rel), None);
+        // `target` a junction to a real target folder: refused.
+        let real = t.path().join("Real");
+        checkout(&real);
+        tk::mkdir(&real, "elsewhere/release");
+        if tk::try_junction(&real.join("target"), &real.join("elsewhere")) {
+            assert!(real.join("target").join("release").is_dir(), "the junction resolves");
+            assert_eq!(resolve_root(&real.join("target").join("release")), None, "a reparse point is refused");
+        } else {
+            eprintln!("skipped: junction not created");
+        }
+    }
+
+    /// Never a drive root or a share root, as the program folder or as a root,
+    /// and no relative, `.` or `..` forms.
+    #[test]
+    fn program_folder_is_never_a_volume_root_or_relative() {
+        for bad in [r"C:\", r"Q:\", "C:", r"\\server\share", r"\\server\share\", r"\\?\C:\", r"relative\dir", r"C:relative", r"C:\x\..", r"\x", ""] {
+            assert!(!is_program_folder(Path::new(bad)), "{bad:?}");
+            assert_eq!(resolve_app_root(Path::new(bad)), None, "{bad:?}");
+        }
+        for good in [r"C:\x", r"D:\Games\Medusa Bench", r"\\server\share\x", r"\\?\C:\x"] {
+            assert!(is_program_folder(Path::new(good)), "{good:?}");
+        }
+        // A checkout whose root would be a drive root is refused before any file is read.
+        assert_eq!(checkout_root(Path::new(r"C:\target\release")), None);
+        assert_eq!(checkout_root(Path::new(r"\\server\share\target\release")), None);
     }
 
     #[test]
@@ -374,6 +630,76 @@ mod tests {
         // A folder in place of the script is not a plain file.
         tk::mkdir(&root, "tools/run-test.ps1");
         assert_eq!(resolve_root(&root), None);
+    }
+
+    /// 0.1.1 one-program layout: `<top>\MedusaBench.exe` + `<top>\app\` (runner, packs, tools).
+    fn one_program(top: &Path) -> PathBuf {
+        tk::put(top, "MedusaBench.exe", b"MZ launcher");
+        let dir = top.join(APP_SUBDIR);
+        app(&dir);
+        tk::put(&dir, "mbench.exe", b"MZ runner");
+        dir
+    }
+
+    #[test]
+    fn resolve_root_one_program_layout_uses_the_app_folder() {
+        let t = tk::temp();
+        let top = t.path().join("MedusaBench");
+        let app = one_program(&top);
+        // The launcher in the top folder: the root is <top>\app.
+        assert_eq!(app_subdir(&top).as_deref(), Some(app.as_path()));
+        assert_eq!(resolve_root(&top).as_deref(), Some(app.as_path()));
+        // The runner inside app\ finds the same root (its own folder).
+        assert_eq!(resolve_root(&app).as_deref(), Some(app.as_path()));
+        assert_eq!(app_subdir(&app), None, "no app\\app");
+    }
+
+    #[test]
+    fn resolve_root_app_wins_over_a_stale_flat_folder() {
+        // 0.1.1 unzipped over a 0.1.0 folder: the old flat files stay beside the launcher.
+        let t = tk::temp();
+        let top = t.path().join("MedusaBench");
+        app(&top);
+        tk::put(&top, "mbench.exe", b"MZ old runner");
+        let app = one_program(&top);
+        assert_eq!(resolve_root(&top).as_deref(), Some(app.as_path()));
+        // app\mbench.exe present but app\ lacks its files: refused, never the stale flat root.
+        tk::rmdir(&app.join("packs"));
+        assert_eq!(resolve_root(&top), None);
+    }
+
+    #[test]
+    fn resolve_root_refuses_an_app_file_or_link_and_keeps_the_old_layouts() {
+        let t = tk::temp();
+        // `app` is a file: not the one-program layout; the flat layout beside it still works.
+        let flat = t.path().join("Flat");
+        app(&flat);
+        tk::put(&flat, "app", b"not a folder");
+        assert_eq!(app_subdir(&flat), None);
+        assert_eq!(resolve_root(&flat).as_deref(), Some(flat.as_path()));
+        // `app\mbench.exe` is a folder: refused.
+        let odd = t.path().join("Odd");
+        app(&odd);
+        tk::mkdir(&odd, "app/mbench.exe");
+        assert_eq!(app_subdir(&odd), None);
+        assert_eq!(resolve_root(&odd).as_deref(), Some(odd.as_path()));
+        // `app` is a junction to a real app folder: never followed.
+        let real = t.path().join("Elsewhere");
+        let real_app = one_program(&real);
+        let linked = t.path().join("Linked");
+        tk::mkdir(t.path(), "Linked");
+        if tk::try_junction(&linked.join(APP_SUBDIR), &real_app) {
+            assert!(real_app.join("mbench.exe").is_file(), "the junction resolves");
+            assert_eq!(app_subdir(&linked), None, "a reparse point is refused");
+            assert_eq!(resolve_root(&linked), None);
+        } else {
+            eprintln!("skipped: junction not created");
+        }
+        // Developer layout: target\release under a checkout, no app folder.
+        let repo = t.path().join("Repo");
+        checkout(&repo);
+        tk::mkdir(&repo, "target/release");
+        assert_eq!(resolve_root(&repo.join("target").join("release")).as_deref(), Some(repo.as_path()));
     }
 
     /// P1-5: the one builder adds `-ExecutionPolicy Bypass` only after the

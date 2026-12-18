@@ -170,8 +170,9 @@ without the `v`; an `-rcN` tag is marked pre-release). It never publishes.
 Owner review before publishing:
 
 1. Open the draft release; check the notes (from the CHANGELOG), the two assets and the zip contents
-   (`mbench.exe`, `mbench-launcher.exe`, `mbench-fetch.exe`, `Start Medusa Bench.cmd`, `bundle\`,
-   `packs\` without `test` or `v02-exp-*`, `crates\mbench-runtime\profiles\`, `tools\run-test.ps1`, docs).
+   (top folder `MedusaBench\` with only `MedusaBench.exe`, `README.txt` and `app\`; in `app\`:
+   `mbench.exe`, `mbench-fetch.exe`, `bundle\`, `packs\` without `test` or `v02-exp-*`,
+   `crates\mbench-runtime\profiles\`, `tools\run-test.ps1`, licences and docs).
 2. No signing key exists yet, so `SECURITY.md`'s placeholder stays. Shipping a signature file later
    changes the two-file rule and is an owner decision.
 3. Click **Publish release**. Never publish from automation; never reuse a tag; never replace or

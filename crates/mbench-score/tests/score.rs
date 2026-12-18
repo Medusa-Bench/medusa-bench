@@ -1834,7 +1834,7 @@ fn smallfix_session_text_labels_parts_and_combined() {
     let mut q = b2.clone();
     q.quick = !a2.quick;
     let t = mbench_score::render_session_text(&[&a2, &q]);
-    assert!(t.contains("COMBINED: not shown (the parts are not directly comparable: Standard and Extended parts were mixed)"), "{t}");
+    assert!(t.contains("COMBINED: not shown (the parts are not directly comparable: shortened and full-length parts were mixed)"), "{t}");
 }
 
 /// Review fix 4: the CLI combined block uses the launcher's comparability rule

@@ -8,6 +8,22 @@ Data for `lbench-scenepack/1` (PLAN-V1 V1-5a). Test-only packs live in
 | `quick` | `base-01`, `city-01`, `fx-01`, `base-01` | 4 of 4 |
 | `standard` | `base-01`, `fx-01-first`, `city-01`, `city-03`, `wat-01`, `fol-01`, `fx-01`, `ngt-01`, `str-02`, `base-02`, `base-01` | 9 of 11 |
 
+## What the launcher runs (0.1.1)
+
+The release zip ships only the packs listed in `ship-list.txt` (plus `LICENSE`); everything else in this
+folder stays in the repository for the command line, tests and older results.
+
+| Choice | Parts, in order | Launches |
+|---|---|---|
+| Standard (default) | `v02`, `v02-drive`, `v02-explosions` (if Include Explosions) | one (`--probe vs-full`) |
+| Extended | `v02`, `v02-drive`, `v02-drive-fast`, `v02-drive-city`, `v02-explosions` (if Include Explosions) | one per part |
+| Night | `v02-night-flight`, `v02-night-highway-drive`, `v02-night-city-drive`, `v02-fx-combat-cam` (if Include Explosions) | one per part |
+| City skyline | `v02-sky-day-core`, `v02-sky-night-core` | one per part |
+| Explosions only | `v02-explosions` | one |
+
+`v02-explosions` 0.1.0 is the 14:00 day twin of `v02-fx-combat-cam` (only the clock pin, id and title differ);
+`--probe vs-combat --fx --spawn`. `v02-combat` (the 0.1.0 explosions pack) is no longer started by the launcher.
+
 ## Placeholder rule
 
 Every `anchors.toml` and `paths/*.toml` of both packs starts with the exact

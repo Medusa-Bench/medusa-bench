@@ -36,7 +36,8 @@
 #   sgv2c F2: a generic first start (launch facts inferred) is ended only once the copy's cache folder has also not
 #   grown for 45 s (the game build's one-time shader preparation); still growing at -MaxWaitWorldMinutes ends it with
 #   the stop reason 'first start still preparing'. The larp.exe first start is unchanged.
-# mbench.exe is the release build of the checkout this file is in (..\target\release\mbench.exe).
+# mbench.exe is ..\mbench.exe beside tools\ in a release, or the checkout's ..\target\release\mbench.exe when the
+# folder above tools\ is a source checkout (Get-MbenchExeDecision).
 # Never prints or writes a ViceConsole.log result value (R1-15): only indices, counts and codes.
 param(
     [string]$Name = '',
@@ -70,6 +71,20 @@ param(
     [switch]$FirstStartAgain            # g10: with -FirstStart: the copy holds the files of an unconfirmed first start
 )
 $ErrorActionPreference = 'Stop'
+
+# I-1 (0.1.1 security check): which mbench.exe this script runs, by the same three-shape rule as the programs
+# (mbench-sweep paths.rs resolve_app_root). The folder above tools\ is a source checkout only when its Cargo.toml
+# has a [workspace] table header on a line of its own (CargoTomlText = that file's text, or $null when it is not a
+# plain file): then the checkout's target\release\mbench.exe. Every other folder (the app folder of a release, or
+# a flat 0.1.0 folder) uses mbench.exe beside tools\ and never a target\release below it. No fallback between them.
+function Get-MbenchExeDecision {
+    param([AllowNull()][string]$CargoTomlText)
+    if (-not $CargoTomlText) { return 'BESIDE' }
+    foreach ($line in ($CargoTomlText -split "`n")) {
+        if ((($line -split '#', 2)[0]).Trim() -ceq '[workspace]') { return 'CHECKOUT' }
+    }
+    return 'BESIDE'
+}
 
 # R3 (rename to mbench): the per-user data folder is %LOCALAPPDATA%\mbench; while only the old
 # %LOCALAPPDATA%\lbench exists (the one-time copy has not happened yet) that one is used, exactly as
@@ -2354,17 +2369,22 @@ if ($Runtime) {
 $marker = Join-Path $runsRoot 'vh-armed.json'
 # FIX-5 (FIX5-D1): the pinned Director sha256 (= pin.rs DIRECTOR_ASI_SHA256, checked by the probes). It only
 # authorizes the ViceHook shadow-copy delete; it is never an input to install, launch or trust decisions.
-$vhDirectorPin = '25445bf25a6044ad2dd4e2271cefde29bbf09871fc950f0dc2b329b64ec8be30'
+$vhDirectorPin = 'bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee'
 $realLocalAppData = $env:LOCALAPPDATA
 if (($null -eq $realLocalAppData) -or ($realLocalAppData -cnotmatch '^[A-Za-z]:\\')) { throw 'refused: LOCALAPPDATA is not an absolute drive path' }
 $storeName = Get-StoreDirName -LocalAppData $realLocalAppData
 $vhRoot = Join-Path $realLocalAppData ($storeName + '\vicehook')
 $vhBaseline = Join-Path $vhRoot 'bin-baseline.json'
 $vhScriptsDir = Join-Path $vhRoot 'scripts'
-$mbenchCheckout = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\target\release\mbench.exe'))
-$mbenchBundle = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\mbench.exe'))
-$mbench = if (Test-Path -LiteralPath $mbenchCheckout -PathType Leaf) { $mbenchCheckout } else { $mbenchBundle }
-if (-not (Test-Path -LiteralPath $mbench -PathType Leaf)) { throw "refused: no mbench at $mbench (cargo build --release first)" }
+$mbenchManifest = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\Cargo.toml'))
+$mbenchManifestText = $null
+if (Test-Path -LiteralPath $mbenchManifest -PathType Leaf) {
+    $mbenchManifestItem = Get-Item -LiteralPath $mbenchManifest -Force
+    if ((-not ($mbenchManifestItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) -and ($mbenchManifestItem.Length -le 262144)) { $mbenchManifestText = [IO.File]::ReadAllText($mbenchManifest) }
+}
+$mbenchRel = if ((Get-MbenchExeDecision -CargoTomlText $mbenchManifestText) -ceq 'CHECKOUT') { '..\target\release\mbench.exe' } else { '..\mbench.exe' }
+$mbench = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $mbenchRel))
+if (-not (Test-Path -LiteralPath $mbench -PathType Leaf)) { throw "refused: no mbench at $mbench (extract the whole Medusa Bench zip again; in a source checkout: cargo build --release first)" }
 $useRunnerGameDir = $rtNoBench -or ((([string]$launchProfile.game_dir_source) -ceq 'runner_launcher_config') -and (-not (Test-Path -LiteralPath (Join-Path $here 'game-dir.txt') -PathType Leaf)))
 if ($useRunnerGameDir) {
     # P1-3: the runner supplies the game folder: launcher-config.json paths.gameDir beside the exe

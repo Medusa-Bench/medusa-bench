@@ -54,6 +54,8 @@ class FakeRest:
         self.seq = 1000
         self.fail_delete = False
         self.fail_dm = False
+        self.webhooks = []
+        self.base = "https://fluxer.test/v1"
         self.msgs = {
             "ch-roles": [{"id": "M-roles", "content": cfg["reaction_roles"]["intro"]}],
             "ch-rules": [{"id": "M-rules", "content": cfg["messages"]["rules"]["text"].strip()}],
@@ -73,6 +75,8 @@ class FakeRest:
             return {"threads": list(self.threads.values())}
         if method == "GET" and base.endswith("/messages"):
             return self.msgs.get(base.split("/")[2], [])
+        if method == "GET" and base.startswith("/channels/") and base.endswith("/webhooks"):
+            return self.webhooks
         if method == "POST" and base.endswith("/post-data"):
             return {"threads": {t: {"first_message": self.first_messages.get(t)} for t in (body or {}).get("thread_ids", [])}}
         if method == "GET" and base.startswith("/channels/") and base.count("/") == 2:
@@ -1076,6 +1080,112 @@ class DispatcherTests(unittest.IsolatedAsyncioTestCase):
                 await disp.submit(*self.msg("a", i))
             await disp.idle()
         self.assertEqual(seen, [1, 2])
+
+
+def gh_release(tag, body="", assets=(), prerelease=False, draft=False, name=None):
+    return {"tag_name": tag, "name": name if name is not None else f"Medusa Bench {tag.lstrip('v')}", "body": body,
+            "draft": draft, "prerelease": prerelease,
+            "html_url": f"https://github.com/Medusa-Bench/medusa-bench/releases/tag/{tag}", "assets": list(assets)}
+
+
+def gh_asset(name, size=13276402, sha="7c66" + "0" * 60):
+    return {"name": name, "size": size, "digest": "sha256:" + sha,
+            "browser_download_url": f"https://github.com/Medusa-Bench/medusa-bench/releases/download/v0.1.1/{name}"}
+
+
+REL_BODY = """## Medusa Bench 0.1.1
+
+### How to update from 0.1.0
+1. Download `MedusaBench-0.1.1-windows.zip` and unzip it into a new folder.
+
+### New
+- **More tests in the launcher.**
+- New explosions scene
+
+### SHA-256
+`%(sha)s`  MedusaBench-0.1.1-windows.zip (13,276,402 bytes)
+""" % {"sha": "7c66" + "0" * 60}
+
+
+class ReleaseEmbedTests(unittest.TestCase):
+    def test_release_embed_from_github_release(self):
+        rel = gh_release("v0.1.1", REL_BODY, [gh_asset("MedusaBench-0.1.1-windows.zip"), gh_asset("SHA256SUMS", 96)])
+        e = mb.release_embed(rel)
+        self.assertEqual(e["title"], "Medusa Bench 0.1.1")
+        self.assertEqual(e["color"], mb.EMBED_COLOR)
+        self.assertEqual(e["url"], "https://github.com/Medusa-Bench/medusa-bench/releases/tag/v0.1.1")
+        self.assertEqual(e["footer"]["text"], "Medusa Bench · github.com/Medusa-Bench/medusa-bench")
+        self.assertIn("**How to update from 0.1.0**", e["description"])
+        self.assertIn("1. Download", e["description"])
+        self.assertIn("**New**", e["description"])
+        self.assertIn("• **More tests in the launcher.**", e["description"])
+        self.assertNotIn("##", e["description"])              # no raw markdown headings
+        self.assertNotIn("SHA-256", e["description"])         # hash section moved to its field
+        self.assertNotIn("Medusa Bench 0.1.1", e["description"].split("\n")[0])   # title line dropped
+        fields = {f["name"]: f["value"] for f in e["fields"]}
+        self.assertEqual(list(fields), ["Download", "SHA-256", "Verify"])
+        self.assertIn("[MedusaBench-0.1.1-windows.zip](", fields["Download"])
+        self.assertIn("12.7 MB", fields["Download"])
+        self.assertEqual(fields["SHA-256"], "`" + "7c66" + "0" * 60 + "`")
+        self.assertIn("[SHA256SUMS](", fields["Verify"])
+        self.assertIn("`Get-FileHash .\\MedusaBench-0.1.1-windows.zip -Algorithm SHA256`", fields["Verify"])
+
+    def test_release_embed_prerelease_and_hash_fallback(self):
+        body = "# Medusa Bench v0.1.0-rc5 (pre-release)\n\nFirst public build.\n\nSHA-256: `" + "a" * 64 + "`"
+        e = mb.release_embed(gh_release("v0.1.0-rc5", body, prerelease=True))
+        self.assertTrue(e["description"].startswith("**Pre-release build.**"))
+        self.assertNotIn("SHA-256:", e["description"])
+        self.assertEqual(e["fields"], [{"name": "SHA-256", "value": "`" + "a" * 64 + "`", "inline": False}])
+
+
+class ReleaseTests(Base):
+    def _patch_fetch(self, rels):
+        old = mb.fetch_releases
+        mb.fetch_releases = lambda repo=mb.RELEASES_REPO, opener=None: rels
+        self.addCleanup(setattr, mb, "fetch_releases", old)
+
+    async def test_first_check_seeds_history_and_posts_only_newest(self):
+        bot = await self.make()
+        rels = [gh_release("v0.1.1", REL_BODY, [gh_asset("MedusaBench-0.1.1-windows.zip"), gh_asset("SHA256SUMS", 96)]),
+                gh_release("v0.1.0"), gh_release("v0.1.0-rc5", prerelease=True),
+                gh_release("v0.1.2", draft=True)]
+        self._patch_fetch(rels)
+        self.assertEqual(await bot.release_check(), 1)
+        posts = self.rest.posts("ch-releases")
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0]["embeds"][0]["title"], "Medusa Bench 0.1.1")
+        self.assertEqual(sorted(bot.state["announced_releases"]), ["v0.1.0", "v0.1.0-rc5", "v0.1.1"])   # draft not recorded
+        self.assertEqual(await bot.release_check(), 0)                                     # nothing new -> nothing posted
+        rels.insert(0, gh_release("v0.1.2"))
+        rels.insert(0, gh_release("v0.1.3"))
+        self.assertEqual(await bot.release_check(), 2)
+        titles = [p["embeds"][0]["title"] for p in self.rest.posts("ch-releases")]
+        self.assertEqual(titles[-2:], ["Medusa Bench 0.1.2", "Medusa Bench 0.1.3"])        # oldest first
+        saved = json.loads((Path(self.tmp.name) / "bot_state.json").read_text(encoding="utf-8"))
+        self.assertIn("v0.1.3", saved["announced_releases"])
+
+    async def test_announcement_uses_the_webhook_when_present(self):
+        bot = await self.make(tweak=lambda r: r.webhooks.extend(
+            [{"id": "WH0", "type": 1, "name": "Other", "token": "x"},
+             {"id": "WH1", "type": 1, "name": "MedusaBench Releases", "token": "tok"}]))
+        sent = []
+        bot.webhook_execute = lambda wh, payload: sent.append((wh, payload)) or {}
+        self._patch_fetch([gh_release("v0.1.1", REL_BODY, [gh_asset("MedusaBench-0.1.1-windows.zip")])])
+        self.assertEqual(await bot.release_check(), 1)
+        self.assertEqual(self.rest.posts("ch-releases"), [])                               # not posted as the bot
+        self.assertEqual(sent[0][0], {"id": "WH1", "token": "tok"})
+        self.assertEqual(sent[0][1]["embeds"][0]["title"], "Medusa Bench 0.1.1")
+
+    async def test_webhook_failure_falls_back_to_bot_message(self):
+        bot = await self.make(tweak=lambda r: r.webhooks.append(
+            {"id": "WH1", "type": 1, "name": "MedusaBench Releases", "token": "tok"}))
+
+        def boom(wh, payload):
+            raise RuntimeError("webhook -> 404")
+        bot.webhook_execute = boom
+        self._patch_fetch([gh_release("v0.1.1")])
+        self.assertEqual(await bot.release_check(), 1)
+        self.assertEqual(len(self.rest.posts("ch-releases")), 1)
 
 
 class StartupTests(unittest.IsolatedAsyncioTestCase):

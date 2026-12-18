@@ -332,6 +332,8 @@ impl App {
         if wh > 0 {
             h += wh + 12;
         }
+        h += self.full_notes_h(ui, s, sw);
+        h += self.scene_grid_h(ui, s, sw);
         h += self.scene_card_h(ui, r, iw) + 12;
         h += self.hud_card_h(iw, r) + 12;
         let mh = self.metrics_card_h(ui, r, iw);
@@ -398,6 +400,8 @@ impl App {
             if r.optiscaler_fps {
                 y += banner_box(ui, c.x, y, sw, BannerKind::Warn, mbench_score::forkoverlay::WARNING) + 12;
             }
+            y = self.paint_full_notes(ui, c.x, y, sw, s);
+            y = self.paint_scene_grid(ui, c.x, y, sw, s);
             y = self.paint_scene_card(ui, c.x, y, sw, s, iw) + 12;
             y = self.paint_hud_card(ui, c.x, y, sw, r, iw) + 12;
             if self.metrics_card_h(ui, r, iw) > 0 {

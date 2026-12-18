@@ -149,7 +149,7 @@ impl App {
             None => "benchmark copy".into(),
             Some(rt) => match self.runtime_role(rt) {
                 crate::runtime_pick::Role::Blocked(_) if crate::runtime_pick::detect_only(rt) => "Detect only".into(),
-                crate::runtime_pick::Role::Blocked(_) if rt.launch == "run" || crate::runtime_pick::source_of(rt, &self.bench_root()) == Source::Runner => format!("{} not launchable", rt.display),
+                crate::runtime_pick::Role::Blocked(_) if rt.launch == "run" || self.rt_source(rt) == Source::Runner => format!("{} not launchable", rt.display),
                 crate::runtime_pick::Role::Blocked(_) => "benchmark copy".into(),
                 crate::runtime_pick::Role::BenchCopy | crate::runtime_pick::Role::Runner => {
                     let v = rt.version.as_deref().filter(|v| !v.is_empty());
@@ -323,7 +323,18 @@ impl App {
         let notices = self.save_notice_h(ui, sw) + perm_extra + self.warn_card_h(ui, sw) + self.error_card_h(ui, sw) + self.msg_card_h(ui, sw) + self.consent_card_h(ui, sw) + 12;
         let bottom_pad = CONTENT_PAD_BOTTOM;
         let top_pad = CONTENT_PAD_TOP;
-        top_pad + page_h + 10 + cfg_extra + 20 + 6 + card_h + 14 + 20 + 6 + setup_h + 12 + 20 + 6 + run_h + 12 + opt_h + 14 + act_h + reason_h + 12 + notices + bottom_pad + 8
+        top_pad + page_h + 10 + self.update_notice_h() + cfg_extra + 20 + 6 + card_h + 14 + 20 + 6 + setup_h + 12 + 20 + 6 + run_h + 12 + opt_h + 14 + act_h + reason_h + 12 + notices + bottom_pad + 8
+    }
+
+    /// The update notice line ("Update available: ...") when the startup check found one.
+    pub(super) fn update_notice_text(&self) -> Option<String> {
+        let a = self.update_answer.as_ref().filter(|a| a.ok && a.available)?;
+        Some(format!("Update available: {} (this build is {}).", a.latest, a.current))
+    }
+
+    /// Height of the update notice row plus its gap (0 when there is no update).
+    fn update_notice_h(&self) -> i32 {
+        if self.update_notice_text().is_some() { 40 + 10 } else { 0 }
     }
 
     fn start_page_head_h(&self, ui: &Ui, sw: i32) -> i32 {
@@ -363,6 +374,16 @@ impl App {
                 self.queue(Act::Nav(Dest::Setup));
             }
             y += self.start_page_head_h(ui, cw) + 10;
+            // A calm one-line update notice; the button opens the Data card (System > This PC).
+            if let Some(t) = self.update_notice_text() {
+                let r = Rc::new(c.x, y, cw, 40);
+                card_box(ui, r, th::SURFACE, th::LINE);
+                ui.text_left(Rc::new(c.x + 14, y, (cw - 14 - 130 - 14).max(80), 40), &t, Font::regular(13), th::FG);
+                if ui.button(kit::id_of("start-update"), Rc::new(r.right() - 10 - 120, y + 5, 120, 30), "See update", ButtonKind::Ghost, ButtonSize::Sm, true) {
+                    self.queue(Act::OpenUpdate);
+                }
+                y += self.update_notice_h();
+            }
             if self.sst.config_error.is_some() {
                 let ch = self.config_card_h(ui, cw);
                 self.paint_config_card(ui, c.x, y, cw, "start-config-open");

@@ -14,6 +14,7 @@ mod director_run;
 mod first_start;
 mod import_save;
 mod display_watch;
+mod fullscreen;
 mod fingerprint;
 mod leftovers;
 mod overlay_burn;
@@ -1498,6 +1499,9 @@ fn run_pack_run(pack: Option<PathBuf>, session: Vec<PathBuf>, probe: Option<Stri
             // T5: a session launch gives one card per pack; smallfix item 4: each is
             // labelled with its part and pack, then the labelled combined block.
             let cards: Vec<mbench_score::Card> = o.run_dir.iter().chain(o.part_dirs.iter()).filter(|d| mbench_detect::fsread::is_plain_dir(d)).map(|d| score_card(std::slice::from_ref(d), None)).collect();
+            if let Some(l) = no_score_line(o.valid, &cards) {
+                insert_after_pack_line(&mut out, &l);
+            }
             if !cards.is_empty() {
                 out.push('\n');
                 out.push_str(&mbench_score::render_session_text(&cards.iter().collect::<Vec<_>>()));
@@ -1506,6 +1510,18 @@ fn run_pack_run(pack: Option<PathBuf>, session: Vec<PathBuf>, probe: Option<Stri
         }
         Err(e) => emit(&host, 2, String::new(), format!("error: {e}\n")),
     }
+}
+
+/// A valid run that has no score says why in plain words (one line), instead of
+/// leaving "VALID" next to "MBENCH SCORE none". Mixed parts keep their own card lines.
+fn no_score_line(valid: bool, cards: &[mbench_score::Card]) -> Option<String> {
+    (valid && !cards.is_empty() && cards.iter().all(|c| c.score.is_none())).then(|| format!("VALID run, no score: {}\n", mbench_score::no_score_text(cards.iter().find_map(|c| c.no_score_reason))))
+}
+
+/// Put `line` right under the `pack run:` line (the lines before and after are unchanged).
+fn insert_after_pack_line(out: &mut String, line: &str) {
+    let at = out.find("pack run: ").map_or(0, |i| out[i..].find('\n').map_or(out.len(), |j| i + j + 1));
+    out.insert_str(at, line);
 }
 
 /// `vh verify` (S6a, §4). Output carries no path; privacy self-test first.
@@ -2337,6 +2353,27 @@ fn run_detect(package: Option<PathBuf>, json: bool, include_private: bool, scan_
 
 #[cfg(test)]
 mod tests {
+    /// A valid run without a score prints a plain reason under its `pack run: VALID` line;
+    /// a scored or invalid run prints no such line, and the machine-read prefixes stay.
+    #[test]
+    fn a_valid_run_without_a_score_says_why() {
+        use mbench_score::window::{RunWindows, WindowFps};
+        // One armed scene whose only window was left out: valid run, no score.
+        let left_out = WindowFps { scene: 0, lines: 10, crowd: None, fps_mean: Some(60.0), fps_min: Some(60.0), ms_per_frame_mean: Some(16.7), exclusions: vec!["FOCUS_LOST".into()], included: false, vram_drop: false, vram_headroom: None };
+        let none = || mbench_score::build_card(&[mbench_score::RunInput { label: "r".into(), result: Ok(RunWindows { windows: vec![left_out.clone()], run_exclusions: vec![], armed_scenes: Some(1), game_build: None, skipped: Vec::new() }), meta: mbench_score::RunMeta::default() }], None);
+        let c = none();
+        assert_eq!((c.score, c.no_score_reason), (None, Some("NO_VALID_WINDOWS")));
+        let line = super::no_score_line(true, &[none(), none()]).expect("a line");
+        assert_eq!(line, "VALID run, no score: no scene had a usable measurement, so there is nothing to score\n");
+        assert!(super::no_score_line(false, &[none()]).is_none(), "an invalid run says so already");
+        assert!(super::no_score_line(true, &[]).is_none());
+        let mut out = "pack run: VALID; tool exit 0; marker held true; plan 3 records, 3 positions, sha256 ab\ncodes: X\n".to_string();
+        super::insert_after_pack_line(&mut out, &line);
+        assert_eq!(out, format!("pack run: VALID; tool exit 0; marker held true; plan 3 records, 3 positions, sha256 ab\n{line}codes: X\n"));
+        let card = mbench_score::render_text(&c);
+        assert!(card.starts_with("MBENCH SCORE none (NO_VALID_WINDOWS): no scene had a usable measurement"), "{card}");
+    }
+
     /// Item 3: the sweep's `report: <dir>` line, its notes and the "saves:
     /// NOT restored" note, with folders in a profile that holds the real user
     /// name, pass the real `host_needles` self-test (so `emit` never blanks the

@@ -15,6 +15,7 @@ use crate::setup_status::PresentmonStatus;
 use crate::shell::{Layout, SystemTab};
 use crate::theme as th;
 use crate::theme::Rc;
+use crate::weblink::{self, Link};
 use std::path::Path;
 
 type ProblemLine = (String, Font, u32);
@@ -227,7 +228,7 @@ impl App {
         let mut h = 20 + 24 + 4;
         if let Some(rt) = self.runtime_pick.current() {
             h += 22 + 2;
-            let (src, folder) = (crate::runtime_pick::source_of(rt, &self.bench_root()), pages::friendly_path(&crate::runtime_pick::root_of(&rt.exe), self.host.env.user_profile.as_deref()));
+            let (src, folder) = (self.rt_source(rt), pages::friendly_path(&crate::runtime_pick::root_of(&rt.exe), self.host.env.user_profile.as_deref()));
             let role = self.runtime_role(rt);
             let src_t = runtime_src_text(rt, src, role);
             h += wrap_h(ui.cv, &format!("{} - {}", src_t, folder), Font::regular(12), iw) + 4;
@@ -262,7 +263,7 @@ impl App {
             let name = format!("{} {}", rt.display, rt.version.as_deref().unwrap_or("(version unknown)"));
             ui.text_left(Rc::new(ix, iy, iw, 22), &name, Font::medium(13), th::FG_TITLE);
             iy += 22 + 2;
-            let src = crate::runtime_pick::source_of(rt, &self.bench_root());
+            let src = self.rt_source(rt);
             let detect = crate::runtime_pick::detect_only(rt);
             let role = self.runtime_role(rt);
             let src_t = runtime_src_text(rt, src, role);
@@ -288,7 +289,7 @@ impl App {
             let thh = wrap_h(ui.cv, t, Font::regular(13), iw);
             ui.text_wrap(Rc::new(ix, iy + 6, iw, thh), t, Font::regular(13), th::WARN);
             iy += 6 + thh + 8;
-            let has_copy = self.runtime_pick.items.iter().any(|r| crate::runtime_pick::source_of(r, &self.bench_root()) == Source::BenchCopy);
+            let has_copy = self.runtime_pick.items.iter().any(|r| self.rt_source(r) == Source::BenchCopy);
             if ui.button(kit::id_of("sys-use-bench-default"), Rc::new(ix, iy, 250, 32), "Use the benchmark copy instead", ButtonKind::Default, ButtonSize::Sm, has_copy && !self.running() && self._mutex.is_some()) {
                 self.queue(Act::UseBenchCopyDefault);
             }
@@ -363,7 +364,7 @@ impl App {
                 } else {
                     out.push(format!("Saved to {shown}"));
                 }
-                out.push("Close Medusa Bench, extract the zip over the app folder, then start the launcher again.".to_string());
+                out.push(update_install_sentence(self.host.mbench_exe.as_deref().and_then(Path::parent), self.host.env.user_profile.as_deref()));
             } else if !a.ok {
                 out.push(update_download_failure_sentence(&a.code).to_string());
             }
@@ -444,6 +445,47 @@ impl App {
         y + h
     }
 
+    /// The links row: `(id, label, action)`. Ko-fi joins only once its
+    /// address is set in `weblink::KOFI`.
+    pub(super) fn link_entries() -> Vec<(&'static str, &'static str, Act)> {
+        let mut v = vec![
+            ("sys-link-community", "Community server", Act::OpenLink(Link::Community)),
+            ("sys-link-site", "Website", Act::OpenLink(Link::Site)),
+            ("sys-link-repo", "GitHub", Act::OpenLink(Link::Repo)),
+        ];
+        if !weblink::KOFI.is_empty() {
+            v.push(("sys-link-kofi", "Ko-fi", Act::OpenKofi));
+        }
+        v
+    }
+
+    fn links_card_h(&self) -> i32 {
+        20 + 24 + 4 + 32 + 20
+    }
+
+    fn paint_links_card(&self, ui: &mut Ui, x: i32, y: i32, sw: i32, iw: i32) -> i32 {
+        let h = self.links_card_h();
+        let rect = Rc::new(x, y, sw, h);
+        card_box(ui, rect, th::SURFACE, th::LINE);
+        ui.record_container(rect, "links-card");
+        let ix = x + 20;
+        let iy = y + 20;
+        ui.text_left(Rc::new(ix, iy, iw, 24), "Community and links", Font::semibold(15), th::FG_TITLE);
+        let mut bx = ix;
+        let by = iy + 28;
+        for (id, label, act) in Self::link_entries() {
+            let bw = (ui.cv.measure_text(label, Font::medium(12)).0.ceil() as i32 + 28).max(90);
+            if bx + bw > ix + iw {
+                break;
+            }
+            if ui.button(kit::id_of(id), Rc::new(bx, by, bw, 32), label, ButtonKind::Ghost, ButtonSize::Sm, true) {
+                self.queue(act);
+            }
+            bx += bw + 8;
+        }
+        y + h
+    }
+
     fn this_pc_warn_h(&self, ui: &Ui, sw: i32) -> i32 {
         match self.sys.as_ref().and_then(|g| pages::gpu_warning(&g.gpus)) {
             Some(t) => banner_box_h(ui, sw, &t) + 10,
@@ -457,13 +499,19 @@ impl App {
         h += self.this_pc_warn_h(ui, sw);
         h += self.this_pc_card_h(ui, iw) + 12;
         h += self.runwith_h(ui, iw) + 12;
-        h += self.data_card_h(ui, iw);
+        h += self.data_card_h(ui, iw) + 12;
+        h += self.links_card_h();
         h + 14
     }
 
     fn view_this_pc(&self, ui: &mut Ui, l: &Layout) {
         let sw = l.content_w();
         let total = self.this_pc_total(ui, sw);
+        // "See update" on the Benchmark page: scroll so the Data card is in view.
+        if self.scroll_to_data.replace(false) {
+            let iw = (sw - 40).max(120);
+            ui.state.set_scroll("main", (total - self.links_card_h() - 12 - self.data_card_h(ui, iw) - 14 - 12).max(0) as f32);
+        }
         ui.scroll_area("main", l.viewport, total, |ui, inner| {
             let c = l.content_rect(inner);
             let mut y = self.system_head(ui, c.x, c.y, sw);
@@ -474,7 +522,8 @@ impl App {
             }
             y = self.paint_this_pc_card(ui, c.x, y, sw, iw) + 12;
             y = self.paint_runwith_card(ui, c.x, y, sw, iw) + 12;
-            let _ = self.paint_data_card(ui, c.x, y, sw, iw);
+            y = self.paint_data_card(ui, c.x, y, sw, iw) + 12;
+            let _ = self.paint_links_card(ui, c.x, y, sw, iw);
         });
     }
 
@@ -934,6 +983,28 @@ pub(super) fn update_check_failure_sentence(code: &str) -> &'static str {
 }
 
 /// g10: fixed plain sentence for a failed update download.
+/// Where to extract an update zip. Its files sit in one top folder, `MedusaBench`, so
+/// extracting it into the folder that holds the app's `MedusaBench` folder replaces the
+/// files in place; extracting it "over" the app folder itself would nest a second one.
+/// `app_dir` is the folder of the launcher (None when it is not known).
+pub(super) fn update_install_sentence(app_dir: Option<&Path>, home: Option<&Path>) -> String {
+    let named_medusa = |d: &Path| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("MedusaBench"));
+    match app_dir {
+        Some(d) if named_medusa(d) && d.parent().is_some_and(|p| !p.as_os_str().is_empty()) => {
+            let parent = d.parent().unwrap_or(d);
+            format!(
+                "To install: close Medusa Bench, then extract the zip into {} (the folder that holds your MedusaBench folder) and choose to replace the files. Then start the launcher again.",
+                pages::friendly_path(parent, home)
+            )
+        }
+        Some(d) => format!(
+            "To install: close Medusa Bench, open the zip, and copy everything inside its MedusaBench folder into {}, replacing the files. Then start the launcher again.",
+            pages::friendly_path(d, home)
+        ),
+        None => "To install: close Medusa Bench, open the zip, and copy everything inside its MedusaBench folder into the folder that holds mbench-launcher.exe, replacing the files. Then start the launcher again.".to_string(),
+    }
+}
+
 pub(super) fn update_download_failure_sentence(code: &str) -> &'static str {
     match code {
         "FETCH_HASH_MISMATCH" => "The update could not be downloaded. The file did not match its checksum, so it was not saved.",

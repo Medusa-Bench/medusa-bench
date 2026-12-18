@@ -50,11 +50,16 @@ fn text(p: &Path) -> Option<String> {
     read_capped(p, CAP).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
+/// A per-scene picture (`scene-<n>.png`): never copied whole, each part gets its own, renumbered.
+fn is_scene_png(name: &str) -> bool {
+    name.strip_prefix("scene-").and_then(|n| n.strip_suffix(".png")).is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+}
+
 fn copy_files(from: &Path, to: &Path, skip: &[&str]) {
     let Ok(rd) = std::fs::read_dir(from) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if skip.contains(&name.as_str()) || !e.file_type().is_ok_and(|t| t.is_file()) {
+        if skip.contains(&name.as_str()) || is_scene_png(&name) || !e.file_type().is_ok_and(|t| t.is_file()) {
             continue;
         }
         if let Ok(b) = read_capped(&e.path(), CAP) {
@@ -63,11 +68,21 @@ fn copy_files(from: &Path, to: &Path, skip: &[&str]) {
     }
 }
 
+/// What [`split`] made: the part folders, and a plain note for each part whose
+/// scene pictures could not all be written (also kept in its `session-part.json`).
+#[derive(Debug, Default)]
+pub struct Split {
+    pub dirs: Vec<PathBuf>,
+    pub notes: Vec<String>,
+}
+
 /// Write one folder per part next to `launch_dir` (`<name>-p1`, `-p2`, ...).
 /// Best effort like `record_run`: the launch has happened; a part that cannot be
-/// written is skipped. Returns the folders made.
-pub fn split(launch_dir: &Path, rec: &PackRunRecord, spans: &[PartSpan]) -> Vec<PathBuf> {
-    let Some(parent) = launch_dir.parent() else { return Vec::new() };
+/// written is skipped. Each part holds only its own scenes' pictures, renumbered
+/// from 0 like its director log.
+pub fn split(launch_dir: &Path, rec: &PackRunRecord, spans: &[PartSpan]) -> Split {
+    let mut made = Split::default();
+    let Some(parent) = launch_dir.parent() else { return made };
     let name = launch_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let director = text(&launch_dir.join("vh").join("lbench-director.log"));
     let _ = put(
@@ -81,7 +96,6 @@ pub fn split(launch_dir: &Path, rec: &PackRunRecord, spans: &[PartSpan]) -> Vec<
             + "\n")
             .as_bytes(),
     );
-    let mut made = Vec::new();
     for (i, s) in spans.iter().enumerate() {
         let Ok(dir) = out::ensure_dir_in(parent, &format!("{name}-p{}", i + 1)) else { continue };
         // Raw files of the launch (summary, input script, ...), then the per-scene ones sliced.
@@ -99,14 +113,21 @@ pub fn split(launch_dir: &Path, rec: &PackRunRecord, spans: &[PartSpan]) -> Vec<
                 let _ = put(&dir, f, t.as_bytes());
             }
         }
-        for k in 0..s.scenes {
-            if let Ok(b) = read_capped(&launch_dir.join(format!("scene-{}.png", s.first_scene + k)), CAP) {
-                let _ = put(&dir, &format!("scene-{k}.png"), &b);
-            }
+        // A scene without a picture in the launch folder has none here either; a picture
+        // that is there but cannot be written is a note, never silence.
+        let failed: Vec<String> = (0..s.scenes)
+            .filter(|k| read_capped(&launch_dir.join(format!("scene-{}.png", s.first_scene + k)), CAP).is_ok_and(|b| put(&dir, &format!("scene-{k}.png"), &b).is_err()))
+            .map(|k| (k + 1).to_string())
+            .collect();
+        let mut part = json!({"schema": "mbench-session-part/1", "launch_folder": name, "part": i + 1, "of": spans.len()});
+        if !failed.is_empty() {
+            let note = format!("Part {} ({}): the picture of scene {} could not be saved in this part's folder, so it has no picture there.", i + 1, s.pack_id, failed.join(", "));
+            part["notes"] = json!([note]);
+            made.notes.push(note);
         }
-        let _ = put(&dir, PART_FILE, (serde_json::to_string_pretty(&json!({"schema": "mbench-session-part/1", "launch_folder": name, "part": i + 1, "of": spans.len()})).expect("serialize") + "\n").as_bytes());
+        let _ = put(&dir, PART_FILE, (serde_json::to_string_pretty(&part).expect("serialize") + "\n").as_bytes());
         if put(&dir, RECORD_FILE, part_record(rec, s).to_json().as_bytes()).is_ok() {
-            made.push(dir);
+            made.dirs.push(dir);
         }
     }
     made
@@ -134,7 +155,7 @@ mod tests {
             mbench_score::record::SceneMeta { scene: 0, time_min: Some(720), population: None, pair: None, motion: None },
             mbench_score::record::SceneMeta { scene: 2, time_min: Some(1320), population: Some(mbench_score::metrics::CrowdBand::Sterile), pair: None, motion: None },
         ]);
-        let made = split(&launch, &rec, &spans);
+        let made = split(&launch, &rec, &spans).dirs;
         assert_eq!(made.len(), 2);
         assert!(launch.join(SESSION_FILE).exists() && !launch.join(RECORD_FILE).exists(), "the launch folder is not a scored run");
         let r1 = PackRunRecord::parse(&std::fs::read_to_string(made[1].join(RECORD_FILE)).unwrap()).expect("parses");
@@ -150,5 +171,68 @@ mod tests {
         let r0 = PackRunRecord::parse(&std::fs::read_to_string(made[0].join(RECORD_FILE)).unwrap()).unwrap();
         assert_eq!(r0.unscored_positions, vec![0]);
         assert_eq!((r0.scenes.len(), r0.scenes[0].scene), (1, 0));
+        assert!(!made[0].join("scene-2.png").exists() && !made[1].join("scene-2.png").exists(), "no part keeps the launch's numbering");
+    }
+
+    /// A three-part launch (3 + 1 + 1 scenes, like the stored session): each part holds only
+    /// its own scenes' pictures, renumbered from 0, so its stills are its own scenes'.
+    #[test]
+    fn split_gives_each_part_its_own_pictures() {
+        let tmp = mbench_testkit::temp();
+        let root = tmp.path().to_path_buf();
+        let launch = mbench_testkit::mkdir(&root, "director-1797555404150");
+        mbench_testkit::put(&launch, "vh/lbench-director.log", "LBDIRECTOR 1\n5 START hook=1 build=1\n6 ARMED records=5 scenes=5 probe=1\n7 GO\n10 SCENE 0 DONE\n20 SCENE 1 DONE\n30 SCENE 2 DONE\n40 SCENE 3 DONE\n50 SCENE 4 DONE\n60 END\n");
+        // Scene n's picture is a flat grey of level 50 * n, so each still tells its scene.
+        let grey = |n: u8| {
+            let px: Vec<u8> = (0..8 * 8).flat_map(|_| [50 * n; 3]).collect();
+            mbench_sweep::shot::encode_png(&mbench_sweep::shot::Rgb { w: 8, h: 8, px })
+        };
+        for n in 0..5 {
+            mbench_testkit::put(&launch, &format!("scene-{n}.png"), grey(n));
+        }
+        let span = |id: &str, first: u16, scenes: u16| PartSpan { pack_id: id.into(), pack_sha256: [first as u8; 32], first_scene: first, scenes, unscored: vec![], stress: vec![], routes: vec![] };
+        let spans = vec![span("v02", 0, 3), span("v02-drive", 3, 1), span("v02-combat", 4, 1)];
+        let rec = PackRunRecord::new("v02+v02-drive+v02-combat", &"0".repeat(64), 1797555404150, Some(0));
+        let made = split(&launch, &rec, &spans);
+        assert_eq!(made.dirs.len(), 3);
+        assert!(made.notes.is_empty(), "{:?}", made.notes);
+        let pictures = |d: &Path| {
+            let mut v: Vec<(String, Vec<u8>)> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| is_scene_png(n)).map(|n| (n.clone(), std::fs::read(d.join(&n)).unwrap())).collect();
+            v.sort();
+            v
+        };
+        let want = |v: &[(u8, u8)]| v.iter().map(|(k, n)| (format!("scene-{k}.png"), grey(*n))).collect::<Vec<_>>();
+        assert_eq!(pictures(&made.dirs[0]), want(&[(0, 0), (1, 1), (2, 2)]));
+        assert_eq!(pictures(&made.dirs[1]), want(&[(0, 3)]));
+        assert_eq!(pictures(&made.dirs[2]), want(&[(0, 4)]));
+        // The still values a part's result (and its share file) carries come from its own scenes.
+        let lumas = |d: &Path| mbench_score::load::load_run(d, Some(0)).meta.stills.iter().map(|(k, st)| (*k, st.mean_luma.round() as u32)).collect::<Vec<_>>();
+        assert_eq!(lumas(&made.dirs[0]), vec![(0, 0), (1, 50), (2, 100)]);
+        assert_eq!(lumas(&made.dirs[1]), vec![(0, 150)]);
+        assert_eq!(lumas(&made.dirs[2]), vec![(0, 200)]);
+    }
+
+    /// A picture that cannot be written (a stale file of the same name in the part
+    /// folder) is a recorded note, in `session-part.json` and in what `split` returns.
+    #[test]
+    fn a_picture_that_cannot_be_written_is_a_note() {
+        let tmp = mbench_testkit::temp();
+        let root = tmp.path().to_path_buf();
+        let launch = mbench_testkit::mkdir(&root, "director-1797555404150");
+        mbench_testkit::put(&launch, "vh/lbench-director.log", "LBDIRECTOR 1\n5 START hook=1 build=1\n6 ARMED records=2 scenes=2 probe=1\n7 GO\n10 SCENE 0 DONE\n20 SCENE 1 DONE\n30 END\n");
+        mbench_testkit::put(&launch, "scene-0.png", b"a");
+        mbench_testkit::put(&launch, "scene-1.png", b"b");
+        mbench_testkit::put(&root, "director-1797555404150-p2/scene-0.png", b"stale");
+        let span = |id: &str, first: u16| PartSpan { pack_id: id.into(), pack_sha256: [first as u8; 32], first_scene: first, scenes: 1, unscored: vec![], stress: vec![], routes: vec![] };
+        let rec = PackRunRecord::new("a+b", &"0".repeat(64), 1797555404150, Some(0));
+        let made = split(&launch, &rec, &[span("a", 0), span("b", 1)]);
+        assert_eq!(made.dirs.len(), 2, "the part is still made");
+        assert_eq!(made.notes.len(), 1, "{:?}", made.notes);
+        assert!(made.notes[0].starts_with("Part 2 (b): the picture of scene 1 could not be saved"), "{}", made.notes[0]);
+        let part: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(made.dirs[1].join(PART_FILE)).unwrap()).unwrap();
+        assert_eq!(part["notes"][0].as_str(), Some(made.notes[0].as_str()));
+        let first: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(made.dirs[0].join(PART_FILE)).unwrap()).unwrap();
+        assert!(first.get("notes").is_none(), "a part without a failure has no notes");
+        assert_eq!(std::fs::read(made.dirs[0].join("scene-0.png")).unwrap(), b"a");
     }
 }

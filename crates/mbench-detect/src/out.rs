@@ -282,6 +282,21 @@ pub fn write_new_loose_in(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), Ou
     f.flush().map_err(|_| OutErr::Io)
 }
 
+/// Live numbers (stdout-mode capture): create one new file `name` (any
+/// [`valid_loose_name`]) in the plain folder `dir` and return it open for
+/// writing with NO sharing: while the caller holds it, no other open of that
+/// file (read, write or delete) succeeds. Create-new (never an existing file,
+/// never through a link at `name`); the same name and folder checks as
+/// [`write_new_loose_in`]. The caller writes through the handle and drops it.
+pub fn create_new_held_in(dir: &Path, name: &str) -> Result<File, OutErr> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+    if !valid_loose_name(name) || !plain_dir_not_reparse(dir) {
+        return Err(OutErr::BadName);
+    }
+    OpenOptions::new().write(true).create_new(true).share_mode(0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0).open(dir.join(name)).map_err(|_| OutErr::Io)
+}
+
 /// T6: append to a log file of a plain folder (made when missing).
 pub fn append_loose_in(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), OutErr> {
     if !valid_loose_name(name) || !plain_dir_not_reparse(dir) {

@@ -98,6 +98,11 @@ fn make_icon(size: u8) -> HICON {
 }
 
 const TIMER: usize = 1;
+
+/// One `WM_MOUSEWHEEL` delta in notches (120 = one notch), fractions kept.
+fn wheel_step(delta: i16) -> f32 {
+    f32::from(delta) / 120.0
+}
 const TICK_MS: u32 = 500;
 
 /// What an action does. Kept as a plain value the widget code queues and the
@@ -109,6 +114,8 @@ enum Act {
     ResultsTab(ResultsTab),
     SystemTab(SystemTab),
     Card(usize),
+    /// The Benchmark page's update notice: open System > This PC at the Data card.
+    OpenUpdate,
     TogglePm,
     /// The one HUD-level control of Start options (Off, Strip, Advanced, Full).
     CycleHud,
@@ -167,6 +174,19 @@ enum Act {
     OpenShare,
     CloseShare,
     ShareExport,
+    ShareCopyPath,
+    ShareOpenFolder,
+    ShareOpenUpload,
+    /// Result upload: show the consent (no helper starts here).
+    UploadBegin,
+    /// The consent's Upload button: the only act that starts the upload helper.
+    UploadConfirm,
+    /// Leave the consent, or stop the running upload helper.
+    UploadCancel,
+    /// Open the approval page for the helper's validated code.
+    UploadApprove,
+    UploadOpenResult,
+    UploadCopyLink,
     OpenDetails,
     OpenLogsView,
     WizPick,
@@ -217,6 +237,21 @@ enum Act {
     OpenUpdatesFolder,
     /// g10: copy the validated manual-update link (zip or release page).
     CopyUpdateLink,
+    /// Open one of the project's fixed web addresses (System page links row).
+    OpenLink(crate::weblink::Link),
+    /// Open the Ko-fi page (only offered while its address is set).
+    OpenKofi,
+}
+
+/// The upload panel of the share window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UploadStage {
+    /// Only the "Upload to medusabench.com" button.
+    Idle,
+    /// The consent text with Upload and Cancel; nothing has started.
+    Consent,
+    /// Started (or refused before starting): the helper's progress and final word.
+    Active,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,32 +313,76 @@ struct Wiz {
     confirm: Option<String>,
 }
 
-/// Build the `mbench-share/1` document of one run folder and save it as a new `.lbshare`
-/// file in that folder (never overwrites). The document passes the plausibility validator
-/// and the host privacy self-test first. Returns the file name.
-fn export_lbshare(env: &mbench_detect::scan::HostEnv, dir: &std::path::Path) -> Result<String, &'static str> {
+/// Build the share document of one run folder and save it as `result.lbshare` in that
+/// folder. A readable `result.lbshare` already there is reused (same `submission_id`, so the
+/// site never counts the run twice); it is rebuilt once, keeping that id, when the graphics
+/// card or driver in it differs from what the run itself recorded (an older build took them
+/// from the PC at export time). The GPU and driver come from the run's own records when it
+/// has them. The document passes the plausibility validator and the host privacy self-test
+/// first. Returns the file's full path and whether the file already there was kept as it was.
+fn export_lbshare(env: &mbench_detect::scan::HostEnv, dir: &std::path::Path) -> Result<(PathBuf, bool), String> {
+    let name = format!("result.{}", mbench_score::share::EXT);
+    let png_name = format!("result.{}", "png");
+    let existing = dir.join(&name);
+    let old = if existing.is_file() {
+        let doc = mbench_detect::fsread::read_capped(&existing, 4 * 1024 * 1024).ok().and_then(|b| String::from_utf8(b).ok()).and_then(|t| mbench_score::share::parse(&t));
+        if doc.is_none() {
+            return Err("A result.lbshare file in this run's folder could not be read. Remove it and try again.".into());
+        }
+        doc
+    } else {
+        None
+    };
+    let (gpu, source) = crate::report::gpu_for_dir(dir);
+    if let Some(o) = &old {
+        if !share_gpu_outdated(o, gpu.as_ref().filter(|_| source == crate::report::GpuSource::Recorded)) {
+            return Ok((existing, true));
+        }
+    }
+    let id = old.as_ref().map_or_else(mbench_score::share::new_submission_id, |o| o.submission_id.clone());
+    let (json, doc) = match share_doc_of(env, dir, gpu, &id) {
+        Ok(v) => v,
+        // The run cannot be rebuilt (for example it no longer scores): keep the file it has.
+        Err(_) if old.is_some() => return Ok((existing, true)),
+        Err(e) => return Err(e),
+    };
+    if old.is_some() {
+        // Rebuild: replace the older file and its picture (same submission id).
+        if !mbench_detect::out::discard_loose_file_in(dir, &name) {
+            return Err("Could not replace the older share file in this run's folder.".into());
+        }
+        let _ = mbench_detect::out::discard_loose_file_in(dir, &png_name);
+    }
+    mbench_detect::out::write_new_file_in(dir, &name, json.as_bytes()).map_err(|_| "Could not write the share file.".to_string())?;
+    let _ = mbench_detect::out::write_new_file_in(dir, &png_name, &crate::sharecard::png(&doc));
+    Ok((existing, false))
+}
+
+/// An older share file holds another card or driver than the run itself recorded.
+/// Without a recorded adapter there is nothing to correct it with.
+fn share_gpu_outdated(old: &mbench_score::share::ShareDoc, recorded: Option<&mbench_score::GpuInfo>) -> bool {
+    recorded.is_some_and(|g| old.hw.gpu_name.as_deref() != Some(g.name.as_str()) || old.hw.driver != g.driver)
+}
+
+/// The checked share document of one run folder: its JSON and the document.
+fn share_doc_of(env: &mbench_detect::scan::HostEnv, dir: &std::path::Path, gpu: Option<mbench_score::GpuInfo>, id: &str) -> Result<(String, mbench_score::share::ShareDoc), String> {
     let run = mbench_score::load::load_run(dir, None);
-    let gpu = mbench_detect::sys::real_gpu().ok().map(|g| mbench_score::GpuInfo { name: g.name, vendor_id: format!("0x{:04x}", g.vendor_id), device_id: format!("0x{:04x}", g.device_id), driver: g.umd_version });
     let card = mbench_score::build_card(&[run], gpu);
-    let doc = mbench_score::share::from_card(&card, &mbench_score::share::new_submission_id());
+    if card.partial {
+        return Err("This part did not finish all of its scenes, so it cannot be shared. Only a part that finished every scene can go on the site.".into());
+    }
+    if card.score.is_none() {
+        return Err("This part has no score, so it cannot be shared.".into());
+    }
+    let doc = mbench_score::share::from_card(&card, id);
     if !mbench_score::validate::is_ok(&mbench_score::validate::validate(&doc)) {
-        return Err("This result does not look complete or consistent enough to share (no score, partial or odd numbers).");
+        return Err("This part's numbers did not pass the share check (odd or inconsistent values), so it cannot be shared.".into());
     }
     let json = mbench_score::share::to_json(&doc);
     if !mbench_detect::sys::host_needles(env).self_test(json.as_bytes()).is_empty() {
-        return Err("The export was stopped by the privacy check. Nothing was written.");
+        return Err("The export was stopped by the privacy check. Nothing was written.".into());
     }
-    for n in 0..100u32 {
-        let name = if n == 0 { format!("result.{}", mbench_score::share::EXT) } else { format!("result-{n}.{}", mbench_score::share::EXT) };
-        match mbench_detect::out::write_new_file_in(dir, &name, json.as_bytes()) {
-            Ok(()) => {
-                let _ = mbench_detect::out::write_new_file_in(dir, &name.replace(".lbshare", ".png"), &crate::sharecard::png(&doc));
-                return Ok(name);
-            }
-            Err(_) => continue,
-        }
-    }
-    Err("Too many exported files in that folder.")
+    Ok((json, doc))
 }
 
 /// The two offered cards: the v0.2 benchmark (Standard or Extended) and Explosions only.
@@ -375,6 +454,52 @@ type PicComp = (PathBuf, PathBuf, u32, i32, u32, u32, Vec<u8>);
 /// P1-9 test seam: the first start (production: `spawn::first_start`, the `mbench setup first-start` verb).
 #[cfg(test)]
 type CopyStartSeam = fn(&Host, &(dyn Fn(&str) + Sync)) -> spawn::WizAnswer;
+
+/// Scroll lag: the inputs `ViewCache` was computed from (all in memory, cheap to compare).
+#[derive(Debug, Clone, PartialEq)]
+struct ViewKey {
+    bench_root: PathBuf,
+    runs_root: PathBuf,
+    play_install: Option<PathBuf>,
+    items: Vec<RtKey>,
+}
+
+/// One runtime row's in-memory identity: exe, data folder, launch kind, profile id.
+#[derive(Debug, Clone, PartialEq)]
+struct RtKey {
+    exe: PathBuf,
+    data_root: Option<PathBuf>,
+    launch: String,
+    id: String,
+}
+
+impl RtKey {
+    fn of(r: &mbench_detect::runtimes::RuntimeInfo) -> Self {
+        RtKey { exe: r.exe.clone(), data_root: r.data_root.clone(), launch: r.launch.clone(), id: r.id.clone() }
+    }
+}
+
+/// One runtime row's shown facts. `stamp` (size, modified time) lets a refresh
+/// keep the role of an unchanged program file without hashing it again.
+#[derive(Debug, Clone)]
+struct RtFacts {
+    key: RtKey,
+    stamp: Option<(u64, Option<std::time::SystemTime>)>,
+    source: Source,
+    role: crate::runtime_pick::Role,
+}
+
+/// Scroll lag: what the screens show from the disk, computed once per refresh
+/// instead of on every draw (a wheel tick repaints the whole window).
+#[derive(Debug, Clone, Default)]
+struct ViewCache {
+    key: Option<ViewKey>,
+    copy_todo: Option<(&'static str, &'static str, Act)>,
+    stale_partial: bool,
+    copy_path_ok: bool,
+    helper_present: bool,
+    rt: Vec<RtFacts>,
+}
 
 #[allow(dead_code)]
 struct App {
@@ -473,6 +598,17 @@ struct App {
     rt_msg: String,
     /// Exe pins used by the launcher's launchability predicate (compiled-in; tests set fixtures).
     pins: Vec<mbench_runtime::exe_pins::ExePin>,
+    /// Scroll lag: the disk facts the screens show, refreshed on the timer, after
+    /// state changes and after actions. Paint only reads them.
+    vc: ViewCache,
+    /// The next This PC frame scrolls to the Data card (set by the update notice).
+    scroll_to_data: std::cell::Cell<bool>,
+    /// True while `paint` runs: shown facts come from `vc`, never from the disk.
+    /// Start, `next_part` and every action keep their fresh checks.
+    painting: std::cell::Cell<bool>,
+    /// Tests: keep `vc` across frames like the window does (frames refresh it otherwise).
+    #[cfg(test)]
+    vc_hold: bool,
     host: Host,
     /// Save import test seam: replaces `spawn::import_save` (no real game folder is read in tests).
     #[cfg(test)]
@@ -498,6 +634,26 @@ struct App {
     manage_open: bool,
     share_open: bool,
     share_msg: String,
+    /// The share file written (or reused) by the last export.
+    share_path: Option<PathBuf>,
+    /// Result upload from the share window (`upload.rs`, `spawn::start_upload`).
+    upload_stage: UploadStage,
+    upload_run: Option<spawn::UploadRun>,
+    /// What the helper said so far, copied on the timer; paint reads only this.
+    upload_view: crate::upload::Progress,
+    /// Feedback of the open and copy buttons.
+    upload_note: String,
+    /// The window was closed while an approved upload was sending: the launcher
+    /// (window hidden) exits when it ends, at the latest at this time.
+    upload_exit_at: Option<Instant>,
+    /// Tests: start this stand-in (exe, argv) instead of the real helper.
+    #[cfg(test)]
+    upload_seam: Option<(PathBuf, Vec<std::ffi::OsString>)>,
+    /// Tests: the command line the launcher built for the real helper.
+    #[cfg(test)]
+    upload_argv_seen: Vec<std::ffi::OsString>,
+    #[cfg(test)]
+    upload_off_override: Option<bool>,
     result_note: String,
     rows: Vec<Row>,
     entries: Vec<HistoryEntry>,
@@ -656,6 +812,9 @@ impl App {
 
     /// d8: does the default copy target have a stale `.partial` folder?
     fn stale_partial_present(&self) -> bool {
+        if self.cached() {
+            return self.vc.stale_partial;
+        }
         let Some(to) = self.default_copy_target() else { return false };
         let mut s = to.as_os_str().to_os_string();
         s.push(".partial");
@@ -707,7 +866,85 @@ impl App {
 
     /// The role of one runtime for this launcher (one predicate for every screen).
     fn runtime_role(&self, r: &mbench_detect::runtimes::RuntimeInfo) -> crate::runtime_pick::Role {
+        if let Some(f) = self.cached_rt(r) {
+            return f.role;
+        }
         crate::runtime_pick::role(r, &self.bench_root(), self.host.config.play_install.as_deref(), &self.pins)
+    }
+
+    /// Where one runtime comes from (install, benchmark copy, runner); cached while painting.
+    pub(crate) fn rt_source(&self, r: &mbench_detect::runtimes::RuntimeInfo) -> Source {
+        if let Some(f) = self.cached_rt(r) {
+            return f.source;
+        }
+        crate::runtime_pick::source_of(r, &self.bench_root())
+    }
+
+    /// Scroll lag: true while painting with a filled cache (paint reads, never the disk).
+    fn cached(&self) -> bool {
+        self.painting.get() && self.vc.key.is_some()
+    }
+
+    fn cached_rt(&self, r: &mbench_detect::runtimes::RuntimeInfo) -> Option<&RtFacts> {
+        if !self.cached() {
+            return None;
+        }
+        self.vc.rt.iter().find(|f| f.key.exe == r.exe && f.key.id == r.id && f.key.launch == r.launch && f.key.data_root == r.data_root)
+    }
+
+    fn view_key(&self) -> ViewKey {
+        ViewKey {
+            bench_root: self.bench_root(),
+            runs_root: self.host.config.runs_root.clone(),
+            play_install: self.host.config.play_install.clone(),
+            items: self.runtime_pick.items.iter().map(RtKey::of).collect(),
+        }
+    }
+
+    /// Scroll lag: recompute the shown disk facts (timer, state change, action).
+    /// A runtime whose program file has the same size and time keeps its role, so
+    /// a runner is not hashed again on every refresh.
+    fn refresh_view_cache(&mut self) {
+        let key = self.view_key();
+        let same_ctx = self.vc.key.as_ref().is_some_and(|k| k.bench_root == key.bench_root && k.play_install == key.play_install);
+        let old = std::mem::take(&mut self.vc.rt);
+        let play = self.host.config.play_install.clone();
+        let rt = self
+            .runtime_pick
+            .items
+            .iter()
+            .map(|r| {
+                let k = RtKey::of(r);
+                let source = crate::runtime_pick::source_of(r, &key.bench_root);
+                let stamp = std::fs::metadata(&r.exe).ok().map(|m| (m.len(), m.modified().ok()));
+                let kept = old.iter().find(|o| same_ctx && o.key == k && o.source == source && o.stamp.is_some() && o.stamp == stamp).map(|o| o.role);
+                let role = kept.unwrap_or_else(|| crate::runtime_pick::role(r, &key.bench_root, play.as_deref(), &self.pins));
+                RtFacts { key: k, stamp, source, role }
+            })
+            .collect();
+        self.vc.key = None;
+        self.vc.copy_todo = self.copy_todo();
+        self.vc.stale_partial = self.stale_partial_present();
+        self.vc.copy_path_ok = self.copy_path_ok();
+        self.vc.helper_present = self.helper_present();
+        self.vc.rt = rt;
+        self.vc.key = Some(key);
+    }
+
+    /// The benchmark copy folder is a plain folder (Open folder / Remove are offered).
+    pub(crate) fn copy_path_ok(&self) -> bool {
+        if self.cached() {
+            return self.vc.copy_path_ok;
+        }
+        self.sst.benchmark_copy.path.as_ref().is_some_and(|p| mbench_detect::fsread::is_plain_dir(p))
+    }
+
+    /// The online helper (mbench-fetch.exe) is beside the tool.
+    pub(crate) fn helper_present(&self) -> bool {
+        if self.cached() {
+            return self.vc.helper_present;
+        }
+        spawn::fetch_helper(&self.host).is_some()
     }
 
     /// The selected runtime when it is a launchable runner forwarded with `--runtime`.
@@ -831,7 +1068,12 @@ impl App {
     /// Why the currently selected runner cannot be used (non-portable, unpinned, ...).
     fn runner_block(&self) -> Option<String> {
         let r = self.runtime_pick.current()?;
-        let note = crate::runtime_pick::runner_block_note(r, &self.bench_root(), self.host.config.play_install.as_deref(), &self.pins)?;
+        // Same rule as `runtime_pick::runner_block_note`, through the (paint-cached) role.
+        let runnerish = r.launch == "run" || self.rt_source(r) == Source::Runner;
+        let note = match self.runtime_role(r) {
+            crate::runtime_pick::Role::Blocked(n) if runnerish => n,
+            _ => return None,
+        };
         Some(format!("{} cannot be used for a run: {}. Pick another runner or a benchmark copy.", r.display, note))
     }
 
@@ -1730,14 +1972,92 @@ impl App {
         }
     }
 
+    /// An upload helper is running (started and not finished).
+    fn upload_busy(&self) -> bool {
+        self.upload_run.as_ref().is_some_and(|r| !r.snapshot().done)
+    }
+
+    /// An approved upload is sending (the helper must be left to finish).
+    fn upload_sending(&self) -> bool {
+        self.upload_run.as_ref().is_some_and(|r| r.sending())
+    }
+
+    /// Closed during an approved upload: exit once it has ended or the wait ran out.
+    fn upload_exit_due(&self, now: Instant) -> bool {
+        self.upload_exit_at.is_some_and(|limit| self.run.is_none() && (!self.upload_sending() || now >= limit))
+    }
+
+    fn upload_reset(&mut self) {
+        self.upload_stage = UploadStage::Idle;
+        self.upload_run = None;
+        self.upload_view = crate::upload::Progress::default();
+        self.upload_note.clear();
+    }
+
+    /// `MBENCH_NO_UPLOAD` is set (not empty, not `0`).
+    fn upload_off(&self) -> bool {
+        #[cfg(test)]
+        if let Some(v) = self.upload_off_override {
+            return v;
+        }
+        crate::upload::opted_out()
+    }
+
+    /// The consent's Upload button: save (or reuse) the share file, then start
+    /// `mbench-fetch.exe upload --file <path>`. Nothing starts without the
+    /// consent shown in this share window.
+    fn start_upload(&mut self) {
+        if self.upload_stage != UploadStage::Consent || self.upload_busy() {
+            return;
+        }
+        self.upload_note.clear();
+        self.upload_run = None;
+        self.upload_stage = UploadStage::Active;
+        if self.upload_off() {
+            self.upload_view = crate::upload::Progress::not_started(crate::upload::OPTED_OUT_TEXT);
+            return;
+        }
+        self.share_export();
+        let Some(path) = self.share_path.clone() else {
+            let why = std::mem::take(&mut self.share_msg);
+            self.upload_view = crate::upload::Progress::not_started(&why);
+            return;
+        };
+        self.share_msg.clear();
+        #[cfg(test)]
+        let started = match self.upload_seam.clone() {
+            Some((exe, argv)) => match spawn::fetch_helper(&self.host).ok_or(spawn::UPLOAD_NO_HELPER).and_then(|_| spawn::upload_argv(&path).ok_or(spawn::UPLOAD_BAD_FILE)) {
+                Ok(real) => {
+                    self.upload_argv_seen = real;
+                    spawn::spawn_upload(&exe, &argv, Duration::from_secs(30)).map_err(|_| spawn::UPLOAD_NOT_STARTED)
+                }
+                Err(e) => Err(e),
+            },
+            None => Err(spawn::UPLOAD_NOT_STARTED),
+        };
+        #[cfg(not(test))]
+        let started = spawn::start_upload(&self.host, &path);
+        match started {
+            Ok(run) => {
+                self.upload_view = run.snapshot();
+                self.upload_run = Some(run);
+            }
+            Err(why) => self.upload_view = crate::upload::Progress::not_started(why),
+        }
+    }
+
     fn share_export(&mut self) {
+        self.share_path = None;
         let Some(dir) = self.shown.as_ref().and_then(|s| s.dir.clone()) else {
             self.share_msg = "Open a result first.".into();
             return;
         };
         self.share_msg = match export_lbshare(&self.host.env, &dir) {
-            Ok(name) => format!("Saved {name} in the run's results folder. Nothing was sent anywhere."),
-            Err(e) => e.into(),
+            Ok((path, reused)) => {
+                self.share_path = Some(path);
+                if reused { "Saved earlier: this is the same file. Nothing was sent anywhere.".into() } else { "Saved. Nothing was sent anywhere.".into() }
+            }
+            Err(e) => e,
         };
     }
 
@@ -1987,6 +2307,9 @@ impl App {
     /// The copy's open to-do after it is ready: the first start, then the save
     /// (text, button label, action); `None` when both are done.
     fn copy_todo(&self) -> Option<(&'static str, &'static str, Act)> {
+        if self.cached() {
+            return self.vc.copy_todo;
+        }
         if !self.copy_saves_ready() {
             // S-GENERIC order: a generic copy names the record-and-accept step first.
             let t = if self.copy_is_generic() { views_setup::FIRST_START_TODO_GENERIC } else { views_setup::FIRST_START_TODO };
@@ -2319,6 +2642,10 @@ impl App {
                     self.auto_pick();
                 }
             }
+            Act::OpenUpdate => {
+                self.act(Act::SystemTab(SystemTab::ThisPc));
+                self.scroll_to_data.set(true);
+            }
             Act::SystemTab(t) => {
                 self.ui_state.borrow_mut().close_select();
                 self.system_tab = t;
@@ -2553,9 +2880,63 @@ impl App {
             Act::OpenShare => {
                 self.share_open = true;
                 self.share_msg.clear();
+                self.share_path = None;
+                // Each window session asks for consent again; a running upload stays shown.
+                if !self.upload_busy() {
+                    self.upload_reset();
+                }
+            }
+            Act::UploadBegin => {
+                if !self.upload_busy() && !self.upload_off() {
+                    self.upload_reset();
+                    self.upload_stage = UploadStage::Consent;
+                }
+            }
+            Act::UploadConfirm => self.start_upload(),
+            Act::UploadCancel => match self.upload_stage {
+                UploadStage::Consent => self.upload_reset(),
+                UploadStage::Active => {
+                    // Once approved the helper is sending: it is never ended.
+                    if let Some(run) = self.upload_run.as_ref().filter(|r| !r.sending()) {
+                        run.cancel();
+                    }
+                }
+                UploadStage::Idle => {}
+            },
+            Act::UploadApprove => {
+                let code = self.upload_view.code.as_ref().map(|(c, _)| c.clone()).unwrap_or_default();
+                self.upload_note = if spawn::open_upload_approval(&code) { String::new() } else { "Could not open the browser. Type the address below instead.".into() };
+            }
+            Act::UploadOpenResult => {
+                let url = self.upload_view.results.last().map(|r| r.url.clone()).unwrap_or_default();
+                self.upload_note = if spawn::open_upload_result(&url) { String::new() } else { "Could not open the result page.".into() };
+            }
+            Act::UploadCopyLink => {
+                let url = self.upload_view.results.last().map(|r| r.url.clone()).filter(|u| crate::upload::result_url_ok(u));
+                self.upload_note = match url {
+                    Some(u) if spawn::copy_text(&u) => "Link copied.".into(),
+                    _ => "Could not copy the link.".into(),
+                };
             }
             Act::CloseShare => self.share_open = false,
             Act::ShareExport => self.share_export(),
+            Act::ShareCopyPath => {
+                let path = self.share_path.as_ref().and_then(|p| p.to_str()).filter(|p| p.is_ascii()).map(str::to_string);
+                self.share_msg = match path {
+                    Some(p) if spawn::copy_text(&p) => "Path copied.".into(),
+                    _ => "Could not copy the path.".into(),
+                };
+            }
+            Act::ShareOpenFolder => {
+                if !self.share_path.as_ref().and_then(|p| p.parent()).is_some_and(spawn::open_folder) {
+                    self.share_msg = "Could not open the folder.".into();
+                }
+            }
+            Act::ShareOpenUpload => {
+                if !crate::weblink::open(crate::weblink::Link::Upload) {
+                    self.share_msg = "Could not open the upload page.".into();
+                }
+            }
             Act::OpenDetails => {
                 self.dest = Dest::Results;
                 self.results_tab = ResultsTab::Details;
@@ -2745,6 +3126,12 @@ impl App {
                     self.update_note = if spawn::copy_text(&url) { msg.to_string() } else { "Could not copy the link to the clipboard.".into() };
                 }
             }
+            Act::OpenLink(l) => {
+                let _ = crate::weblink::open(l);
+            }
+            Act::OpenKofi => {
+                let _ = crate::weblink::open_kofi();
+            }
         }
     }
 
@@ -2861,6 +3248,9 @@ impl App {
             self.pm_fetch_busy = false;
             self.apply_pm_fetch(a);
         }
+        if let Some(run) = self.upload_run.as_ref() {
+            self.upload_view = run.snapshot();
+        }
         if let Some(a) = self.update_check_slot.lock().ok().and_then(|mut s| s.take()) {
             self.update_checking = false;
             self.update_answer = Some(a);
@@ -2970,10 +3360,21 @@ impl App {
 
     fn tick(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);
+        if self.upload_exit_due(Instant::now()) {
+            self.upload_exit_at = None;
+            // SAFETY: this process's own window (closed by the user earlier).
+            let _ = unsafe { DestroyWindow(self.hwnd) };
+            return;
+        }
         if self.ticks % 50 == 1 {
             self.refresh_pm_perm();
         }
         self.collect();
+        // Scroll lag: the shown disk facts follow the disk on the timer (not during a run,
+        // whose screen does not show them).
+        if !self.running() {
+            self.refresh_view_cache();
+        }
         if self.pm_answer.is_none() && !self.pm_busy && self.ticks >= 1 {
             self.refresh_pm_check();
         }
@@ -3196,7 +3597,9 @@ impl App {
         }
         // SAFETY: restores this process's own window and repaints it.
         unsafe {
-            if self.closing {
+            if self.closing && self.upload_sending() {
+                self.upload_exit_at = Some(Instant::now() + spawn::UPLOAD_EXIT_WAIT);
+            } else if self.closing {
                 let _ = DestroyWindow(self.hwnd);
             } else {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
@@ -3322,11 +3725,22 @@ impl App {
         if self._mutex.is_none() {
             let _ = self.ensure_launcher_lock();
         }
+        // Scroll lag: the disk facts are computed at most once per frame and kept
+        // across frames; only an in-memory change (or the timer / an action) refreshes them.
+        #[cfg(test)]
+        if !self.vc_hold {
+            self.vc.key = None;
+        }
+        if self.vc.key.as_ref() != Some(&self.view_key()) {
+            self.refresh_view_cache();
+        }
         {
             let mut slot = self.ensure_canvas(px_w.max(1), px_h.max(1));
             if let Some(cv) = slot.as_mut() {
                 cv.begin_frame(th::BG);
+                self.painting.set(true);
                 self.paint(cv);
+                self.painting.set(false);
                 cv.end_frame();
             }
         }
@@ -3334,6 +3748,9 @@ impl App {
         let any = !acts.is_empty();
         for a in acts {
             self.act(a);
+        }
+        if any {
+            self.refresh_view_cache();
         }
         any
     }
@@ -3374,11 +3791,11 @@ impl App {
         self.pic_drag.set(false);
     }
 
-    fn mouse_wheel(&self, x: i32, y: i32, notches: i32) {
+    fn mouse_wheel(&self, x: i32, y: i32, step: f32) {
         let l = self.pointer_logical(x, y);
         let mut inp = self.frame_input.borrow_mut();
         inp.pointer = l;
-        inp.wheel += notches as f32;
+        inp.wheel += step;
     }
 
     /// Keyboard: Tab / arrows move the focus ring over every clickable hit, Enter or Space
@@ -3513,13 +3930,14 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
     let default_state_dir = host.state_dir.clone();
     let rt_default = default_state_dir.as_deref().and_then(mbench_detect::runtimes::read_default);
     let prefs = default_state_dir.as_deref().map(crate::prefs::load_from).unwrap_or_default();
-    let first_run = sst0.first_run;
+    // Opens on Setup until setup is complete (a first run, or partly done).
+    let open_setup = setup_status::opens_on_setup(&sst0, rt_default.is_some());
     let mut app = App {
         hwnd,
         scale,
         monitor_px: monitor_px_of(hwnd),
         canvas: RefCell::new(None),
-        dest: if first_run { Dest::Setup } else { Dest::Benchmark },
+        dest: if open_setup { Dest::Setup } else { Dest::Benchmark },
         results_tab: ResultsTab::Summary,
         system_tab: SystemTab::ThisPc,
         card: CARD_V02,
@@ -3594,6 +4012,11 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
         rt_default,
         rt_msg: String::new(),
         pins: mbench_runtime::exe_pins::pins(),
+        vc: ViewCache::default(),
+        scroll_to_data: std::cell::Cell::new(false),
+        painting: std::cell::Cell::new(false),
+        #[cfg(test)]
+        vc_hold: false,
         host,
         #[cfg(test)]
         copy_start_seam: None,
@@ -3612,10 +4035,22 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
         sys: None,
         sys_slot: Arc::new(Mutex::new(None)),
         setup_skipped: false,
-        onboarding_forced: first_run,
+        onboarding_forced: open_setup,
         manage_open: false,
         share_open: false,
         share_msg: String::new(),
+        share_path: None,
+        upload_stage: UploadStage::Idle,
+        upload_run: None,
+        upload_view: crate::upload::Progress::default(),
+        upload_note: String::new(),
+        upload_exit_at: None,
+        #[cfg(test)]
+        upload_seam: None,
+        #[cfg(test)]
+        upload_argv_seen: Vec::new(),
+        #[cfg(test)]
+        upload_off_override: None,
         result_note: String::new(),
         rows: Vec::new(),
         entries: Vec::new(),
@@ -4095,7 +4530,12 @@ fn wndproc_inner(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             return LRESULT(0);
         }
         WM_MOUSEWHEEL => {
-            let notches = i32::from(((w.0 >> 16) & 0xffff) as i16) / 120;
+            // Scroll lag: keep the fractional step (touchpads and smooth-scroll mice send
+            // less than one notch at a time); a zero step changes nothing and is not repainted.
+            let step = wheel_step(((w.0 >> 16) & 0xffff) as i16);
+            if step == 0.0 {
+                return LRESULT(0);
+            }
             let (sx, sy) = ((l.0 & 0xffff) as i16 as i32, ((l.0 >> 16) & 0xffff) as i16 as i32);
             let mut pt = POINT { x: sx, y: sy };
             // SAFETY: converts this window's screen coordinates to client coordinates.
@@ -4104,7 +4544,7 @@ fn wndproc_inner(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             APP.with(|a| {
                 if let Ok(a) = a.try_borrow() {
                     if let Some(a) = a.as_ref() {
-                        a.mouse_wheel(cx, cy, notches);
+                        a.mouse_wheel(cx, cy, step);
                         // SAFETY: repaints this window.
                         let _ = unsafe { InvalidateRect(Some(a.hwnd), None, false) };
                     }
@@ -4151,6 +4591,13 @@ fn wndproc_inner(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 match a.as_mut() {
                     Some(a) if a.run.is_some() => {
                         a.closing = true;
+                        true
+                    }
+                    // An approved upload is sending and saving its delete key:
+                    // let the helper finish (bounded) before the launcher exits.
+                    Some(a) if a.upload_sending() => {
+                        a.closing = true;
+                        a.upload_exit_at = Some(Instant::now() + spawn::UPLOAD_EXIT_WAIT);
                         true
                     }
                     _ => false,
@@ -4634,6 +5081,17 @@ mod tests {
         app.last_frame.borrow().hits.iter().find(|h| h.id == id && h.enabled).map(|h| h.rect)
     }
 
+    /// The texts of the Details tab of the shown result; the Results tab is restored after.
+    fn details_texts(app: &mut App, w: i32, h: i32) -> String {
+        let tab = app.results_tab;
+        app.results_tab = ResultsTab::Details;
+        frame(app, w, h);
+        let t = texts(app).join("\n");
+        app.results_tab = tab;
+        frame(app, w, h);
+        t
+    }
+
     fn hit_named(app: &App, name: &str) -> Option<Rc> {
         hit_by_id(app, k::id_of(name))
     }
@@ -4980,6 +5438,55 @@ mod tests {
             assert!(!all.contains("--"), "no command-line flag in the onboarding text");
             let src = include_str!("views_setup.rs");
             assert!(!src.contains("--from") && !src.contains("--runtime") && !src.contains("\"--\""), "no command-line flag in the setup view");
+        });
+    }
+
+    /// Four installs and a portable (unpinned) VODKA runner whose program file is `vodka_len` bytes.
+    fn four_installs_and_vodka(root: &std::path::Path, vodka_len: usize) -> (Vec<mbench_detect::runtimes::RuntimeInfo>, usize) {
+        use mbench_testkit as tk;
+        let games = tk::mkdir(root, "Games");
+        for (d, v) in [("Larp\\main\\Larp", "1.3.1-amd-rc.1"), ("Larp\\old\\Larp", "1.1.8-amd"), ("Larp\\newer\\Larp", "1.2.4-amd"), ("Larp\\test\\Larp", "1.3.1-amd-rc.3")] {
+            tk::put(&games, &format!("{d}\\bin\\larp.exe"), b"MZ");
+            tk::put(&games, &format!("{d}\\BUILD.txt"), format!("LarpCity v{v} - Windows AMD [Test] (FULL)\n"));
+        }
+        let mut exe = vec![0u8; vodka_len.max(2)];
+        exe[..2].copy_from_slice(b"MZ");
+        tk::put(&games, "Larp\\vodka-test\\vodka.exe", &exe);
+        tk::put(&games, "Larp\\vodka-test\\vodka-portable.txt", b"");
+        let env = mbench_detect::scan::HostEnv { local_appdata: Some(tk::mkdir(root, "la")), appdata: Some(tk::mkdir(root, "ad")), ..Default::default() };
+        let res = mbench_detect::scan::scan(std::slice::from_ref(&games), mbench_detect::scan::Budget::default());
+        let list = mbench_detect::runtimes::list(&env, &res.runner_roots());
+        let vodka_i = list.iter().position(|r| r.id == "vodka" && r.exe.ends_with("vodka.exe")).expect("VODKA is listed");
+        (list, vodka_i)
+    }
+
+    /// Scroll lag: time 100 frames of the Benchmark view and of the Setup page with
+    /// the install list (four installs and a VODKA runner with a full-size program
+    /// file). Run with `--ignored --nocapture`; it prints ms per frame.
+    #[test]
+    #[ignore]
+    fn paint_timing_benchmark_and_setup() {
+        let t = mbench_testkit::temp();
+        let (list, vodka_i) = four_installs_and_vodka(t.path(), 16 << 20);
+        with_app(|app| {
+            app.runtime_pick = RuntimePicker::new(list);
+            app.runtime_pick.selected = vodka_i;
+            // As in the window: the cache lives across frames (the timer refreshes it).
+            app.vc_hold = true;
+            for (name, dest) in [("benchmark", Dest::Benchmark), ("setup", Dest::Setup)] {
+                app.dest = dest;
+                let _ = app.render_to_canvas(1120, 800);
+                let t0 = Instant::now();
+                for i in 0..100 {
+                    {
+                        let mut inp = app.frame_input.borrow_mut();
+                        inp.pointer = (600, 400);
+                        inp.wheel = if i % 2 == 0 { -1.0 } else { 1.0 };
+                    }
+                    let _ = app.render_to_canvas(1120, 800);
+                }
+                eprintln!("TIMING {name}: {:.2} ms per frame (100 frames)", t0.elapsed().as_secs_f64() * 1000.0 / 100.0);
+            }
         });
     }
 
@@ -5422,9 +5929,12 @@ mod tests {
             assert!(all.contains("Test GPU 9000") && all.contains("32.0.1"));
             assert!(all.contains("Since your last run"));
             assert!(all.contains("No earlier comparable run."));
-            assert!(all.contains("Flight 1") && all.contains("Drive") && all.contains("Close explosions"));
             assert!(all.contains("1% low") && all.contains("34.8 fps"));
-            assert!(all.contains("1% low 47.9"));
+            // The scene picture cards live on the Details tab.
+            assert!(!all.contains("Close explosions"), "{all}");
+            let det = details_texts(app, 1120, 1200);
+            assert!(det.contains("Flight 1") && det.contains("Drive") && det.contains("Close explosions"), "{det}");
+            assert!(det.contains("1% low 47.9"), "{det}");
             assert!(hit_named(app, "res-primary").is_some());
             assert!(hit_named(app, "res-share").is_some());
             assert!(hit_named(app, "res-copy").is_some());
@@ -5436,9 +5946,20 @@ mod tests {
             frame(app, 1120, 1200);
             let modal = texts(app).join("\n");
             assert!(modal.contains("Share a result"), "{modal}");
-            assert!(modal.contains("Export .lbshare file"));
-            assert!(modal.contains("Upload and auto-share come with the results site."));
+            assert!(modal.contains("Save share file"));
+            assert!(modal.contains("Sharing: "), "{modal}");
             assert!(hit_named(app, "share-export").is_some());
+            // After a save the modal shows the full path and the three follow-up buttons.
+            app.share_path = Some(PathBuf::from(r"C:\Users\x\AppData\Local\mbench\runs\d\r\result.lbshare"));
+            frame(app, 1120, 1200);
+            let modal = texts(app).join("\n");
+            assert!(modal.contains(r"\result.lbshare"), "{modal}");
+            assert!(modal.contains("paste the path into the file name box"), "{modal}");
+            for id in ["share-copy-path", "share-open-folder", "share-open-upload"] {
+                assert!(hit_named(app, id).is_some(), "{id}");
+            }
+            assert!(violations(app).is_empty(), "share modal violations: {:?}", violations(app));
+            app.share_path = None;
             assert!(violations(app).is_empty(), "share modal violations: {:?}", violations(app));
             assert!(tap_named(app, "share-close", 1120, 1200));
             assert!(!app.share_open);
@@ -5553,11 +6074,16 @@ mod tests {
             assert!(all.contains("Graphics device removed"));
             assert!(all.contains("Open logs"));
             assert!(!all.contains("Valid run"));
+            // The summary shows the note as one line; Details has it in full and the muted scene cards.
+            assert!(app.last_frame.borrow().texts.iter().any(|t| t.text.contains("deliberately long") && !t.wrap));
+            app.results_tab = ResultsTab::Details;
+            frame(app, 1120, 1300);
             assert_eq!(texts(app).iter().filter(|t| t.as_str() == "not reached").count(), 3, "three unmeasured scenes are muted placeholders");
-            assert!(all.contains("deliberately long so that it has to wrap"));
-            // The warning text draw is wrapped and not trimmed.
             let w = app.last_frame.borrow().texts.iter().find(|t| t.text.contains("deliberately long")).cloned().expect("warning text");
             assert!(w.wrap && !w.ellipsis);
+            assert!(violations(app).is_empty(), "{:?}", violations(app));
+            app.results_tab = ResultsTab::Summary;
+            frame(app, 1120, 1300);
             assert!(violations(app).is_empty(), "{:?}", violations(app));
             assert!(hit_named(app, "res-primary").is_some());
             assert!(hit_named(app, "res-share").is_none(), "Share needs a folder");
@@ -5581,12 +6107,12 @@ mod tests {
             r.missing_scenes = vec![2];
             let mut s = shown_of("Quick check", "2026-12-15 11:00", r, None);
             s.status = Some(HistoryStatus::Partial);
-            s.status_text = "Partial: scene 3 not measured".into();
+            s.status_text = "Partial: scene 3 not reached".into();
             app.shown = Some(s);
             app.dest = Dest::Results;
             frame(app, 1120, 1200);
             let all = texts(app).join("\n");
-            assert!(all.contains("Partial result: scene 3 not measured"), "{all}");
+            assert!(all.contains("Partial result: scene 3 not reached"), "{all}");
             assert!(!all.contains("run ended early"));
             assert!(violations(app).is_empty(), "{:?}", violations(app));
             // Chained one-launch parts: one tab per test.
@@ -5611,7 +6137,8 @@ mod tests {
             frame(app, 1120, 1200);
             let all = texts(app).join("\n");
             assert!(all.contains("Flights") && all.contains("Driving") && all.contains("Explosions"), "{all}");
-            assert!(tap_child(app, "result-parts", 1, 1120, 1200));
+            assert!(hit_named(app, "result-parts").is_none(), "the part tabs are gone from the summary");
+            assert!(tap_named(app, "res-part-row-1", 1120, 1200));
             assert_eq!(app.sel_part, 1);
             assert!(app.shown.as_ref().is_some_and(|s| s.test_label == "v0.2 Driving"));
             frame(app, 1120, 1200);
@@ -5704,7 +6231,7 @@ mod tests {
             app.sel_part = 0;
             frame(app, 1120, 1500);
             let all = texts(app).join("\n");
-            assert!(all.contains("Combined: rendered frames per second"), "{all}");
+            assert!(all.contains("Whole run: rendered frames per second over all parts"), "{all}");
             assert!(all.contains("All 3 parts combined: Flights, Driving, Explosions (4 scenes)."), "{all}");
             assert!(all.contains("Score: geometric mean across every scene, 100 = 60 fps."), "{all}");
             let lines = texts(app);
@@ -5742,7 +6269,7 @@ mod tests {
             app.sel_part = 0;
             frame(app, 1120, 1500);
             let all = texts(app).join("\n");
-            assert!(all.contains("Combined: frames per second (game meter)"), "{all}");
+            assert!(all.contains("Whole run: frames per second over all parts (game meter)"), "{all}");
             assert!(all.contains("All 2 parts combined: Flights, Driving (3 scenes)."), "{all}");
             let lines = texts(app);
             assert!(lines.iter().any(|x| x == "60.0"), "meter combined fps 60.0 in {all}");
@@ -5842,7 +6369,7 @@ mod tests {
             app.dest = Dest::Results;
             frame(app, 1120, 1500);
             let all = texts(app).join("\n");
-            assert!(all.contains("Combined: parts are not directly comparable"), "{all}");
+            assert!(all.contains("Whole run: parts are not directly comparable"), "{all}");
             assert!(all.contains("different settings presets were used"), "{all}");
             assert!(all.contains("different comparability keys"), "{all}");
             assert!(all.contains("so the combined score is not shown"), "{all}");
@@ -5915,8 +6442,8 @@ mod tests {
             assert!(all.contains("Explosions (not measured)"), "{all}");
             assert!(!all.contains("All 2 parts combined"), "must not claim all present parts were all declared: {all}");
             assert!(!all.contains("All 3 parts combined"), "{all}");
-            assert!(!all.contains("Valid run"), "selected part banner must not claim the session is valid: {all}");
-            assert!(all.contains("Partial result: 2 of 3 parts measured"), "{all}");
+            assert!(!all.contains("Valid run"), "the verdict must not claim the session is valid: {all}");
+            assert!(all.contains("Partial run: ") && all.contains("Explosions not run"), "{all}");
             assert!(violations(app).is_empty(), "{:?}", violations(app));
         });
     }
@@ -6208,7 +6735,7 @@ mod tests {
             partial.warnings.clear();
             let mut ps = shown_of("Quick check", "2026-12-15 11:00", partial, None);
             ps.status = Some(HistoryStatus::Partial);
-            ps.status_text = "Partial: scene 3 not measured".into();
+            ps.status_text = "Partial: scene 3 not reached".into();
             app.shown = Some(ps);
             audit_sizes(app, "results partial");
             let cur = valid_report(43.6);
@@ -6513,6 +7040,23 @@ mod tests {
         app.pm_answer = Some(spawn::WizAnswer { ok: true, code: String::new(), text: "PresentMon is in place.".into(), lines: vec![] });
         shot(&mut app, "ui-p2a-onboarding-runner");
         shot_scrolled(&mut app, "ui-firstrun-bottom", 10000.0);
+        // Setup partly done (a setup file and a ready copy, tools still missing): "Finish setup".
+        app.sst = ready_sst();
+        app.sst.benchmark_copy.path = Some(app.host.config.bench_root.clone());
+        app.sst.tools.status = ToolsStatus::Missing;
+        app.sst.tools.verified = false;
+        app.sst.tools.reason = "The benchmark tools have not been added yet.".into();
+        app.pm_answer = Some(spawn::WizAnswer { ok: false, code: "PRESENTMON_MISSING".into(), text: "PresentMon (the frame-time recorder) is not in place.".into(), lines: vec![] });
+        app.runtime_pick = RuntimePicker::new(vec![copy.clone(), install.clone(), vodka.clone()]);
+        app.runtime_pick.selected = 0;
+        shot(&mut app, "ui-setup-finish");
+        shot_scrolled(&mut app, "ui-setup-finish-steps", 260.0);
+        // The normal Setup page: the copy card says what the benchmark copy is.
+        app.setup_skipped = true;
+        shot(&mut app, "ui-setup-copy-card");
+        app.setup_skipped = false;
+        app.sst = ready_sst();
+        app.pm_answer = None;
 
         // Benchmark start (runs on the benchmark copy).
         app.runtime_pick = RuntimePicker::new(vec![install.clone(), copy.clone()]);
@@ -6528,6 +7072,9 @@ mod tests {
         shot(&mut app, "ui-p2a-start");
         app.quick = true;
         shot(&mut app, "ui-p2a-start-quick");
+        app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0-rc5".into(), latest: "v0.1.0".into(), available: true, manual: false, ..Default::default() });
+        shot(&mut app, "ui-start-update-notice");
+        app.update_answer = None;
         app.quick = false;
         app.setup = Setup { my_settings: true, profile: profile::Profile { console: Console::SeriesS, res: profile::Res::P1440 }, upscaler: profile::Upscaler::Quality };
         shot(&mut app, "ui-p2a-start-my-settings");
@@ -6611,7 +7158,7 @@ mod tests {
         partial.warnings.clear();
         let mut ps = shown_of("Quick check", "2026-12-15 11:00", partial, Some(PathBuf::from(r"C:\Larp\runs\run")));
         ps.status = Some(HistoryStatus::Partial);
-        ps.status_text = "Partial: scene 3 not measured".into();
+        ps.status_text = "Partial: scene 3 not reached".into();
         app.shown = Some(ps);
         shot(&mut app, "ui-p2a-results-partial");
         let mut r2 = valid_report(45.1);
@@ -6632,10 +7179,45 @@ mod tests {
         app.results.clear();
         app.shown = Some(shown_of("Quick check", "2026-12-15 10:33", cur.clone(), Some(PathBuf::from(r"C:\Larp\runs\run"))));
         app.share_open = true;
-        app.share_msg = "Saved result.lbshare in the run's results folder. Nothing was sent anywhere.".into();
         shot(&mut app, "ui-p2a-results-share");
-        app.share_open = false;
+        app.share_msg = "Saved. Nothing was sent anywhere.".into();
+        app.share_path = Some(PathBuf::from(r"C:\Users\you\AppData\Local\mbench\runs\2026-12-15\director-1797090671112-p1\result.lbshare"));
+        shot(&mut app, "ui-p2a-results-share-saved");
         app.share_msg.clear();
+        app.share_path = None;
+        // Result upload states (stand-in progress; no helper is started).
+        {
+            use crate::upload::progress_of;
+            let url = "https://medusabench.com/r/abcdefghijklmnopqrstuvwxyz";
+            let r_new = format!("RESULT 1 new {url}");
+            let r_old = format!("RESULT 1 existing {url}");
+            app.upload_off_override = Some(false);
+            app.upload_stage = UploadStage::Idle;
+            shot(&mut app, "ui-upload-0-idle");
+            app.upload_stage = UploadStage::Consent;
+            shot(&mut app, "ui-upload-1-consent");
+            app.upload_stage = UploadStage::Active;
+            let states: Vec<(&str, crate::upload::Progress)> = vec![
+                ("ui-upload-2-starting", progress_of(&[], None)),
+                ("ui-upload-3-code", progress_of(&["CODE k7m2qx4d 600"], None)),
+                ("ui-upload-4-approved", progress_of(&["CODE k7m2qx4d 600", "APPROVED"], None)),
+                ("ui-upload-5-uploaded", progress_of(&["CODE k7m2qx4d 600", "APPROVED", &r_new, "OK: 1 result is shared on medusabench.com."], Some(0))),
+                ("ui-upload-6-existing", progress_of(&["CODE k7m2qx4d 600", "APPROVED", &r_old, "OK: 1 result is shared on medusabench.com."], Some(0))),
+                ("ui-upload-7-refused", progress_of(&["CODE k7m2qx4d 600", "REFUSED UPLOAD_EXPIRED: x."], Some(3))),
+                ("ui-upload-8-refused-after-link", progress_of(&["CODE k7m2qx4d 600", "APPROVED", &r_new, "REFUSED UPLOAD_TOKEN_NOT_SAVED: x."], Some(3))),
+                ("ui-upload-9-broken", progress_of(&["hello"], Some(0))),
+            ];
+            for (name, p) in states {
+                app.upload_view = p;
+                shot(&mut app, name);
+            }
+            app.upload_stage = UploadStage::Idle;
+            app.upload_view = crate::upload::Progress::default();
+            app.upload_off_override = Some(true);
+            shot(&mut app, "ui-upload-a-opted-out");
+            app.upload_off_override = None;
+        }
+        app.share_open = false;
         for tab in [ResultsTab::Details, ResultsTab::History, ResultsTab::Compare, ResultsTab::Sweep] {
             app.results_tab = tab;
             shot(&mut app, &format!("ui-p2a-results-{}", tab.label().to_lowercase()));
@@ -7315,15 +7897,85 @@ mod tests {
         copy_into(&src, "run", tmp.path());
         let fake = mbench_testkit::FakeProfile::new();
         match export_lbshare(&fake.host_env(), &run) {
-            Ok(name) => {
-                assert!(name.ends_with(".lbshare"));
-                assert!(run.join(&name).is_file());
-                assert!(run.join(name.replace(".lbshare", ".png")).is_file());
+            Ok((path, reused)) => {
+                assert!(!reused);
+                assert_eq!(path, run.join("result.lbshare"));
+                assert!(path.is_file());
+                assert!(run.join("result.png").is_file());
+                let first = std::fs::read(&path).unwrap();
+                // A second export reuses the first file: same bytes, same submission id, no copy.
+                let (again, reused) = export_lbshare(&fake.host_env(), &run).unwrap();
+                assert!(reused);
+                assert_eq!(again, path);
+                assert_eq!(std::fs::read(&again).unwrap(), first);
+                assert!(!run.join("result-1.lbshare").exists());
             }
             Err(e) => assert!(!e.is_empty() && !e.contains('\\') && !e.contains('/'), "{e}"),
         }
+        // A share file already in the folder is reused as it is: same bytes (same submission
+        // id), no `result-1` copy, whatever the second export would have built.
+        // The fixture records no adapter, so any GPU in the file is kept.
+        let card = mbench_score::build_card(&[mbench_score::load::load_run(&run, None)], None);
+        let doc = mbench_score::share::to_json(&mbench_score::share::from_card(&card, &mbench_score::share::new_submission_id()));
+        tk::overwrite(&run.join("result.lbshare"), &doc);
+        for _ in 0..2 {
+            let (path, reused) = export_lbshare(&fake.host_env(), &run).expect("reuse");
+            assert!(reused);
+            assert_eq!(path, run.join("result.lbshare"));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), doc);
+        }
+        assert!(!run.join("result-1.lbshare").exists());
+        // An unreadable file is never replaced silently.
+        tk::overwrite(&run.join("result.lbshare"), b"not a share file");
+        assert!(export_lbshare(&fake.host_env(), &run).unwrap_err().contains("could not be read"));
+        assert!(!run.join("result-1.lbshare").exists());
     }
 
+
+    #[test]
+    fn export_lbshare_rebuilds_an_older_file_once_when_the_recorded_gpu_differs() {
+        use mbench_testkit as tk;
+        const ADAPTER: &str = r#"{"attrs":{"adapter":{"device_id":30032,"name":"AMD Radeon RX 9070","umd_version":"32.0.21025.1024","vendor_id":4098,"vram_mb":16191},"comparable":true,"schema":"mbench-log/1"},"code":"RUN_START","level":"INFO"}"#;
+        let fake = mbench_testkit::FakeProfile::new();
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mbench-score/tests/fixtures");
+        for name in ["clancy-1797509522856", "director-1797090671112", "director-1797091714343", "director-1797092210777"] {
+            let tmp = tk::temp();
+            let run = tk::mkdir(tmp.path(), "run");
+            for e in std::fs::read_dir(fixtures.join(name)).unwrap().flatten() {
+                let dst = tk::put(&run, &e.file_name().to_string_lossy(), b"");
+                tk::copy(&e.path(), &dst);
+            }
+            tk::put(&run, "lbench.log.jsonl", ADAPTER);
+            // A file from an older build that took another PC's card and driver.
+            let card = mbench_score::build_card(&[mbench_score::load::load_run(&run, None)], Some(mbench_score::GpuInfo { name: "Old PC GPU".into(), vendor_id: "0x10de".into(), device_id: "0x0001".into(), driver: Some("1.0".into()) }));
+            let mut old = mbench_score::share::from_card(&card, &mbench_score::share::new_submission_id());
+            old.hw.gpu_name = Some("Old PC GPU".into());
+            old.hw.driver = Some("1.0".into());
+            tk::put(&run, "result.lbshare", mbench_score::share::to_json(&old));
+            let recorded = report::gpu_for_dir(&run).0;
+            assert_eq!(recorded.as_ref().map(|g| g.name.as_str()), Some("AMD Radeon RX 9070"));
+            assert!(share_gpu_outdated(&old, recorded.as_ref()), "{name}");
+            let before = std::fs::read(run.join("result.lbshare")).unwrap();
+            let (path, kept) = export_lbshare(&fake.host_env(), &run).expect("export");
+            let doc = mbench_score::share::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(doc.submission_id, old.submission_id, "{name}: the id is kept");
+            if kept {
+                // The run cannot be rebuilt (these fixtures do not score): the older file stays as it was.
+                assert_eq!(std::fs::read(&path).unwrap(), before, "{name}");
+            } else {
+                assert_eq!(doc.hw.gpu_name.as_deref(), Some("AMD Radeon RX 9070"), "{name}");
+                assert_eq!(doc.hw.driver.as_deref(), Some("32.0.21025.1024"), "{name}");
+                assert!(export_lbshare(&fake.host_env(), &run).unwrap().1, "{name}: reused once rebuilt");
+            }
+            assert!(!run.join("result-1.lbshare").exists());
+            // A file that already matches the recorded card and driver is not outdated.
+            let mut fixed = old.clone();
+            fixed.hw.gpu_name = Some("AMD Radeon RX 9070".into());
+            fixed.hw.driver = Some("32.0.21025.1024".into());
+            assert!(!share_gpu_outdated(&fixed, recorded.as_ref()));
+            assert!(!share_gpu_outdated(&old, None), "no recorded adapter: keep the file");
+        }
+    }
 
     fn hpart(dir: PathBuf, pack_id: &str, label: &str, score: Option<f64>, fps: Option<f64>, low: Option<f64>, status: HistoryStatus) -> crate::history::HistoryPart {
         crate::history::HistoryPart {
@@ -7935,6 +8587,36 @@ mod tests {
     }
 
     #[test]
+    fn system_links_row_has_its_buttons_and_hides_an_unset_kofi() {
+        with_app(|app| {
+            app.sst = ready_sst();
+            app.dest = Dest::System;
+            app.system_tab = SystemTab::ThisPc;
+            app.ui_state.borrow_mut().set_scroll("main", 100_000.0);
+            frame(app, 1120, 900);
+            frame(app, 1120, 900);
+            let all = texts(app).join("\n");
+            assert!(all.contains("Community and links"), "{all}");
+            let mut last: Option<Rc> = None;
+            for name in ["sys-link-community", "sys-link-site", "sys-link-repo"] {
+                let r = hit_named(app, name).unwrap_or_else(|| panic!("{name} has a hit target"));
+                assert!(r.w >= 90 && r.h >= 32, "{name} {r:?}");
+                if let Some(p) = last {
+                    assert!(r.x >= p.x + p.w && r.y == p.y, "{name} sits right of the one before");
+                }
+                last = Some(r);
+            }
+            let entries = App::link_entries();
+            assert_eq!(entries.iter().any(|e| e.0 == "sys-link-kofi"), !crate::weblink::KOFI.is_empty());
+            if crate::weblink::KOFI.is_empty() {
+                assert!(hit_named(app, "sys-link-kofi").is_none(), "an unset Ko-fi draws nothing");
+                assert!(!all.contains("Ko-fi"), "{all}");
+            }
+            assert_eq!(entries[0].2, Act::OpenLink(crate::weblink::Link::Community));
+        });
+    }
+
+    #[test]
     fn system_update_card_shows_states_and_actions() {
         with_app(|app| {
             app.sst = ready_sst();
@@ -7968,7 +8650,7 @@ mod tests {
             frame(app, 1120, 1400);
             let all = texts(app).join("\n");
             assert!(all.contains("Saved to") && all.contains("medusa-bench-v0.2.0.zip"), "{all}");
-            assert!(all.contains("extract the zip over the app folder"));
+            assert!(all.contains("copy everything inside its MedusaBench folder into") && !all.contains("over the app folder"), "{all}");
             assert!(hit_named(app, "sys-update-open").is_some());
             // A failed check shows the launcher's own sentence, not the helper text.
             app.update_answer = Some(spawn::UpdateCheck { ok: false, code: "FETCH_HTTP_FAILED".into(), text: "child text must not be shown".into(), ..Default::default() });
@@ -9084,6 +9766,52 @@ mod tests {
     }
 
     #[test]
+    fn results_summary_first_screen_has_share_and_parts_at_every_audit_size() {
+        with_app(|app| {
+            let mut parts = Vec::new();
+            for (i, (pack, label)) in [("v02", "v0.2 Flights"), ("v02-drive", "v0.2 Driving"), ("v02-combat", "v0.2 Explosions")].iter().enumerate() {
+                let mut r = valid_report(40.0 + i as f64);
+                r.pack_id = (*pack).into();
+                r.warnings = vec![format!("note of part {}", i + 1)];
+                if i == 2 {
+                    r.scenes.truncate(1);
+                    r.partial = true;
+                    r.expected_scenes = 2;
+                    r.missing_scenes = vec![1];
+                }
+                parts.push(shown_of(label, "2026-12-15 10:00", r, Some(PathBuf::from(r"C:\x\run"))));
+            }
+            app.results = parts.clone();
+            app.shown = Some(parts[0].clone());
+            app.sel_part = 0;
+            app.dest = Dest::Results;
+            app.results_tab = ResultsTab::Summary;
+            for (w, h) in [(1120, 800), (980, 680), (1440, 900)] {
+                app.ui_state.borrow_mut().set_scroll("main", 0.0);
+                frame(app, w, h);
+                assert!(hit_named(app, "result-parts").is_none(), "{w}x{h}");
+                let share = hit_named(app, "res-share").unwrap_or_else(|| panic!("no share button at {w}x{h}"));
+                assert!(share.y >= 0 && share.bottom() <= h && share.right() <= w, "share {share:?} outside {w}x{h}");
+                if (w, h) == (1120, 800) {
+                    for i in 0..3 {
+                        let row = hit_named(app, &format!("res-part-row-{i}")).unwrap_or_else(|| panic!("row {i}"));
+                        assert!(row.bottom() <= h, "part row {i} {row:?} below the first screen");
+                    }
+                    let all = texts(app).join("\n");
+                    assert!(all.contains("3 notes below."), "{all}");
+                    assert!(all.contains("Flights: note of part 1") && all.contains("Explosions: note of part 3"), "notes one line each: {all}");
+                    assert!(all.contains("Partial run: 2 of 3 parts valid (Explosions partial)"), "{all}");
+                    // The whole summary fits: asking for a far scroll leaves it at 0.
+                    app.ui_state.borrow_mut().set_scroll("main", 100_000.0);
+                    frame(app, w, h);
+                    assert_eq!(app.ui_state.borrow().scroll_offset("main"), 0.0, "the summary scrolls at {w}x{h}");
+                }
+            }
+            audit_sizes(app, "three-part summary");
+        });
+    }
+
+    #[test]
     fn combined_non_comparable_header_names_the_partial_count() {
         with_app(|app| {
             let mut flights = shown_of("v0.2 Flights", "2026-12-15 10:00", valid_report(41.5), None);
@@ -9105,7 +9833,7 @@ mod tests {
             app.session_scope = SessionScope { declared: vec!["v02".into(), "v02-drive".into(), "v02-combat".into()], missing: vec!["v02-combat".into()], status: Some(HistoryStatus::Partial), status_text: "2 of 3 parts measured".into() };
             frame(app, 1120, 1500);
             let all = texts(app).join("\n");
-            assert!(all.contains("Combined: parts are not directly comparable - Partial: 2 of 3 parts"), "{all}");
+            assert!(all.contains("Whole run: parts are not directly comparable - Partial: 2 of 3 parts"), "{all}");
             assert!(all.contains("Not measured: Explosions"), "{all}");
             assert!(!all.contains("Valid run"), "{all}");
             // All parts present, one scene-partial: the count is the incomplete part count.
@@ -9117,7 +9845,7 @@ mod tests {
             app.shown = Some(fl);
             frame(app, 1120, 1500);
             let all = texts(app).join("\n");
-            assert!(all.contains("Combined: parts are not directly comparable - Partial: 1 of 2 parts"), "{all}");
+            assert!(all.contains("Whole run: parts are not directly comparable - Partial: 1 of 2 parts"), "{all}");
             // Non-comparable with all parts complete keeps the plain header.
             app.session_scope = SessionScope::default();
             app.results[0].report.partial = false;
@@ -9126,7 +9854,7 @@ mod tests {
             app.shown = Some(sh);
             frame(app, 1120, 1500);
             let all = texts(app).join("\n");
-            assert!(all.contains("Combined: parts are not directly comparable"), "{all}");
+            assert!(all.contains("Whole run: parts are not directly comparable"), "{all}");
             assert!(!all.contains("Partial:"), "{all}");
             assert!(violations(app).is_empty(), "{:?}", violations(app));
         });
@@ -9151,7 +9879,7 @@ mod tests {
             app.session_scope = SessionScope { declared: vec!["v02".into(), "v02-drive".into(), "v02-combat".into()], missing: vec!["v02-combat".into()], status: Some(HistoryStatus::Partial), status_text: "2 of 3 parts measured".into() };
             frame(app, 1120, 1400);
             let all = texts(app).join("\n");
-            assert!(all.contains("Partial result: scene 2 not measured"), "{all}");
+            assert!(all.contains("Partial result: scene 2 not reached"), "{all}");
             assert!(!all.contains("Valid run"), "{all}");
             assert!(!all.contains("Partial result: 2 of 3 parts measured"), "{all}");
             // Generic partial text is sharpened from the report's missing scenes.
@@ -9161,7 +9889,7 @@ mod tests {
             app.shown = Some(s2.clone());
             frame(app, 1120, 1400);
             let all = texts(app).join("\n");
-            assert!(all.contains("Partial result: scene 2 not measured"), "{all}");
+            assert!(all.contains("Partial result: scene 2 not reached"), "{all}");
             assert!(!all.contains("some scenes were not measured"), "{all}");
             // A complete part in a partial session still reports the session detail.
             let mut ok = valid_report(43.6);
@@ -9173,7 +9901,7 @@ mod tests {
             app.shown = Some(s3);
             frame(app, 1120, 1400);
             let all = texts(app).join("\n");
-            assert!(all.contains("Partial result: 2 of 3 parts measured"), "{all}");
+            assert!(all.contains("Partial run: 1 of 3 parts valid"), "{all}");
             assert!(violations(app).is_empty(), "{:?}", violations(app));
         });
     }
@@ -9755,6 +10483,193 @@ mod tests {
         });
     }
 
+    /// Scroll lag: paint reads the cached disk facts (a repaint does not see a new
+    /// `.partial` folder until the timer refresh), while the checks outside paint
+    /// (Start, actions) stay fresh; a tampered cached role never reaches Start.
+    #[test]
+    fn paint_reads_cached_disk_facts_and_start_checks_stay_fresh() {
+        let t = mbench_testkit::temp();
+        let (list, vodka_i) = four_installs_and_vodka(t.path(), 2);
+        with_app(|app| {
+            app.vc_hold = true;
+            app.dest = Dest::Setup;
+            app.setup_skipped = true;
+            frame(app, 1120, 2200);
+            assert!(!has_text(app, "An earlier benchmark copy did not finish"));
+            let copy = app.default_copy_target().expect("fake local appdata");
+            let mut s = copy.as_os_str().to_os_string();
+            s.push(".partial");
+            mbench_testkit::mkdir(&PathBuf::from(s), "bin");
+            frame(app, 1120, 2200);
+            assert!(!has_text(app, "An earlier benchmark copy did not finish"), "a repaint reads the cache, not the disk");
+            assert!(app.partial_cleanup_needed(), "outside paint the check is fresh");
+            app.refresh_view_cache();
+            frame(app, 1120, 2200);
+            assert!(has_text(app, "An earlier benchmark copy did not finish"), "the refresh shows it");
+
+            // The unpinned VODKA runner is blocked; a (tampered) cached Runner role is
+            // only ever read while painting: Start's refusal stays fresh.
+            app.runtime_pick = RuntimePicker::new(list);
+            app.runtime_pick.selected = vodka_i;
+            app.refresh_view_cache();
+            assert!(app.runner_block().is_some(), "the unpinned runner is refused");
+            for f in app.vc.rt.iter_mut() {
+                f.role = crate::runtime_pick::Role::Runner;
+            }
+            assert!(app.runner_block().is_some() && app.start_block_reason().is_some(), "Start never reads the cache");
+            assert!(app.forwarded_runtime().is_none(), "no --runtime from a cached role");
+        });
+    }
+
+    /// Start view: a launcher made on `fake` the way the window makes it (no scan,
+    /// no worker), with the hit/text audit on and its own single-instance lock.
+    fn created_app(fake: &mbench_testkit::FakeProfile, f: impl FnOnce(&mut App)) {
+        let host = test_host(fake);
+        // SAFETY: a hidden helper window owned by this test.
+        let hwnd = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap() };
+        let mut app = on_create_with(hwnd, host);
+        app.launcher_lock_name = test_lock_name();
+        app._mutex = None;
+        assert!(app.ensure_launcher_lock(), "test launcher lock must be free");
+        app.message.clear();
+        app.scale = 1.0;
+        app.monitor_px = None;
+        app.pm_perm = mbench_sweep::PermState::PermittedPerfLogUsers;
+        app.pm_perm_override = Some(mbench_sweep::PermState::PermittedPerfLogUsers);
+        app.ui_state = RefCell::new(UiState::new());
+        app.ui_state.borrow_mut().audit = true;
+        f(&mut app);
+        // SAFETY: the helper window of this test.
+        let _ = unsafe { DestroyWindow(hwnd) };
+    }
+
+    /// Task B: a fresh profile opens on the first-time setup steps.
+    #[test]
+    fn start_view_fresh_profile_opens_first_time_setup() {
+        let fake = mbench_testkit::FakeProfile::new();
+        created_app(&fake, |app| {
+            assert!(app.sst.first_run);
+            assert_eq!(app.dest, Dest::Setup);
+            assert!(app.onboarding_visible());
+            frame(app, 1120, 1600);
+            assert!(has_text_exact(app, views_setup::ONB_KICKER_FIRST), "{:?}", texts(app));
+            assert!(!has_text_exact(app, views_setup::ONB_KICKER_FINISH));
+            assert!(has_text(app, views_setup::COPY_EXPLAIN), "step 2 says what the benchmark copy is");
+            assert!(!has_text_exact(app, "Done"), "nothing is finished on a fresh profile");
+            assert!(violations(app).is_empty(), "{:?}", violations(app));
+        });
+    }
+
+    /// Task B: a setup file and a ready copy, but the tools are not installed: the
+    /// launcher still opens on Setup ("Finish setup"), with the finished steps marked Done.
+    #[test]
+    fn start_view_config_present_but_tools_missing_opens_finish_setup() {
+        let fake = mbench_testkit::FakeProfile::new();
+        let copy = fake.make_bench_copy();
+        mbench_testkit::put(&copy, &format!(r"{}\slot.sav", mbench_detect::savepaths::PACKAGE_SAVES_REL), b"save");
+        fake.write_config(&mbench_detect::config::defaults_for(&fake.local_appdata()));
+        created_app(&fake, |app| {
+            assert!(app.sst.config_present && !app.sst.first_run, "{:?}", app.sst);
+            assert_eq!(app.sst.benchmark_copy.status, CopyStatus::Ready);
+            assert_ne!(app.sst.tools.status, ToolsStatus::Installed);
+            assert_eq!(app.dest, Dest::Setup, "setup is not complete");
+            assert!(app.onboarding_visible());
+            // The scan found the copy and selected it (as the worker does after start).
+            app.runtime_pick = RuntimePicker::new(vec![rt_info("larpcity", "larp-amd", &format!(r"{}\bin\larp.exe", copy.display()), "direct", "supported")]);
+            app.runtime_pick.selected = 0;
+            frame(app, 1120, 1600);
+            assert!(has_text_exact(app, views_setup::ONB_KICKER_FINISH), "{:?}", texts(app));
+            assert!(!has_text_exact(app, views_setup::ONB_KICKER_FIRST));
+            assert!(app.onb_step_done(0) && app.onb_step_done(1) && !app.onb_step_done(2));
+            assert_eq!(texts(app).iter().filter(|t| *t == "Done").count(), 2, "steps 1 and 2 are marked Done");
+            assert!(has_text(app, views_setup::COPY_EXPLAIN));
+            assert!(violations(app).is_empty(), "{:?}", violations(app));
+            // The normal Setup page's copy card says it too.
+            app.setup_skipped = true;
+            frame(app, 1120, 2200);
+            assert!(!app.onboarding_visible());
+            assert!(has_text(app, views_setup::COPY_EXPLAIN), "{:?}", texts(app));
+            assert!(violations(app).is_empty(), "{:?}", violations(app));
+        });
+    }
+
+    /// Task B: complete setup opens on the Benchmark view; each open item opens Setup.
+    #[test]
+    fn start_view_complete_setup_opens_benchmark() {
+        let done = ready_sst();
+        assert!(!setup_status::opens_on_setup(&done, false), "complete setup opens the Benchmark view");
+        let with = |f: &dyn Fn(&mut SetupState)| {
+            let mut st = ready_sst();
+            f(&mut st);
+            st
+        };
+        assert!(setup_status::opens_on_setup(&with(&|s| s.first_run = true), true));
+        assert!(setup_status::opens_on_setup(&with(&|s| s.config_error = Some(setup_status::SetupIssue { code: "CONFIG_BAD", text: "bad".into() })), true));
+        assert!(setup_status::opens_on_setup(&with(&|s| s.tools.status = ToolsStatus::Missing), true));
+        assert!(setup_status::opens_on_setup(&with(&|s| s.tools.verified = false), true));
+        assert!(setup_status::opens_on_setup(&with(&|s| s.presentmon.status = PresentmonStatus::Missing), true));
+        assert!(setup_status::opens_on_setup(&with(&|s| s.presentmon.status = PresentmonStatus::Wrong), true));
+        assert!(!setup_status::opens_on_setup(&with(&|s| s.presentmon.status = PresentmonStatus::Unknown), false), "a PresentMon check in progress does not count");
+        assert!(setup_status::opens_on_setup(&with(&|s| s.benchmark_copy.status = CopyStatus::Missing), false), "no copy and no chosen runtime");
+        assert!(!setup_status::opens_on_setup(&with(&|s| s.benchmark_copy.status = CopyStatus::Missing), true), "a chosen default runtime (a runner) is enough");
+    }
+
+    /// Task C: the startup check's "update available" shows one calm line on the
+    /// Benchmark view; its button opens System > This PC scrolled to the Data card.
+    #[test]
+    fn update_notice_on_benchmark_view_opens_the_data_card() {
+        with_app(|app| {
+            frame(app, 1120, 800);
+            assert!(hit_named(app, "start-update").is_none(), "no notice without an update");
+            assert!(!has_text(app, "Update available"));
+            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0-rc5".into(), latest: "v0.1.0".into(), available: true, manual: false, ..Default::default() });
+            frame(app, 1120, 800);
+            assert!(has_text_exact(app, "Update available: v0.1.0 (this build is v0.1.0-rc5)."), "{:?}", texts(app));
+            assert!(violations(app).is_empty(), "{:?}", violations(app));
+            assert!(tap_named(app, "start-update", 1120, 800));
+            assert_eq!((app.dest, app.system_tab), (Dest::System, SystemTab::ThisPc));
+            assert!(app.scroll_to_data.get(), "the next This PC frame scrolls to the Data card");
+            frame(app, 1120, 800);
+            assert!(!app.scroll_to_data.get());
+            let data = app.last_frame.borrow().containers.iter().find(|c| c.name == "data-card").map(|c| c.rect).expect("data card painted");
+            assert!(data.y < 800 && data.bottom() > 0, "the Data card is in view: {data:?}");
+            assert!(hit_named(app, "sys-update-check").is_some(), "its buttons are reachable");
+            // No update (or a failed check): no notice.
+            app.dest = Dest::Benchmark;
+            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0".into(), latest: "v0.1.0".into(), available: false, ..Default::default() });
+            frame(app, 1120, 800);
+            assert!(hit_named(app, "start-update").is_none());
+            app.update_answer = Some(spawn::UpdateCheck { ok: false, code: "FETCH_HTTP_FAILED".into(), ..Default::default() });
+            frame(app, 1120, 800);
+            assert!(hit_named(app, "start-update").is_none());
+        });
+    }
+
+    /// Task C: the install sentence names the folder to extract into, so the zip's
+    /// MedusaBench folder replaces the app's files instead of nesting a second one.
+    #[test]
+    fn update_install_sentence_names_where_to_extract() {
+        use super::views_system::update_install_sentence;
+        let home = std::path::Path::new(r"C:\Users\x");
+        let s = update_install_sentence(Some(std::path::Path::new(r"C:\Users\x\Downloads\mbench-v0.1.0-rc5-windows-x64\MedusaBench")), Some(home));
+        assert!(s.contains(r"extract the zip into %USERPROFILE%\Downloads\mbench-v0.1.0-rc5-windows-x64 (the folder that holds your MedusaBench folder)"), "{s}");
+        assert!(s.contains("replace the files") && !s.contains("over the app folder"), "{s}");
+        let s = update_install_sentence(Some(std::path::Path::new(r"D:\medusabench")), None);
+        assert!(s.contains(r"extract the zip into D:\ "), "{s}");
+        let s = update_install_sentence(Some(std::path::Path::new(r"D:\Tools\mbench")), None);
+        assert!(s.contains(r"copy everything inside its MedusaBench folder into D:\Tools\mbench, replacing the files"), "{s}");
+        let s = update_install_sentence(None, None);
+        assert!(s.contains("the folder that holds mbench-launcher.exe"), "{s}");
+    }
+
+    #[test]
+    fn wheel_step_keeps_fractions() {
+        assert_eq!(wheel_step(120), 1.0);
+        assert_eq!(wheel_step(-240), -2.0);
+        assert_eq!(wheel_step(30), 0.25);
+        assert_eq!(wheel_step(0), 0.0);
+    }
+
     /// P1-10: the default copy under the fake store is a runtime row, preselected
     /// (RB3/F8), Step 2 shows Ready with no failing Make-copy action (offers Use
     /// existing copy), and RB7's button is enabled.
@@ -10152,7 +11067,8 @@ mod tests {
             assert!(has_text(app, "Why it ended"));
             assert!(!has_text(app, "No score for this run"), "score absence must not hide the early end: {all}");
             assert!(all.contains("No score was recorded."), "{all}");
-            assert!(all.contains("not reached"), "expected scenes not reached stay visible: {all}");
+            let det = details_texts(app, 1120, 1500);
+            assert!(det.contains("not reached"), "expected scenes not reached stay visible: {det}");
             assert!((app.result_status(app.shown.as_ref().unwrap()).1).contains("(no score)"));
             assert!(violations(app).is_empty(), "{:?}", violations(app));
             audit_sizes(app, "results crash no score");
@@ -10386,6 +11302,298 @@ mod tests {
             assert!(has_text_exact(app, "Extended benchmark"), "{all}");
             assert!(!all.contains("No finished runs yet"), "{all}");
             assert!(violations(app).is_empty(), "{:?}", violations(app));
+        });
+    }
+
+
+    // ------------------------------------------------------------ result upload
+
+    /// A real fixture run folder (the share file can be exported from it) in `tmp`.
+    fn upload_fixture_run(tmp: &std::path::Path) -> PathBuf {
+        use mbench_testkit as tk;
+        fn copy_into(src: &std::path::Path, rel_parent: &str, root: &std::path::Path) {
+            for e in std::fs::read_dir(src).unwrap().flatten() {
+                let p = e.path();
+                let rel = format!("{rel_parent}/{}", e.file_name().to_string_lossy());
+                if p.is_dir() {
+                    tk::mkdir(root, &rel);
+                    copy_into(&p, &rel, root);
+                } else {
+                    let dst = tk::put(root, &rel, b"");
+                    tk::copy(&p, &dst);
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mbench-score/tests/fixtures/director-1797090671112");
+        tk::mkdir(tmp, "run");
+        copy_into(&src, "run", tmp);
+        let run = tmp.join("run");
+        // The fixture does not score, so its share file is written here and the export reuses it.
+        let card = mbench_score::build_card(&[mbench_score::load::load_run(&run, None)], None);
+        let doc = mbench_score::share::to_json(&mbench_score::share::from_card(&card, &mbench_score::share::new_submission_id()));
+        tk::put(&run, "result.lbshare", doc.as_bytes());
+        run
+    }
+
+    /// The share window open on a result whose folder can be exported, with
+    /// the helper file beside the tool and `script` as the stand-in helper.
+    fn upload_ready(app: &mut App, run: &std::path::Path, script: &str) {
+        let tool = app.host.mbench_exe.clone().unwrap();
+        mbench_testkit::put(tool.parent().unwrap(), "mbench-fetch.exe", b"MZ");
+        app.upload_off_override = Some(false);
+        app.upload_seam = Some(spawn::tests::stand_in(script));
+        app.shown = Some(shown_of("Quick check", "2026-12-15 10:33", valid_report(43.6), Some(run.to_path_buf())));
+        app.dest = Dest::Results;
+        app.results_tab = ResultsTab::Summary;
+        app.act(Act::OpenShare);
+        frame(app, 1120, 800);
+    }
+
+    fn upload_wait(app: &mut App) {
+        let run = app.upload_run.as_ref().expect("an upload helper was started");
+        let _ = spawn::tests::wait_upload(run);
+        app.collect();
+        frame(app, 1120, 800);
+    }
+
+    /// Every hit of the share window lies inside the window, and the layout
+    /// audit is clean, at every audit size.
+    fn upload_audit(app: &mut App, label: &str, need: &[&str]) {
+        for (w, h) in [(1120, 800), (980, 680), (1440, 900)] {
+            app.ui_state.borrow_mut().audit = true;
+            frame(app, w, h);
+            let v = violations(app);
+            assert!(v.is_empty(), "{label} at {w}x{h}: {v:#?}");
+            for id in need {
+                let r = hit_named(app, id).unwrap_or_else(|| panic!("{label}: no {id} at {w}x{h}"));
+                assert!(r.x >= 0 && r.y >= 0 && r.right() <= w && r.bottom() <= h, "{label}: {id} {r:?} outside {w}x{h}");
+            }
+            for hit in app.last_frame.borrow().hits.iter() {
+                let r = hit.rect;
+                assert!(r.x >= 0 && r.y >= 0 && r.right() <= w && r.bottom() <= h, "{label}: a hit {r:?} outside {w}x{h}");
+            }
+        }
+        frame(app, 1120, 800);
+    }
+
+    #[test]
+    fn upload_needs_the_consent_click_then_runs_the_helper_with_the_documented_command_line() {
+        let tmp = mbench_testkit::temp();
+        let run = upload_fixture_run(tmp.path());
+        with_app(|app| {
+            let url = "https://medusabench.com/r/abcdefghijklmnopqrstuvwxyz";
+            upload_ready(app, &run, &format!("echo CODE abcd2345 600& echo APPROVED& echo RESULT 1 new {url}& echo OK: 1 result is shared on medusabench.com.& exit /b 0"));
+            assert!(has_text_exact(app, "Upload to medusabench.com"));
+            upload_audit(app, "idle", &["share-upload", "share-export", "share-copy", "share-close"]);
+            // No consent shown: the Upload act starts nothing.
+            app.act(Act::UploadConfirm);
+            assert!(app.upload_run.is_none() && app.upload_argv_seen.is_empty(), "started without consent");
+            assert_eq!(app.upload_stage, UploadStage::Idle);
+            // The button only shows the consent; still nothing runs.
+            assert!(tap_named(app, "share-upload", 1120, 800));
+            assert_eq!(app.upload_stage, UploadStage::Consent);
+            assert!(app.upload_run.is_none() && app.upload_argv_seen.is_empty());
+            frame(app, 1120, 800);
+            let all = texts(app).join("\n");
+            for line in crate::upload::CONSENT_LINES {
+                assert!(all.contains(line), "{all}");
+            }
+            upload_audit(app, "consent", &["upload-confirm", "upload-cancel"]);
+            // Cancel leaves the consent without starting anything; closing and
+            // opening the window asks again.
+            assert!(tap_named(app, "upload-cancel", 1120, 800));
+            assert_eq!(app.upload_stage, UploadStage::Idle);
+            app.act(Act::UploadBegin);
+            app.act(Act::CloseShare);
+            app.act(Act::OpenShare);
+            assert_eq!(app.upload_stage, UploadStage::Idle, "consent is per window session");
+            app.act(Act::UploadConfirm);
+            assert!(app.upload_run.is_none());
+            // Consent, then Upload: the share file is saved and the helper starts.
+            assert!(tap_named(app, "share-upload", 1120, 800));
+            assert!(tap_named(app, "upload-confirm", 1120, 800));
+            assert_eq!(app.share_path.as_deref(), Some(run.join("result.lbshare").as_path()), "the share file is saved first");
+            assert_eq!(app.upload_argv_seen, vec![std::ffi::OsString::from("upload"), "--file".into(), run.join("result.lbshare").into_os_string()]);
+            upload_wait(app);
+            assert_eq!(app.upload_view.end, Some(crate::upload::End::Ok));
+            let all = texts(app).join("\n");
+            assert!(all.contains("Uploaded. The result is public on medusabench.com.") && all.contains(url), "{all}");
+            assert!(!all.contains("1 result is shared"), "helper text is not shown: {all}");
+            upload_audit(app, "uploaded", &["upload-open-result", "upload-copy-link"]);
+            app.act(Act::UploadOpenResult);
+            assert!(app.upload_note.is_empty(), "{}", app.upload_note);
+        });
+    }
+
+    #[test]
+    fn upload_shows_existing_results_each_refusal_and_broken_output_plainly() {
+        use crate::upload::{progress_of, refusal_text, REFUSAL_CODES};
+        let tmp = mbench_testkit::temp();
+        let run = upload_fixture_run(tmp.path());
+        with_app(|app| {
+            let url = "https://medusabench.com/r/abcdefghijklmnopqrstuvwxyz";
+            // Existing result through the stand-in helper.
+            upload_ready(app, &run, &format!("echo CODE abcd2345 600& echo APPROVED& echo RESULT 1 existing {url}& echo OK: 1 result is shared on medusabench.com.& exit /b 0"));
+            app.act(Act::UploadBegin);
+            app.act(Act::UploadConfirm);
+            upload_wait(app);
+            assert!(has_text_exact(app, "Already on the website"), "{:?}", texts(app));
+            assert!(has_text_exact(app, url));
+            upload_audit(app, "existing", &["upload-open-result", "upload-copy-link"]);
+            // Malformed and oversized output through the stand-in helper.
+            for (script, text) in [("echo something else& exit /b 0", crate::upload::BROKEN_TEXT), (&*format!("echo {}& exit /b 0", "x".repeat(700)), crate::upload::BROKEN_LONG_TEXT)] {
+                upload_ready(app, &run, script);
+                app.act(Act::UploadBegin);
+                app.act(Act::UploadConfirm);
+                upload_wait(app);
+                assert!(has_text_exact(app, text), "{script}: {:?}", texts(app));
+                assert!(!has_text(app, "something else"));
+                upload_audit(app, "broken", &["upload-again"]);
+            }
+            // Every refusal code: one plain sentence; a published link stays.
+            app.upload_run = None;
+            app.upload_stage = UploadStage::Active;
+            for c in REFUSAL_CODES.iter().chain(["SOMETHING_NEW"].iter()) {
+                for with_link in [false, true] {
+                    let refused = format!("REFUSED {c}: the helper's own words.");
+                    let r1 = format!("RESULT 1 new {url}");
+                    let lines: Vec<&str> = if with_link { vec!["CODE abcd2345 600", "APPROVED", &r1, &refused] } else { vec!["CODE abcd2345 600", &refused] };
+                    app.upload_view = progress_of(&lines, Some(3));
+                    frame(app, 1120, 800);
+                    assert!(has_text_exact(app, refusal_text(c)), "{c}: {:?}", texts(app));
+                    assert!(!has_text(app, "the helper's own words"), "{c}");
+                    assert_eq!(has_text_exact(app, url), with_link, "{c}: the published link stays");
+                    upload_audit(app, c, if with_link { &["upload-open-result", "upload-copy-link"] } else { &["upload-again"] });
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn upload_code_screen_opens_only_the_approval_address_and_cancel_ends_the_helper() {
+        let tmp = mbench_testkit::temp();
+        let run = upload_fixture_run(tmp.path());
+        with_app(|app| {
+            upload_ready(app, &run, "echo CODE abcd2345 600& %SystemRoot%\\System32\\ping.exe -n 60 127.0.0.1 >nul");
+            app.act(Act::UploadBegin);
+            app.act(Act::UploadConfirm);
+            let t = Instant::now();
+            while app.upload_view.code.is_none() {
+                assert!(t.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(20));
+                app.collect();
+            }
+            frame(app, 1120, 800);
+            let all = texts(app).join("\n");
+            assert!(has_text_exact(app, "abcd2345"), "{all}");
+            assert!(all.contains("Time left: 10:00") || all.contains("Time left: 9:5"), "{all}");
+            assert!(all.contains("https://medusabench.com/device?code=abcd2345"), "{all}");
+            upload_audit(app, "code", &["upload-approve", "upload-cancel"]);
+            assert!(hit_named(app, "share-upload").is_none(), "no second upload while one runs");
+            assert!(tap_named(app, "upload-approve", 1120, 800));
+            assert!(app.upload_note.is_empty(), "{}", app.upload_note);
+            // A tampered code is never opened.
+            app.upload_view.code = Some(("evil.com".into(), 600));
+            app.act(Act::UploadApprove);
+            assert!(!app.upload_note.is_empty());
+            let pid = app.upload_run.as_ref().unwrap().pid;
+            // Closing the window keeps the running upload; reopening shows it.
+            app.act(Act::CloseShare);
+            app.act(Act::OpenShare);
+            assert_eq!(app.upload_stage, UploadStage::Active);
+            assert!(tap_named(app, "upload-cancel", 1120, 800));
+            upload_wait(app);
+            assert_eq!(app.upload_view.end, Some(crate::upload::End::Cancelled));
+            assert!(has_text_exact(app, "Upload cancelled. The online helper was stopped."), "{:?}", texts(app));
+            let gone = Instant::now();
+            while spawn::tests::alive_pid(pid) && gone.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!spawn::tests::alive_pid(pid), "cancel ends the helper");
+            upload_audit(app, "cancelled", &["upload-again"]);
+            // Approved, uploading.
+            app.upload_run = None;
+            app.upload_view = crate::upload::progress_of(&["CODE abcd2345 600", "APPROVED"], None);
+            frame(app, 1120, 800);
+            assert!(has_text_exact(app, super::views_results::UPLOADING_TEXT));
+            assert!(hit_named(app, "upload-cancel").is_none(), "no Cancel once approved");
+            upload_audit(app, "approved", &[]);
+        });
+    }
+
+    #[test]
+    fn upload_after_approval_is_never_ended_by_cancel_close_or_timeout() {
+        let tmp = mbench_testkit::temp();
+        let run = upload_fixture_run(tmp.path());
+        with_app(|app| {
+            let url = "https://medusabench.com/r/abcdefghijklmnopqrstuvwxyz";
+            upload_ready(app, &run, &format!("echo CODE abcd2345 600& echo APPROVED& %SystemRoot%\\System32\\ping.exe -n 4 127.0.0.1 >nul& echo RESULT 1 new {url}& echo OK: 1 result is shared on medusabench.com.& exit /b 0"));
+            app.act(Act::UploadBegin);
+            app.act(Act::UploadConfirm);
+            let t = Instant::now();
+            while !app.upload_view.approved {
+                assert!(t.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(20));
+                app.collect();
+            }
+            frame(app, 1120, 800);
+            assert!(has_text_exact(app, super::views_results::UPLOADING_TEXT), "{:?}", texts(app));
+            assert!(hit_named(app, "upload-cancel").is_none(), "no Cancel once approved");
+            upload_audit(app, "sending", &[]);
+            // Cancel, closing the share window and a close of the launcher leave it running.
+            app.act(Act::UploadCancel);
+            app.act(Act::CloseShare);
+            assert!(app.upload_sending());
+            let pid = app.upload_run.as_ref().unwrap().pid;
+            assert!(spawn::tests::alive_pid(pid));
+            let now = Instant::now();
+            app.upload_exit_at = Some(now + spawn::UPLOAD_EXIT_WAIT);
+            assert!(!app.upload_exit_due(now), "the launcher waits while the upload sends");
+            assert!(app.upload_exit_due(now + spawn::UPLOAD_EXIT_WAIT), "the wait is bounded");
+            app.act(Act::OpenShare);
+            upload_wait(app);
+            assert_eq!(app.upload_view.end, Some(crate::upload::End::Ok), "the helper finished by itself");
+            assert!(has_text_exact(app, url));
+            assert!(app.upload_exit_due(Instant::now()), "exit once it has ended");
+            app.upload_exit_at = None;
+            // Past the bound while approved: plain words, nothing ended.
+            app.upload_run = None;
+            let mut p = crate::upload::progress_of(&["CODE abcd2345 600", "APPROVED"], None);
+            p.overdue = true;
+            app.upload_view = p;
+            frame(app, 1120, 800);
+            assert!(has_text_exact(app, super::views_results::OVERDUE_TEXT), "{:?}", texts(app));
+            upload_audit(app, "overdue", &[]);
+        });
+    }
+
+    #[test]
+    fn upload_is_off_with_the_environment_switch_and_needs_the_helper() {
+        let tmp = mbench_testkit::temp();
+        let run = upload_fixture_run(tmp.path());
+        with_app(|app| {
+            upload_ready(app, &run, "echo REFUSED UPLOAD_DISABLED: x.& exit /b 3");
+            app.upload_off_override = Some(true);
+            frame(app, 1120, 800);
+            assert!(hit_named(app, "share-upload").is_none());
+            assert!(has_text_exact(app, crate::upload::OPTED_OUT_TEXT), "{:?}", texts(app));
+            upload_audit(app, "opted out", &["share-export", "share-copy", "share-close"]);
+            app.act(Act::UploadBegin);
+            assert_eq!(app.upload_stage, UploadStage::Idle);
+            app.upload_stage = UploadStage::Consent;
+            app.act(Act::UploadConfirm);
+            assert!(app.upload_run.is_none() && app.upload_argv_seen.is_empty(), "no helper with uploads off");
+            // Uploads on, but no helper beside the tool: nothing starts.
+            app.upload_off_override = Some(false);
+            app.host.mbench_exe = Some(mbench_testkit::put(tmp.path(), "bare/mbench.exe", b"MZ"));
+            app.upload_reset();
+            app.act(Act::UploadBegin);
+            app.act(Act::UploadConfirm);
+            assert!(app.upload_run.is_none() && app.upload_argv_seen.is_empty());
+            assert_eq!(app.upload_view.end, Some(crate::upload::End::NotStarted(spawn::UPLOAD_NO_HELPER.into())));
+            frame(app, 1120, 800);
+            assert!(has_text_exact(app, spawn::UPLOAD_NO_HELPER));
+            upload_audit(app, "no helper", &["upload-again"]);
         });
     }
 }

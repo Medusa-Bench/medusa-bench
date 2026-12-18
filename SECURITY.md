@@ -33,7 +33,7 @@ Please do **not** open a public issue for a security problem.
   before running:
 
   ```powershell
-  Get-FileHash .\mbench-vX.Y.Z-windows-x64.zip -Algorithm SHA256
+  Get-FileHash .\MedusaBench-X.Y.Z-windows.zip -Algorithm SHA256
   # compare with the lower-case hash in SHA256SUMS
   ```
 

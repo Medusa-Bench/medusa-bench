@@ -285,3 +285,24 @@ fn mad_outliers() {
     let f = validate::validate_with_reference(&d, &[40.0, 41.0, 42.0, 40.5, 41.5]);
     assert!(f.iter().any(|x| x.code == "SCORE_MAD_OUTLIER" && !x.error) && is_ok(&f));
 }
+
+/// The launcher did not name itself (`MBENCH_LAUNCHER` unset): the share file's
+/// `runtime.launcher` is the profile id the website derives from the family and
+/// version; an unknown family stays null; a named launcher is kept as given.
+#[test]
+fn launcher_id_from_family_and_version() {
+    let doc = |family: &str, version: &str, launcher: Option<&str>| {
+        let b = mbench_score::build::BuildId { runtime_family: Some(family.into()), runtime_version: Some(version.into()), launcher: launcher.map(str::to_string), ..Default::default() };
+        let meta = mbench_score::RunMeta { build: Some(b), ..Default::default() };
+        let r = RunInput { label: "r".into(), result: Err("no windows".into()), meta };
+        share::from_card(&build_card(&[r], None), "0123456789abcdef0123456789abcdef")
+    };
+    assert_eq!(doc("larp", "v1.3.1-amd-rc.3", None).runtime.launcher.as_deref(), Some("larp-amd"));
+    assert_eq!(doc("no-such-runtime", "v1.3.1-amd-rc.3", None).runtime.launcher, None);
+    assert_eq!(doc("larp", "v1.3.1-amd-rc.3", Some("vodka")).runtime.launcher.as_deref(), Some("vodka"));
+    // The field list is unchanged.
+    let v: serde_json::Value = serde_json::from_str(&share::to_json(&doc("larp", "v1.3.1-amd-rc.3", None))).unwrap();
+    let mut keys: Vec<&str> = v["runtime"].as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["backend", "commit", "family", "gpu_line", "launcher", "version"]);
+}

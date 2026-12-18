@@ -283,7 +283,9 @@ pub fn from_card(c: &Card, submission_id: &str) -> ShareDoc {
             commit: b.and_then(|b| b.runtime_commit.clone()),
             gpu_line: b.and_then(|b| b.gpu_line.clone()),
             backend: b.and_then(|b| b.backend.clone()),
-            launcher: b.and_then(|b| b.launcher.clone()),
+            // The launcher's own name (`MBENCH_LAUNCHER`) when it gave one, else the
+            // profile id the website derives from the family and version.
+            launcher: b.and_then(|b| b.launcher.clone()).or_else(|| crate::launcher_id::from_family(b.and_then(|b| b.runtime_family.as_deref()), b.and_then(|b| b.runtime_version.as_deref()))),
         },
         hw: Hw {
             gpu_name: c.gpu.as_ref().map(|g| g.name.clone()),

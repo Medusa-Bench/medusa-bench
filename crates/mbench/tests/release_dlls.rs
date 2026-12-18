@@ -202,15 +202,15 @@ fn make_release_builds_local_candidates_only_with_the_switch() {
     let (code, out) = dry_release_with(&dir, "v0.1.0-rc.local", None, &["-LocalCandidate"]);
     assert!(code == 1 && out.contains("LOCAL CANDIDATE") && out.contains("bundle folder not found") && !out.contains("has no '##"), "{out}");
     // The zip name must keep the .local mark.
-    let (code, out) = dry_release_with(&dir, "v0.1.0-rc.local", None, &["-LocalCandidate", "-ZipName", "mbench-v0.1.0-windows-x64.zip"]);
+    let (code, out) = dry_release_with(&dir, "v0.1.0-rc.local", None, &["-LocalCandidate", "-ZipName", "MedusaBench-0.1.0-windows.zip"]);
     assert!(code == 1 && out.contains("must hold '.local'"), "{out}");
 }
 
 #[test]
 fn make_manifest_refuses_local_candidates() {
     let t = tk::temp();
-    let local = tk::put(t.path(), "mbench-v0.1.0-rc.local-windows-x64.zip", b"PK stub");
-    let plain = tk::put(t.path(), "mbench-v0.1.0-rc4-windows-x64.zip", b"PK stub");
+    let local = tk::put(t.path(), "MedusaBench-0.1.0-rc.local-windows.zip", b"PK stub");
+    let plain = tk::put(t.path(), "MedusaBench-0.1.0-rc4-windows.zip", b"PK stub");
     let out_file = t.path().join("latest.json");
     let sums = t.path().join("SHA256SUMS");
     let run = |zip: &Path, version: &str, tag: &str| {

@@ -359,8 +359,7 @@ fn classify_report(rep: &report::Report, stopped_early: bool) -> (HistoryStatus,
         return (HistoryStatus::Invalid, format!("No score: {why}"));
     }
     if rep.partial {
-        let missing: Vec<String> = rep.missing_scenes.iter().map(|s| (s + 1).to_string()).collect();
-        let detail = if missing.is_empty() { "some scenes were not measured".to_string() } else { format!("scene {} not measured", missing.join(", ")) };
+        let detail = crate::report::missing_text(&rep.missing_scenes, &rep.left_out);
         return (HistoryStatus::Partial, format!("Partial: {detail}"));
     }
     (HistoryStatus::Valid, "All scenes measured".to_string())

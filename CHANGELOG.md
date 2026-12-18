@@ -6,6 +6,48 @@ that moves a score is a major version.
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
+## 0.1.0 (2026-12-18)
+
+First release (build tag `v0.1.0`, binary version `0.1.0`). Nothing is uploaded by default.
+Changes since 0.1.0-rc5.
+
+Added
+
+- Launcher: scrolling is smooth (painting no longer reads the disk), and the launcher opens on Setup until
+  setup is done; "Finish setup" replaces "First-time setup" after the first run and finished steps say Done.
+- Launcher update notice: when the startup check finds an update, the Benchmark view shows one calm line whose
+  button opens the Data card; the install sentence names the folder to extract into. Update zips come only
+  from the GitHub release.
+- Overlay: every level shows one calm line, "Benchmark running. Don't touch the mouse or keyboard.", under
+  the progress bar and numbers.
+- Launcher: a Community and links card on the System page (community server, website, GitHub); the README
+  links the community server.
+- New results page that fits one screen: the whole-run verdict, a parts table with each part's own fps and
+  status, notes one line each, Share result and Copy at the top; full notes and scene cards stay on Details.
+- Share window: one `result.lbshare` per part, reused; Copy path, Open folder and Open upload page. The file
+  is rebuilt once (same id) when its graphics card or driver differs from the run's record.
+- Upload from the launcher: "Upload to medusabench.com" in the share window, after a plain consent; approve
+  in the browser, then the window shows the result link. Once approved, the upload is never cut off.
+  `mbench-fetch upload --file <path>` does the same from the command line.
+- Live overlay numbers: the frame-rate numbers show during a run again (the recorder now streams to mbench,
+  which writes the capture file itself); when the overlay has no frame source it says why.
+- Release naming: releases are `MedusaBench-<version>-windows.zip` titled "Medusa Bench X.Y.Z"; written
+  release rules; no release is made by hand.
+
+Fixed
+
+- Session runs: each part's folder holds only its own scenes' pictures, so parts 2 and up no longer show the
+  first part's pictures and their share files carry their own picture values. A picture that cannot be saved
+  is now a note in the run output and the part's `session-part.json` instead of being skipped silently.
+- Graphics card check: a runtime that reports another card's name while the video memory and driver match
+  the real adapter no longer flags a graphics card mismatch; the run gets a plain note that the real adapter
+  is used for the result. A different memory size or driver still flags the mismatch.
+- Result files name the launcher: when the launcher does not name itself, `runtime.launcher` is the launcher
+  the website shows, from the runtime family and the build channel in its version (for example `larp-amd`
+  for larp v1.3.1-amd-rc.3). An unknown runtime stays empty. The file's fields are unchanged.
+- Command line: a valid run without a score now says why in plain words ("VALID run, no score: ...") and the
+  score line gives the reason, instead of only "VALID" next to "SCORE none".
+
 ## 0.1.0-rc4 (2026-12-16)
 
 Private tester build (build tag `v0.1.0-rc4`, binary version `0.1.0`). Nothing is uploaded by default.

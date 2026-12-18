@@ -30,14 +30,15 @@ Deployment and data resets are the owner's job (`site/README.md`).
 ## Public endpoints
 | Method / path | Notes |
 |---|---|
-| `POST /api/v1/results` | Body: `.lbshare` JSON (`mbench-share/3`, `/2`, `/1`, legacy `lbench-share/1`; `/3` is what is written, older ids are still accepted), ≤ `MAX_BODY_BYTES`. Auth: header `X-Turnstile-Token`, or `X-Upload-Session-Ticket` (alias `X-Mbench-Upload-Ticket`) carrying an approved upload-session ticket instead of Turnstile. A ticket is consumed atomically: one session = one upload, set to `used` with its `run_id`. Response 201: `{upload_id, delete_token, flags, url, accepted_day, attestation, personal, standing, receipt}`. The first four keys are unchanged from v1. Errors: 400 `bad_schema`, 403 `turnstile` / `invalid_ticket` / `session_pending` / `session_used` / `expired`, 409 `duplicate`, 413 `too_large`, 422 `invalid` (`codes`) / `not_valid_run`, 429 `rate_limited` (when the `UPLOAD_LIMIT` binding is present). |
+| `POST /api/v1/results` | Body: `.lbshare` JSON (`mbench-share/3`, `/2`, `/1`, legacy `lbench-share/1`; `/3` is what is written, older ids are still accepted), ≤ `MAX_BODY_BYTES`. Auth: header `X-Turnstile-Token`, or `X-Upload-Session-Ticket` (alias `X-Mbench-Upload-Ticket`) carrying an approved upload-session ticket instead of Turnstile. A legacy session (created without `payloads`) carries one upload: the ticket is consumed atomically and set to `used` with its `run_id`. A session created with `payloads` carries one upload per listed SHA-256 (up to 4) and accepts only a body whose SHA-256 is listed (403 `payload_not_listed`; a listed payload sent twice: 403 `payload_used`); it becomes `used` when every listed payload is in. For such a session, a body whose exact bytes are already stored answers **200** `{duplicate:true, upload_id, url}` (the existing result, no delete token) instead of 409. Response 201: `{upload_id, delete_token, flags, url, accepted_day, attestation, personal, standing, receipt}`. The first four keys are unchanged from v1. Errors: 400 `bad_schema`, 403 `turnstile` / `invalid_ticket` / `session_pending` / `session_used` / `expired` / `payload_not_listed` / `payload_used`, 409 `duplicate`, 413 `too_large`, 422 `invalid` (`codes`) / `not_valid_run`, 429 `rate_limited` (when the `UPLOAD_LIMIT` binding is present). |
 | `GET /api/v1/results/:id` | `{id, accepted_day, accepted_at, flags, attestation, personal, ranked, standing, min_n, group, verification:{tier, decided_at}, evidence_attached, evidence:{sha256, size, created_at}\|null, profile:{id, display, provider}\|null, result:<doc>}` |
 | `DELETE /api/v1/results/:id` | `Authorization: Bearer <delete_token>`. Removes the run, its scenes, evidence, party rows, claims, verification and announcement rows, and emits `result.deleted` (+ `leaderboard.updated` if the run was ranked). |
 | `POST /api/v1/results/:id/evidence` | Attach an evidence bundle (T2) to an existing run. Auth: `Authorization: Bearer <delete_token>` of that run, or `X-Upload-Session-Ticket` (alias `X-Mbench-Upload-Ticket`) of the upload session that created it. Body: evidence JSON, ≤ 256 KiB (65,536-byte share limit does not apply here). Response 201 on first attach / 200 on idempotent repeat or replace: `{upload_id, attached:true, sha256, size, created_at, via:"delete_token"\|"upload_session"}`. Errors: 400 `bad_schema`, 401 `token_required`, 404 `not_found_or_bad_token`, 413 `too_large`, 422 `evidence_mismatch`, 429 `rate_limited` (`UPLOAD_LIMIT`, key prefix `evidence:`). |
 | `GET /api/v1/results/:id/evidence` | Public metadata only: `{upload_id, attached, sha256, size, created_at}` (nulls when nothing is attached; 404 if the run is unknown). With `?include=body` and `Authorization: Bot <token>` (staff/bot only) the parsed stored bundle is added as `body`. Never returns the raw contents publicly. |
-| `POST /api/v1/upload-sessions` | Create a pending device-approval session (rate-limited by `SESSION_LIMIT`, key prefix `session:`). Response 201: `{code, ticket, url:"<site>/device?code=<code>", expires_at}`. `code` is 8 base32 chars (5 bytes); `ticket` is 52 base32 chars (32 bytes, secret to the creating client); both hashed with SHA-256 before storage; TTL 10 minutes. Bot/CLI friendly: no body needed. |
+| `POST /api/v1/upload-sessions` | Create a pending device-approval session (rate-limited by `SESSION_LIMIT`, key prefix `session:`). Optional body `{payloads:[<sha256 hex>, …]}` (1 to 4 distinct lower-case hex digests of the exact files to be sent; anything else: 400 `bad_request`). Without a body: response 201 `{code, ticket, url:"<site>/device?code=<code>", expires_at}` (unchanged). With `payloads`: 201 `{code, ticket, url, expires_at, expires_in, results}` (`expires_in` seconds, `results` = number of listed payloads). `code` is 8 base32 chars (5 bytes); `ticket` is 52 base32 chars (32 bytes, secret to the creating client); both hashed with SHA-256 before storage; TTL 10 minutes. Bot/CLI friendly: no body needed. |
 | `GET /api/v1/upload-sessions/:code` | Poll one session. Needs the matching ticket in `X-Upload-Session-Ticket` (alias `X-Mbench-Upload-Ticket`) or `Authorization: Bearer <ticket>`; missing ticket 401 `ticket_required`, unknown code or mismatched ticket 404 `not_found` (no oracle). Returns `{status:"pending"\|"approved"\|"used"\|"expired", expires_at, approved_at, used_at, upload_id}`; lazily marks past-expiry pending/approved sessions `expired`. |
-| `POST /api/v1/upload-sessions/:code/approve` | Browser approval after Turnstile. Body `{turnstile_token}` or header `X-Turnstile-Token`. Returns 200 `{status:"approved", expires_at}` (idempotent when already approved); 403 `turnstile`, 403 `expired`, 404 `not_found`, 409 `used`. |
+| `GET /api/v1/upload-sessions/:code/info` | For the approval page, no ticket: `{status, expires_at, results}` (`results` = listed payloads, 1 for a legacy session). Unknown code 404 `not_found`. Rate-limited by `SESSION_LIMIT` (key prefix `sessioninfo:`). |
+| `POST /api/v1/upload-sessions/:code/approve` | Browser approval after Turnstile. Body `{turnstile_token, results?}` or header `X-Turnstile-Token`. When `results` is given it must equal the session's count (else 409 `count_mismatch`), so the person approves the number the page showed. Returns 200 `{status:"approved", expires_at}` (idempotent when already approved); 403 `turnstile`, 403 `expired`, 404 `not_found`, 409 `used`. |
 | `POST /api/v1/parties` | Body `{results:[{upload_id, delete_token}, …]}` (2 to 10 distinct runs, each proven with its delete token; rate-limited by `SESSION_LIMIT`, key prefix `party:`). Response 201: `{code, url:"<site>/party?code=<code>", expires_day, results:[upload_id…]}`. `code` is 8 base32 chars shown once; only its SHA-256 is stored in `party`. `expires_day` = created UTC day + 7; valid while `today < expires_day`. Errors: 400 `bad_request`, 404 `not_found_or_bad_token`, 429 `rate_limited`. |
 | `GET /api/v1/parties/:code` | Public views of the linked runs (same shape as `GET /api/v1/results/:id`, sorted by score descending): `{expires_day, runs:[…]}`. Unknown, malformed or expired code -> 404 `not_found_or_expired`. |
 | `GET /api/v1/results/:id/scenes/:pos` | `:pos` is the 0-based scene id (the `scene` field in the share file, matching the pack's scene array order). Returns `{upload_id, pos, group_key, scene:<full v2 scene>, distribution:{metric:"rendered_fps", n, median, p10, p90, enough}\|null, min_n}` |
@@ -61,10 +62,33 @@ Deployment and data resets are the owner's job (`site/README.md`).
 Every hash claim — the wrapper's `evidence_sha256`, the wrapper `run`'s evidence hash, and any `evidence_sha256` / `evidence_ref` claim in the stored run document — must equal the evidence hash, otherwise the upload is rejected with 422 `evidence_mismatch`. The validated text is stored in the `evidence` table (`run_id` PK with `ON DELETE CASCADE`, `sha256`, `size`, `body`, `via`, `created_at`). The bundle is never executed or rendered as HTML; public routes expose metadata only, and `?include=body` requires the bot token. Re-posting the same hash is an idempotent 200; a different valid bundle replaces the row (200). The `/r/<id>` page shows an "Evidence attached" badge (and the T2 tier) plus a small attach form; uploads from this browser prefill the stored delete token.
 
 ### Device-approval upload sessions
-1. Client/launcher: `POST /api/v1/upload-sessions` (no body, rate-limited) -> `{code, ticket, url, expires_at}` (10 minutes; only SHA-256 of code and ticket stored in `upload_sessions`).
-2. User opens `url` (`/device?code=<code>`) in a browser, sees the same consent disclosure as `/upload`, passes Turnstile and approves: `POST /api/v1/upload-sessions/:code/approve`.
+1. Client/launcher: `POST /api/v1/upload-sessions` (rate-limited; optional body `{payloads:[sha256…]}`) -> `{code, ticket, url, expires_at}` (+ `expires_in`, `results` with payloads; 10 minutes; only SHA-256 of code and ticket stored in `upload_sessions`, the listed digests in `payloads`, each upload in `upload_session_items`).
+2. User opens `url` (`/device?code=<code>`) in a browser, sees how many results will be published and the same consent disclosure as `/upload`, passes Turnstile and approves: `POST /api/v1/upload-sessions/:code/approve`.
 3. Client polls `GET /api/v1/upload-sessions/:code` with the ticket until `status` is `approved` (or `expired`).
 4. Client sends the `.lbshare` to `POST /api/v1/results` with `X-Upload-Session-Ticket: <ticket>` (or `X-Mbench-Upload-Ticket`) instead of `X-Turnstile-Token`. The ticket is consumed atomically (`status='used'`, `used_at`, `run_id`); replay returns 403 `session_used`, a pending session 403 `session_pending`, and an expired one 403 `expired`. The same ticket can later attach evidence to its own run (`via:"upload_session"`).
+
+### Launcher upload: `mbench-fetch upload`
+`mbench-fetch upload --file <path> [--file <path> …]` (1 to 4 `.lbshare` files, each a plain file in the
+runs folder, at most 65,536 bytes, valid, not partial, privacy self-test clean) runs the flow above with
+`payloads`. It is the only sender; `MBENCH_NO_UPLOAD` (any value but empty or `0`) refuses every upload.
+Its stdout, one line each, in this order:
+
+| Line | Meaning |
+|---|---|
+| `CODE <code> <seconds>` | `<code>` is exactly 8 characters `[a-z2-7]`, `<seconds>` 60..=900. The launcher opens `https://medusabench.com/device?code=<code>` itself. |
+| `APPROVED` | The person approved; sending starts. |
+| `RESULT <n> <new\|existing> https://medusabench.com/r/<id>` | File `<n>` (1-based, `--file` order) is on the site; `<id>` is 26 characters `[a-z2-7]`. `existing`: the site already held these exact bytes. |
+| `OK: <sentence>` | Last line, exit 0. |
+| `REFUSED <CODE>: <sentence>` | Last line, exit 3. RESULT lines printed before it are published. |
+
+Refusal codes: `FETCH_USAGE`, `UPLOAD_DISABLED`, `UPLOAD_FILE_INVALID`, `UPLOAD_FILE_TOO_LARGE`,
+`UPLOAD_NOT_A_RESULT`, `UPLOAD_PARTIAL`, `UPLOAD_NOT_VALID`, `UPLOAD_PRIVACY`, `UPLOAD_SAME_FILE`,
+`UPLOAD_TOKEN_FOLDER`, `UPLOAD_NETWORK`, `UPLOAD_SESSION_FAILED`, `UPLOAD_RATE_LIMITED`, `UPLOAD_BAD_ANSWER`,
+`UPLOAD_REDIRECT`, `UPLOAD_SESSION_LOST`, `UPLOAD_EXPIRED`, `UPLOAD_TIMEOUT`, `UPLOAD_REJECTED`,
+`UPLOAD_TOKEN_NOT_SAVED`. Nothing goes to stderr. The ticket stays in memory; a new result's delete token is
+written to `%LOCALAPPDATA%\mbench\upload-tokens\<id>.json` (`mbench-upload-token/1`, protected folder) and
+never printed. Redirects are never followed (any 3xx is a refusal), a POST is never retried, polling stops
+at the code's lifetime, and every answer is capped (4 KiB session/poll, 32 KiB upload) and parsed strictly.
 
 ```sh
 S=$(curl -s -X POST https://medusabench.com/api/v1/upload-sessions)
@@ -173,8 +197,8 @@ printable ASCII only; `version` semver and `build_tag` = `v` + version (+ option
 UTC `YYYY-MM-DDTHH:MM:SSZ`; optional `summary` (max 300 chars), `notes_url` and `min_version`; `published`
 defaults to true and requires `files.zip` (`files.zip: null` is allowed only while unpublished); `files.zip`
 has exactly `url`, `size` (1..=256 MiB) and lower-case `sha256`; `zip.url` is HTTPS on
-`github.com/Medusa-Bench/medusa-bench/releases/download/<build_tag>/<name>.zip` or
-`medusabench.com/downloads/<name>.zip`. The repo copy is `"published": false` with `files.zip: null`, so it
+`github.com/Medusa-Bench/medusa-bench/releases/download/<build_tag>/<name>.zip` only (the site is not a
+zip host, so the site alone cannot deliver an update). The repo copy is `"published": false` with `files.zip: null`, so it
 never advertises a missing asset until a release exists. Generate it with
 `tools\release\make-manifest.ps1` (writes the manifest and `SHA256SUMS`); publishing is a separate owner step.
 

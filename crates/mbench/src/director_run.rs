@@ -1040,28 +1040,43 @@ fn adapter_attrs(g: Option<&sys::Gpu>) -> runlog::Attrs {
     }
 }
 
+/// The run note when the runtime names another card for the real adapter.
+pub(crate) const ADAPTER_NAME_DIFFERS_NOTE: &str = "The runtime reports a different card name; the real adapter is used for the result.";
+
 /// R25 §2.1 item 2: the real DXGI adapters against the launcher banner's GPU.
 /// Matching ANY enumerated adapter is not a mismatch (hybrid laptops); the
 /// recorded adapter prefers the game monitor's adapter, then the banner's.
-fn adapter_check(adapters: &[sys::Adapter], play_log: Option<&str>, monitor: Option<isize>, log: &RunLog) {
+/// A banner whose name and ids differ but whose driver version and video memory
+/// are a real adapter's is that adapter under another name: an informational
+/// note (returned, and in the `ADAPTER_CHECK` event), not a mismatch.
+#[cfg(test)]
+fn adapter_check(adapters: &[sys::Adapter], play_log: Option<&str>, monitor: Option<isize>, log: &RunLog) -> Option<&'static str> {
     adapter_check_with(adapters, play_log, monitor, log, true)
 }
 
 /// [`adapter_check`] with the profile's `gpu_banner` switch (P0).
-fn adapter_check_with(adapters: &[sys::Adapter], play_log: Option<&str>, monitor: Option<isize>, log: &RunLog, gpu_banner: bool) {
+fn adapter_check_with(adapters: &[sys::Adapter], play_log: Option<&str>, monitor: Option<isize>, log: &RunLog, gpu_banner: bool) -> Option<&'static str> {
     let banner = play_log.and_then(|t| adapter::banner_gpu_with(t, gpu_banner));
     // e3: a known game-monitor HMONITOR wins over the banner naming the GPU.
     let chosen = sys::preferred_adapter(adapters, banner.as_ref().map(|b| (b.vendor_id, b.device_id)), monitor).map(|a| a.gpu.clone());
     let pairs: Vec<(u16, u16)> = adapters.iter().map(|a| (a.gpu.vendor_id, a.gpu.device_id)).collect();
-    let mismatch = match (&banner, chosen.as_ref()) {
+    let ids_differ = match (&banner, chosen.as_ref()) {
         (Some(b), _) if !pairs.is_empty() => adapter::adapter_mismatch_any(&pairs, b),
         (Some(b), Some(g)) => adapter::adapter_mismatch(g.vendor_id, g.device_id, b),
         _ => false,
     };
+    let name_differs = ids_differ
+        && banner.as_ref().is_some_and(|b| adapters.iter().any(|a| adapter::same_adapter_other_name(a.gpu.umd_version.as_deref(), a.gpu.dedicated_vram_mb, b)));
+    let mismatch = ids_differ && !name_differs;
     let mut a = adapter_attrs(chosen.as_ref());
     a.insert("banner".into(), banner.as_ref().map_or(Value::Null, |b| json!({"name": b.name, "vendor_id": b.vendor_id, "device_id": b.device_id})));
     a.insert("adapter_mismatch".into(), json!(mismatch));
+    if name_differs {
+        a.insert("name_differs".into(), json!(true));
+        a.insert("note".into(), json!(ADAPTER_NAME_DIFFERS_NOTE));
+    }
     log.event(if mismatch { Level::Warn } else { Level::Info }, "lbench", "analysis", None, if mismatch { "ADAPTER_MISMATCH" } else { "ADAPTER_CHECK" }, a);
+    name_differs.then_some(ADAPTER_NAME_DIFFERS_NOTE)
 }
 
 /// The run log of one `core` call (R25 §2.1): `RUN_START` first, and on every
@@ -1812,7 +1827,8 @@ fn core(args: &PackRunArgs, inputs: &CoreInputs) -> Res<RunOutcome> {
     // HUD feed: only when the launcher's HUD is on (`--overlay true`); the pm
     // out dir is where this process's capture writes its CSV.
     let hud_pm_out = pm_env.as_ref().and_then(|pm| mbench_presentmon::cmd::default_out_dir(&pm.host));
-    let mut hud = crate::hudfeed::wanted(inputs.progress, args.profile.overlay, crate::hudfeed::stderr_is_pipe()).then(|| crate::hudfeed::Feed::new(None, None));
+    // With the HUD on, the feed registers the overlay queue a stdout-mode capture copies its rows into.
+    let mut hud = crate::hudfeed::wanted(inputs.progress, args.profile.overlay, crate::hudfeed::stderr_is_pipe()).then(|| crate::hudfeed::Feed::new(None, None).with_tap());
     let mut hud_find_at = 0u64;
     let pm_watch = pm_env.map(|pm| pmcap::WatchInput {
         test_root: root.clone(),
@@ -2182,10 +2198,8 @@ fn core(args: &PackRunArgs, inputs: &CoreInputs) -> Res<RunOutcome> {
         Some(p) => mbench_runtime::compat::effective_launch_block(&p).is_none_or(|b| b.log.gpu_banner),
         None => true,
     };
-    if gpu_banner {
-        adapter_check(&adapters, play_log.as_deref(), game_monitor, log);
-    } else {
-        adapter_check_with(&adapters, play_log.as_deref(), game_monitor, log, false);
+    if let Some(n) = adapter_check_with(&adapters, play_log.as_deref(), game_monitor, log, gpu_banner) {
+        saves_notes.push(n.to_string());
     }
     // R25 §2.1: read-only Windows event evidence for the run window.
     if let Some(d) = &run_dir {
@@ -2273,7 +2287,11 @@ fn core(args: &PackRunArgs, inputs: &CoreInputs) -> Res<RunOutcome> {
         run_dir.as_ref(),
     );
     let part_dirs = match (&run_dir, session_parts.is_empty()) {
-        (Some(d), false) => crate::session_run::split(d, &rec, &session_parts),
+        (Some(d), false) => {
+            let made = crate::session_run::split(d, &rec, &session_parts);
+            saves_notes.extend(made.notes);
+            made.dirs
+        }
         _ => Vec::new(),
     };
     Ok(RunOutcome { valid, headline: before_start.map(|b| b.0), runtime_label: runtime_label(trust_tier, launch_facts), codes: dedup, tool_exit, marker_held, analysis, records: c.records.len(), positions: c.scenes.len(), plan_sha256: sha, run_dir: if part_dirs.is_empty() { run_dir } else { None }, part_dirs, pm, saves_restored, saves_notes })
@@ -4922,6 +4940,29 @@ mod tests {
             assert_eq!(l[1]["code"], code, "{text}");
             assert_eq!(l[1]["attrs"]["adapter_mismatch"], want, "{text}");
             assert_eq!(l[1]["attrs"]["adapter"]["vendor_id"], json!(vendor.unwrap_or(0x10de)));
+        }
+        // A runtime that names another vendor's card while its driver and memory are the real
+        // adapter's: an informational note, not a mismatch. Other memory or driver: still a mismatch.
+        let amd = sys::Gpu { name: "AMD Radeon RX 9070".into(), vendor_id: 0x1002, device_id: 0x7550, dedicated_vram_mb: 16191, shared_system_memory_mb: 8192, umd_version: Some("32.0.32029.2010".into()) };
+        let real = [sys::Adapter { gpu: amd.clone(), monitors: vec![1] }];
+        let spoof = |driver: &str, mb: u32| format!("gpu            NVIDIA GeForce RTX 4090 (vendor 0x10de, device 0x2684), driver {driver} (NVIDIA 920.10), {mb} MB of its own memory, the system's budget for this process 15419 MB\n");
+        for (adapters, text, mismatch, note) in [
+            (&real[..], spoof("32.0.32029.2010", 16191), false, true),
+            (&[][..], spoof("32.0.32029.2010", 16191), false, false),
+            (&real[..], spoof("32.0.32029.2010", 8192), true, false),
+            (&real[..], spoof("32.0.32031.5009", 16191), true, false),
+        ] {
+            let log = RunLog::start(Level::Info, adapter_attrs(Some(&amd)));
+            let got = adapter_check(adapters, Some(&text), Some(1), &log);
+            let l = log_lines(&log.finish("r", "ok", runlog::Attrs::new()));
+            assert_eq!(l[1]["code"], if mismatch { "ADAPTER_MISMATCH" } else { "ADAPTER_CHECK" }, "{text}");
+            assert_eq!(l[1]["attrs"]["adapter_mismatch"], mismatch, "{text}");
+            assert_eq!(l[1]["level"], if mismatch { "WARN" } else { "INFO" });
+            assert_eq!(got, note.then_some(ADAPTER_NAME_DIFFERS_NOTE), "{text}");
+            assert_eq!(l[1]["attrs"]["name_differs"].as_bool(), note.then_some(true));
+            if note {
+                assert_eq!(l[1]["attrs"]["adapter"]["name"], "AMD Radeon RX 9070", "the real adapter is recorded");
+            }
         }
         // e3: game on the iGPU's monitor (1) with no banner vendor records Intel.
         let log = RunLog::start(Level::Info, adapter_attrs(Some(&nv)));

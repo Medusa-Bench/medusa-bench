@@ -7,10 +7,43 @@ publish or sign anything without the maintainer's go-ahead. No game, launcher or
 ever attached to a release; the only third-party binaries are the pinned tools in `bundle\` (ViceHook,
 Director, PresentMon).
 
+## Release naming and publishing rules
+
+These rules are short on purpose. Every release follows them; the release job and the release tools
+check them where they can.
+
+- **Tag.** A real release is `vX.Y.Z` (for example `v0.1.0`). A test build is `vX.Y.Z-rcN` (for
+  example `v0.1.0-rc6`). No other tag form. Never reuse a tag.
+- **Test builds.** `-rcN` is only for test builds. A test build is always a pre-release. A plain
+  `vX.Y.Z` is a normal release.
+- **Title.** `Medusa Bench X.Y.Z`: the tag without the leading `v`, nothing else (for example
+  `Medusa Bench 0.1.0` or `Medusa Bench 0.1.0-rc6`).
+- **Files.** A release has exactly two files: `MedusaBench-<version>-windows.zip` and `SHA256SUMS`.
+  `<version>` is the tag without the leading `v` (for example `MedusaBench-0.1.0-windows.zip`,
+  `MedusaBench-0.1.0-rc6-windows.zip`). The folder inside the zip is `MedusaBench\`.
+- **Who makes it.** Only the release job (`.github/workflows/release-draft.yml`, started by pushing
+  the tag) makes a release, always as a draft. Never make a release by hand, so the tagged commit
+  shows only green checks. If the job fails before it makes the release (for example missing bundle
+  inputs), fix the cause and run the job again for the same tag; a code fix needs a new tag.
+- **Who publishes.** The owner reviews the draft and clicks **Publish release**. Automation never
+  publishes.
+- **Update manifest.** The website's `latest.json` changes only after the release is published. Build
+  it with `tools\release\make-manifest.ps1` from the exact zip downloaded from the published release.
+- **No changes after publishing.** Never replace or delete the files of a published release. Fix a
+  mistake with a new version.
+- **New version.** To bump the version, change:
+  - `[workspace.package] version` in `Cargo.toml`;
+  - `DEFAULT_BUILD_TAG` in `crates/mbench/build.rs` and `crates/mbench-ui/build.rs` (only when the
+    `X.Y.Z` part changes, not for a new `-rcN`);
+  - `Cargo.lock` (its path-package entries follow the workspace version) and the lock gate
+    `LOCK_MEMBERS` in `crates/mbench/tests/gates.rs`; for a MINOR or MAJOR bump also the
+    `version = "0.1.0"` of the path dependencies in the crates' `Cargo.toml` files;
+  - `CHANGELOG.md`: a `## <version>` entry (written at release time).
+
 ## 1. Version
 
-- [ ] Pick the tag `vX.Y.Z` (pre-release `vX.Y.Z-rc.N`). MAJOR: score formula, share schema or
-      comparability break. MINOR: new launcher, scene or feature. PATCH: fix.
+- [ ] Pick the tag `vX.Y.Z` (test build `vX.Y.Z-rcN`; see the rules above). MAJOR: score formula,
+      share schema or comparability break. MINOR: new launcher, scene or feature. PATCH: fix.
 - [ ] Workspace version: the lock gate pins `[workspace.package] version` (`0.1.0`) and `Cargo.lock`.
       The tag base (`v0.1.0-rc1` -> `0.1.0`) must equal that version; bumping it changes path-package
       entries in `Cargo.lock` and needs a reviewed lock/gate update. Release builds are distinguished by
@@ -44,22 +77,23 @@ Director, PresentMon).
       `PresentMon-2.6.1-x64.exe`) as files or through `MBENCH_BUNDLE_VICEHOOK`,
       `MBENCH_BUNDLE_DIRECTOR`, `MBENCH_BUNDLE_PRESENTMON`. Never commit or print them.
 - [ ] Package: `tools\release\make-release.ps1 -Tag vX.Y.Z` builds the release exes + bundle and
-      writes `dist\mbench-vX.Y.Z-windows-x64.zip` and `SHA256SUMS` beside it (`-SkipBuild` uses existing
-      target exes; `-DryRun` lists and verifies inputs without writing). Alternatively the draft
-      workflow does this on a pushed `v*` tag (environment `release` needs the owner reviewer and the
-      bundle inputs: the binaries exceed GitHub's 48 KB secret limit, so provide owner-artifact URLs
-      via environment variables `MBENCH_BUNDLE_VICEHOOK_URL`, `MBENCH_BUNDLE_DIRECTOR_URL`,
+      writes `dist\MedusaBench-X.Y.Z-windows.zip` and `SHA256SUMS` beside it (`-SkipBuild` uses existing
+      target exes; `-DryRun` lists and verifies inputs without writing). That local zip is for
+      testing only; the release itself is built by the draft workflow on a pushed `v*` tag
+      (environment `release` needs the owner reviewer and the bundle inputs: the binaries exceed
+      GitHub's 48 KB secret limit, so provide owner-artifact URLs via environment variables `MBENCH_BUNDLE_VICEHOOK_URL`, `MBENCH_BUNDLE_DIRECTOR_URL`,
       `MBENCH_BUNDLE_PRESENTMON_URL` (optional `MBENCH_BUNDLE_FETCH_TOKEN` for private URLs); small
       base64 secrets `MBENCH_BUNDLE_VICEHOOK_B64`, `MBENCH_BUNDLE_DIRECTOR_B64`, optional
       `MBENCH_BUNDLE_PRESENTMON_B64` are also accepted; without the PresentMon input it downloads the
       official pinned PresentMon URL and hash-checks it). The workflow only creates a **draft** GitHub
       Release.
-- [ ] Review the draft release assets (`mbench-vX.Y.Z-windows-x64.zip`, `SHA256SUMS`), the extracted
-      zip layout and the draft notes. Do not publish yet.
-- [ ] Sign `SHA256SUMS` with minisign (`SHA256SUMS.minisig`) when the offline key exists. Plan: one
-      release key, kept offline; the public key is published in `SECURITY.md` and on the site; the key
-      id is printed in the release notes. TODO: create the key (owner decision) and store a backup.
-      Until then the placeholder in `SECURITY.md` stays.
+- [ ] Review the draft release: title `Medusa Bench X.Y.Z`, exactly two files
+      (`MedusaBench-X.Y.Z-windows.zip`, `SHA256SUMS`), the extracted zip layout and the draft notes.
+      Do not publish yet.
+- [ ] Signing: no key exists yet. Plan: sign `SHA256SUMS` with minisign (one release key, kept
+      offline; the public key in `SECURITY.md` and on the site). Shipping `SHA256SUMS.minisig` would add
+      a third file, so it needs an owner decision and a change to the naming rules first. Until then
+      the placeholder in `SECURITY.md` stays.
 - [ ] Record the toolchain version (Rust 1.100.1), build flags and `MBENCH_BUILD_TAG` in the release
       notes.
 - [ ] Executables are not code-signed yet. Say so (SmartScreen may warn). Code signing is a later
@@ -78,13 +112,14 @@ Director, PresentMon).
 ## 5. Publish (owner/maintainer only)
 
 - [ ] Protect tags `v*` (maintainer-only) and `master` (required PR + CI + review).
-- [ ] Push the release commit and tag `vX.Y.Z` from the release commit. Never re-use a tag. Let the
-      draft workflow (or a local `gh release create --draft --verify-tag`) create the draft release.
-- [ ] Review the draft notes and assets; mark pre-releases (`-rc.N`) as pre-release. Sign
-      `SHA256SUMS` offline and attach `SHA256SUMS.minisig` when the key exists.
+- [ ] Push the release commit and tag `vX.Y.Z` from the release commit. Never re-use a tag. The
+      draft workflow creates the draft release (an `-rcN` tag as a pre-release); never create one by
+      hand. It refuses a tag that already has a release.
+- [ ] Review the draft notes and the two files.
 - [ ] Click **Publish release** in the GitHub UI. Never pass `--latest` from automation.
-- [ ] After publish, write the static update manifest:
-      `tools\release\make-manifest.ps1 -ZipPath <zip> -Version <tag without v> -BuildTag <tag> -OutFile dist\latest.json -Force`
+- [ ] After publish (not before), download the zip from the published release and write the static
+      update manifest from that exact file:
+      `tools\release\make-manifest.ps1 -ZipPath <downloaded zip> -Version <tag without v> -BuildTag <tag> -OutFile dist\latest.json -Force`
       writes `latest.json` and `SHA256SUMS` beside the zip; add the manifest and the
       `CLIENT_VERSION`, `CLIENT_DOWNLOAD_URL` and `GITHUB_URL` values to the website repository, which
       deploys them from its own workflow. Confirm the new manifest validates and an older build offers
@@ -93,7 +128,7 @@ Director, PresentMon).
 
 ## 6. Rollback
 
-- [ ] Never delete old assets. Never re-use a tag.
+- [ ] Never replace or delete the files of a published release. Never re-use a tag.
 - [ ] Mark the bad release as yanked in its notes, point the manifest ("latest") back at the last good
       release, and post a short correction where the announcement went.
 - [ ] Ship a PATCH. Flag affected results by client version; do not delete them.
@@ -111,7 +146,7 @@ and environment, hygiene check, tag, draft, review, publish, manifest).
 >
 > Changes: (3 bullets from the changelog).
 > Checked on: (compat rows).
-> Download: GitHub Releases (`mbench-vX.Y.Z-windows-x64.zip`). Verify with `SHA256SUMS` (minisign
+> Download: GitHub Releases (`MedusaBench-X.Y.Z-windows.zip`). Verify with `SHA256SUMS` (minisign
 > signature when the key exists). Executables are not code-signed yet.
 > Known issues: (from the changelog).
 >

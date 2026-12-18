@@ -30,6 +30,13 @@ pub(super) const FIRST_START_TODO: &str = "First start: to do. Press Start the b
 /// S-GENERIC order: a copy whose game program is not larp.exe is recorded and accepted before its first start.
 pub(super) const FIRST_START_TODO_GENERIC: &str = "First start: to do. This runtime's launch settings are inferred, so it is recorded and accepted first: press Start the benchmark copy once, accept the runtime on the card that opens, then press it again.";
 const FIRST_START_DONE: &str = "First start: done. The game's saves and settings are in place.";
+/// What the benchmark copy is: one plain sentence, always shown on its cards.
+pub(crate) const COPY_EXPLAIN: &str = "The benchmark copy is a separate copy of your game's program files that the benchmark runs on, so the install you play on and your saves are never changed.";
+/// The setup steps' small heading: a real first run, or setup that is partly done.
+pub(crate) const ONB_KICKER_FIRST: &str = "First-time setup";
+pub(crate) const ONB_KICKER_FINISH: &str = "Finish setup";
+const ONB_LEAD_FIRST: &str = "Three short steps. Your own game install and saves are never changed.";
+const ONB_LEAD_FINISH: &str = "Some steps are still open. Finished steps are marked Done. Your own game install and saves are never changed.";
 pub(super) const START_COPY_LABEL: &str = "Start the benchmark copy once";
 /// Save import (`COPY_NO_SAVE`): the copy is started but holds no save.
 pub(super) const NO_SAVE_TODO: &str = "Save: to do. This benchmark copy has no save yet. Copy your save into it from here; your own save is only read.";
@@ -133,7 +140,7 @@ struct AdvCard {
 
 impl App {
     pub(super) fn pm_offer(&self) -> PmOffer {
-        let helper_present = self.pm_helper_present_override.unwrap_or_else(|| spawn::fetch_helper(&self.host).is_some());
+        let helper_present = self.pm_helper_present_override.unwrap_or_else(|| self.helper_present());
         pm_offer_for(self.pm_status(), self.setup_codes[2] == "BUNDLE_PRESENTMON_MISSING", helper_present)
     }
 
@@ -194,7 +201,7 @@ impl App {
         let Some(rt) = self.runtime_pick.current() else {
             return ("Pick a game first".into(), BadgeKind::Neutral, "Choose a game install or runner in step 1.".into(), None);
         };
-        let src = crate::runtime_pick::source_of(rt, &self.bench_root());
+        let src = self.rt_source(rt);
         let role = self.runtime_role(rt);
         if matches!(role, crate::runtime_pick::Role::Blocked(_)) && (rt.launch == "run" || src == Source::Runner) {
             let note = match role {
@@ -222,7 +229,7 @@ impl App {
                     // P1-10: a ready copy already exists; never re-target its non-empty folder with
                     // "Make the copy". Offer to select it (when it is a runtime row) or nothing.
                     let text = "A benchmark copy already exists. It will be used as it is; making a new one is not needed.".to_string();
-                    let pick = self.runtime_pick.items.iter().position(|r| !crate::runtime_pick::detect_only(r) && crate::runtime_pick::source_of(r, &self.bench_root()) == Source::BenchCopy);
+                    let pick = self.runtime_pick.items.iter().position(|r| !crate::runtime_pick::detect_only(r) && self.rt_source(r) == Source::BenchCopy);
                     return ("Ready".into(), BadgeKind::Ok, text, pick.map(|i| ("Use existing copy", Act::RtPick(i))));
                 }
                 let (chip, kind) = match st.status {
@@ -230,7 +237,7 @@ impl App {
                     CopyStatus::NotMarked => ("To do".into(), BadgeKind::Warn),
                     CopyStatus::Missing => ("To do".into(), BadgeKind::Warn),
                 };
-                let mut text = "We copy the game program files into their own folder. Your saves and settings stay untouched, and a run never touches your real install.".to_string();
+                let mut text = "Make it from the install you picked in step 1. Your game settings stay untouched too.".to_string();
                 if st.status == CopyStatus::NotMarked && !st.reason.is_empty() {
                     text.push(' ');
                     text.push_str(&st.reason);
@@ -300,7 +307,7 @@ impl App {
         let base = "Pick the install to benchmark. If you use a runner like VODKA that starts the game itself, pick it here.";
         let any_detect = self.runtime_pick.items.iter().any(crate::runtime_pick::detect_only);
         let any_blocked = self.runtime_pick.items.iter().any(|r| {
-            let src = crate::runtime_pick::source_of(r, &self.bench_root());
+            let src = self.rt_source(r);
             (r.launch == "run" || src == Source::Runner) && matches!(self.runtime_role(r), crate::runtime_pick::Role::Blocked(_))
         });
         if any_detect || any_blocked {
@@ -342,7 +349,7 @@ impl App {
 
         // Step 2
         let (_, _, copy_text, copy_action) = self.onb_copy_state();
-        let d2 = wrap_h(ui.cv, &copy_text, Font::regular(13), inner);
+        let d2 = wrap_h(ui.cv, COPY_EXPLAIN, Font::regular(13), inner) + 6 + wrap_h(ui.cv, &copy_text, Font::regular(13), inner);
         let runner_line = self.runtime_pick.current().is_some_and(|r| self.runtime_role(r) == crate::runtime_pick::Role::Runner);
         let action_h = if copy_action.is_some() || runner_line { 30 } else { 0 };
         let first_h = self.onb_first_start_h(ui, inner, action_h);
@@ -370,7 +377,7 @@ impl App {
     fn onb_total(&self, ui: &Ui, cw: i32) -> i32 {
         let w = cw.min(ONB_MAX_W);
         let (s1, s2, s3) = self.onb_step_cards(ui, w);
-        let lead_h = wrap_h(ui.cv, "Three short steps. Your own game install and saves are never changed.", Font::regular(14), w);
+        let lead_h = wrap_h(ui.cv, self.onb_lead(), Font::regular(14), w);
         let lock_h = self.lock_reason().map_or(0, |t| wrap_h(ui.cv, t, Font::regular(12), w) + 10);
         let cfg_h = self.config_card_h(ui, w);
         let cfg_extra = if cfg_h > 0 { cfg_h + 12 } else { 0 };
@@ -381,6 +388,28 @@ impl App {
         18 + 18 + 2 + line_h(28) + 2 + lead_h + 12 + lock_h + cfg_extra + consent_h + s1 + 12 + s2 + 12 + s3 + 14 + 44 + reason_h + 16
     }
 
+    /// "First-time setup" only on a real first run; "Finish setup" when setup is partly done.
+    pub(super) fn onb_kicker(&self) -> &'static str {
+        if self.sst.first_run { ONB_KICKER_FIRST } else { ONB_KICKER_FINISH }
+    }
+
+    fn onb_lead(&self) -> &'static str {
+        if self.sst.first_run { ONB_LEAD_FIRST } else { ONB_LEAD_FINISH }
+    }
+
+    /// Whether setup step `i` (0, 1, 2) is finished: a run target is chosen; the copy is
+    /// ready (first start done) or not needed; the tools and PresentMon are verified.
+    pub(super) fn onb_step_done(&self, i: usize) -> bool {
+        match i {
+            0 => self.runtime_pick.current().is_some_and(|r| matches!(self.runtime_role(r), crate::runtime_pick::Role::BenchCopy | crate::runtime_pick::Role::Runner)),
+            1 => {
+                let (_, kind, _, _) = self.onb_copy_state();
+                kind == BadgeKind::Ok && !(self.sst.benchmark_copy.status == CopyStatus::Ready && self.copy_todo().is_some())
+            }
+            _ => self.tools_ok() && self.pm_ok(),
+        }
+    }
+
     pub(super) fn view_onboarding(&self, ui: &mut Ui, l: &Layout) {
         let cw = l.content_w();
         let total = self.onb_total(ui, cw);
@@ -389,11 +418,11 @@ impl App {
             let w = cw.min(ONB_MAX_W);
             let x = c.x + (cw - w) / 2;
             let mut y = c.y;
-            ui.text_left(Rc::new(x, y, w, 18), "First-time setup", Font::semibold(12), th::ACCENT);
+            ui.text_left(Rc::new(x, y, w, 18), self.onb_kicker(), Font::semibold(12), th::ACCENT);
             y += 20;
             ui.text_left(Rc::new(x, y, w, line_h(28)), "Get your PC ready", Font::semibold(28), th::FG_TITLE);
             y += line_h(28) + 2;
-            let lead = "Three short steps. Your own game install and saves are never changed.";
+            let lead = self.onb_lead();
             let lh = wrap_h(ui.cv, lead, Font::regular(14), w);
             ui.text_wrap(Rc::new(x, y, w, lh), lead, Font::regular(14), th::DIM);
             y += lh + 12;
@@ -453,7 +482,11 @@ impl App {
         let mut iy = y + CARD_PAD;
         let count = self.runtime_pick.items.len();
         let count_label = if self.setup_scan_busy { "Scanning...".to_string() } else { format!("{count} found") };
-        self.paint_onb_card_head(ui, inner_x, iy, inner_w, "1. Choose your game", &[(count_label, BadgeKind::Neutral)]);
+        let mut chips = vec![(count_label, BadgeKind::Neutral)];
+        if self.onb_step_done(0) {
+            chips.push(("Done".into(), BadgeKind::Ok));
+        }
+        self.paint_onb_card_head(ui, inner_x, iy, inner_w, "1. Choose your game", &chips);
         iy += 26 + 4;
         let desc = self.onb_step1_desc();
         let dh = wrap_h(ui.cv, &desc, Font::regular(13), inner_w);
@@ -462,7 +495,6 @@ impl App {
 
         let blocked = self.running() || self.setup_busy.is_some() || self.setup_scan_busy || self._mutex.is_none();
         let items = &self.runtime_pick.items;
-        let bench_root = self.bench_root();
         if items.is_empty() {
             let empty = self.onb_step1_empty();
             let box_h = wrap_h(ui.cv, empty, Font::regular(13), inner_w - 24).max(20) + 24;
@@ -478,7 +510,7 @@ impl App {
                 let ry = iy + k as i32 * 36;
                 let rr = Rc::new(inner_x + 1, ry, inner_w - 2, 36);
                 let detect = crate::runtime_pick::detect_only(rt);
-                let src = crate::runtime_pick::source_of(rt, &bench_root);
+                let src = self.rt_source(rt);
                 let role = self.runtime_role(rt);
                 let blocked_runner = !detect && matches!(role, crate::runtime_pick::Role::Blocked(_)) && (rt.launch == "run" || src == Source::Runner);
                 let not_pickable = detect || blocked_runner;
@@ -552,8 +584,15 @@ impl App {
         let inner_w = w - 2 * CARD_PAD;
         let mut iy = y + CARD_PAD;
         let (chip, kind, text, action) = self.onb_copy_state();
-        self.paint_onb_card_head(ui, inner_x, iy, inner_w, "2. Benchmark copy", &[(chip, kind)]);
+        let mut chips = vec![(chip, kind)];
+        if self.onb_step_done(1) {
+            chips.insert(0, ("Done".into(), BadgeKind::Ok));
+        }
+        self.paint_onb_card_head(ui, inner_x, iy, inner_w, "2. Benchmark copy", &chips);
         iy += 26 + 4;
+        let eh = wrap_h(ui.cv, COPY_EXPLAIN, Font::regular(13), inner_w);
+        ui.text_wrap(Rc::new(inner_x, iy, inner_w, eh), COPY_EXPLAIN, Font::regular(13), th::FG);
+        iy += eh + 6;
         let dh = wrap_h(ui.cv, &text, Font::regular(13), inner_w);
         ui.text_wrap(Rc::new(inner_x, iy, inner_w, dh), &text, Font::regular(13), th::DIM);
         iy += dh + 10;
@@ -621,7 +660,8 @@ impl App {
         let mut iy = y + CARD_PAD;
         let (tc, tk) = tools_chip(&self.sst.tools);
         let (pc, pk) = pm_chip(self.pm_status());
-        self.paint_onb_card_head(ui, inner_x, iy, inner_w, "3. Install the tools", &[(tc, tk), (pc, pk)]);
+        let chips = if self.onb_step_done(2) { vec![("Done".into(), BadgeKind::Ok)] } else { vec![(tc, tk), (pc, pk)] };
+        self.paint_onb_card_head(ui, inner_x, iy, inner_w, "3. Install the tools", &chips);
         iy += 26 + 4;
         let desc = self.onb_step3_desc();
         let dh = wrap_h(ui.cv, desc, Font::regular(13), inner_w);
@@ -691,6 +731,7 @@ impl App {
     fn copy_card_parts(&self, ui: &Ui, inner_w: i32) -> (i32, i32, i32) {
         let desc = self.mgmt_copy_desc();
         let dh = wrap_h(ui.cv, &desc, Font::regular(13), inner_w);
+        let explain_h = wrap_h(ui.cv, COPY_EXPLAIN, Font::regular(13), inner_w) + 6;
         let first_h = self.copy_first_start_h(ui, inner_w);
         let partial_h = if self.partial_cleanup_needed() { 8 + wrap_h(ui.cv, PARTIAL_NOTE, Font::regular(13), inner_w) + 8 + 30 } else { 0 };
         let msg_h = self.setup_msgs[1].as_ref().map_or(0, |(_, t)| 8 + wrap_h(ui.cv, t, Font::regular(13), inner_w));
@@ -700,7 +741,7 @@ impl App {
             confirm_h = 10 + wrap_h(ui.cv, &t, Font::regular(13), inner_w) + 8 + 36;
         }
         let rm_h = self.wiz.remove.as_ref().map_or(0, |a| 8 + wrap_h(ui.cv, &a.text, Font::regular(13), inner_w));
-        let card_h = CARD_PAD + 26 + 4 + dh + 8 + first_h + partial_h + 30 + msg_h + confirm_h + rm_h + CARD_PAD;
+        let card_h = CARD_PAD + 26 + 4 + explain_h + dh + 8 + first_h + partial_h + 30 + msg_h + confirm_h + rm_h + CARD_PAD;
         (dh, confirm_h, card_h)
     }
 
@@ -717,6 +758,9 @@ impl App {
         };
         self.paint_onb_card_head(ui, ix, iy, iw, "Benchmark copy", &[(label, kind)]);
         iy += 26 + 4;
+        let eh = wrap_h(ui.cv, COPY_EXPLAIN, Font::regular(13), iw);
+        ui.text_wrap(Rc::new(ix, iy, iw, eh), COPY_EXPLAIN, Font::regular(13), th::FG);
+        iy += eh + 6;
         let desc = self.mgmt_copy_desc();
         let dh = wrap_h(ui.cv, &desc, Font::regular(13), iw);
         ui.text_wrap(Rc::new(ix, iy, iw, dh), &desc, Font::regular(13), th::DIM);
@@ -749,7 +793,7 @@ impl App {
             }
             iy += 30;
         }
-        let path_ok = st.path.as_ref().is_some_and(|p| mbench_detect::fsread::is_plain_dir(p));
+        let path_ok = self.copy_path_ok();
         let mut bx = ix;
         if ui.button(kit::id_of("setup-copy-open"), Rc::new(bx, iy, 112, 30), "Open folder", ButtonKind::Default, ButtonSize::Sm, path_ok) {
             self.queue(Act::OpenCopyDir);
@@ -883,14 +927,13 @@ impl App {
 
     fn runtime_rows(&self) -> Vec<RuntimeRow> {
         let home = self.host.env.user_profile.as_deref();
-        let bench_root = self.bench_root();
         let active_idx = (self.runtime_pick.selected < self.runtime_pick.items.len()).then_some(self.runtime_pick.selected);
         self.runtime_pick
             .items
             .iter()
             .enumerate()
             .map(|(i, r)| {
-                let src = crate::runtime_pick::source_of(r, &bench_root);
+                let src = self.rt_source(r);
                 let detect = crate::runtime_pick::detect_only(r);
                 let role = self.runtime_role(r);
                 let is_runner_src = src == Source::Runner || r.launch == "run";
@@ -976,8 +1019,7 @@ impl App {
             let thh = wrap_h(ui.cv, t, Font::regular(13), iw);
             ui.text_wrap(Rc::new(ix, iy, iw, thh), t, Font::regular(13), th::WARN);
             iy += thh + 8;
-            let bench_root = self.bench_root();
-            let has_copy = self.runtime_pick.items.iter().any(|r| !crate::runtime_pick::detect_only(r) && crate::runtime_pick::source_of(r, &bench_root) == Source::BenchCopy);
+            let has_copy = self.runtime_pick.items.iter().any(|r| !crate::runtime_pick::detect_only(r) && self.rt_source(r) == Source::BenchCopy);
             if ui.button(kit::id_of("setup-use-bench-default"), Rc::new(ix, iy, 240, 30), "Use the benchmark copy instead", ButtonKind::Default, ButtonSize::Sm, has_copy && !blocked) {
                 self.queue(Act::UseBenchCopyDefault);
             }

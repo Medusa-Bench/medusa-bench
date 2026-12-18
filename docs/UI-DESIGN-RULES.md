@@ -362,6 +362,10 @@ terms with `title` tooltips or a short glossary card.
   narrow enough not to scroll.
 - *High contrast:* when `SPI_GETHIGHCONTRAST` is on, drop the palette and use system colours
   (`GetSysColor`). This is the forced-colors equivalent.
+- *Paint never touches the disk:* a wheel tick repaints the whole window, so paint reads facts the
+  launcher refreshes on its timer, after a state change and after an action (no folder listing, no file
+  hashing while drawing). Checks that guard a launch stay fresh and never read that cache. Wheel steps
+  keep their fractions (touchpads send less than a notch).
 
 **Does not apply:** CSP, the URL-synced state, the `prefers-color-scheme` media query (the app is
 dark-only, like the site) and the font preload.

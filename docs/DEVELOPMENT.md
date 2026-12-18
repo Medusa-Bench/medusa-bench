@@ -277,7 +277,7 @@ root; an extracted release zip is flat). A release folder therefore holds, besid
 - `licenses\` (licence texts of the bundled tools from `tools\release\notices\` and `director\LICENSE`;
   `make-release.ps1` refuses to build without them)
 
-`tools\release\make-release.ps1 -Tag vX.Y.Z` builds `dist\mbench-<Tag>-windows-x64.zip` (for example `mbench-v0.1.0-windows-x64.zip`) with an
+`tools\release\make-release.ps1 -Tag vX.Y.Z` builds `dist\MedusaBench-<version>-windows.zip` (the tag without the `v`, for example `MedusaBench-0.1.0-windows.zip`) with an
 outer `MedusaBench\` folder and writes `SHA256SUMS` (`<zip sha256> *<zip name>`) beside the zip, outside
 the staged release folder. `-SkipBuild` uses the exes/bundle already in `-TargetDir`/`-BundleDir`;
 `-DryRun` verifies the inputs and prints the planned file list without writing. Its build step

@@ -13,6 +13,8 @@
 #
 # The zip URL is closed to the GitHub release path of the pinned repository
 # and tag: https://github.com/Medusa-Bench/medusa-bench/releases/download/<tag>/<zip name>
+# (zip name MedusaBench-<tag without v>-windows.zip). Run it only after the release is published,
+# on the exact zip downloaded from that release.
 # (exact case: the launcher compares the repository path case-sensitively)
 # Local candidates (make-release.ps1 -LocalCandidate: a version or tag ending in ".local", or a zip
 # name holding ".local") are never published and are refused.

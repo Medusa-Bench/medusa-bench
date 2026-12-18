@@ -568,10 +568,28 @@ fn s5_14b_no_elevation() {
 
 /// §4.2 forbidden PresentMon flags and foreign session names: nowhere in any
 /// `src` folder (comments included).
+///
+/// Live-numbers named edit: the stdout output flag is allowed in
+/// `mbench-presentmon/src/cmd.rs` only (its one constant and `build_stdout`,
+/// chosen by `cmd::stdout_mode`) and stays forbidden everywhere else. §4.2
+/// gives no reason of its own for listing it; what the list protects is (a)
+/// the recorder runs only the reviewed argument vector, built in one pure,
+/// golden-tested place, and (b) the scored CSV lands only as
+/// `<staging>\capture.csv` in the protected staging folder, with stdout
+/// private and never printed (§4.3 / §4.4). Both hold: the flag can still be
+/// emitted from `cmd.rs` alone, it only replaces `--output_file <csv>` in the
+/// otherwise identical validated vector, and only for the pinned exe with an
+/// ASCII target name; the stdout bytes go to mbench's own writer
+/// (`mbench-presentmon/src/stream.rs`), which writes that same staging file
+/// through `mbench_detect::out` (create-new, size cap, every existing seal,
+/// ingest, promote and discard check), and to an in-process overlay queue
+/// that yields numbers only. Nothing of it is printed or exported.
 fn pm_flag_violations(path: &Path, text: &str) -> Vec<String> {
     if !is_src_file(path) {
         return Vec::new();
     }
+    let stdout_flag = ["--output", "_stdout"].concat();
+    let stdout_ok = ends_with(path, &["mbench-presentmon", "src", "cmd.rs"]);
     let ps = pats(&[
         ["--restart_as", "_admin"],
         ["--stop_existing", "_session"],
@@ -589,6 +607,9 @@ fn pm_flag_violations(path: &Path, text: &str) -> Vec<String> {
     let mut bad = Vec::new();
     for (i, l) in text.lines().enumerate() {
         for p in &ps {
+            if stdout_ok && *p == stdout_flag {
+                continue;
+            }
             if l.contains(p.as_str()) {
                 bad.push(format!("{}:{}: {p}", path.display(), i + 1));
             }
@@ -609,6 +630,15 @@ fn s5_14b_forbidden_presentmon_flags() {
     assert!(!pm_flag_violations(f, &["    \"--restart_as", "_admin\","].concat()).is_empty());
     assert!(!pm_flag_violations(f, &["let s = SessionName(\"PM", "Service\".into());"].concat()).is_empty());
     assert!(pm_flag_violations(f, "    \"--terminate_after_timed\",").is_empty());
+    // Live-numbers named edit: the stdout flag passes in cmd.rs only; every
+    // other file (any crate, any other mbench-presentmon file, a file named
+    // cmd.rs elsewhere) is still refused, and cmd.rs still refuses the rest.
+    let stdout_line = ["pub const OUTPUT_STDOUT: &str = \"--output", "_stdout\";"].concat();
+    assert!(pm_flag_violations(f, &stdout_line).is_empty());
+    for other in ["crates/mbench-presentmon/src/spawn.rs", "crates/mbench-presentmon/src/capture.rs", "crates/mbench-presentmon/src/stream.rs", "crates/mbench/src/hudfeed.rs", "crates/mbench-sweep/src/pmcap.rs", "crates/mbench/src/cmd.rs"] {
+        assert!(!pm_flag_violations(Path::new(other), &stdout_line).is_empty(), "{other}");
+    }
+    assert!(!pm_flag_violations(f, &["    \"--etl", "_file\","].concat()).is_empty());
     // The workspace's own `...\src\mbench\` prefix does not make a tests file a src file.
     let t = Path::new(r"C:\w\src\mbench\crates\mbench-testkit\tests\x.rs");
     assert!(pm_flag_violations(t, &["run(\"Present", "Mon\")"].concat()).is_empty());

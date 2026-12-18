@@ -173,6 +173,10 @@ mbench-fetch presentmon [--out <file>]
 - Output ends with `OK: ...` (exit 0) or `REFUSED <CODE>: ...` (exit 3), for example
   `FETCH_ASSET_UNKNOWN`, `FETCH_OUT_INVALID`, `FETCH_HTTP_FAILED`, `FETCH_TOO_LARGE`,
   `FETCH_SIZE_MISMATCH`, `FETCH_HASH_MISMATCH`, `FETCH_WRITE_FAILED`, `FETCH_ALREADY_DIFFERENT`.
+- `mbench-fetch upload --file <path> ...` is the only command that sends anything: 1 to 4 result
+  files from the runs folder, to fixed `https://medusabench.com` paths, after browser approval
+  (`UPLOAD_*` refusal codes; output contract in `docs/SITE-API.md`). The launcher and
+  `crates/mbench-submit` stay free of network code.
 - Network code lives only in `crates/mbench/src/bin/mbench_fetch.rs`. Neither `mbench.exe` nor
   `mbench-fetch.exe` may import `winhttp.dll`, `wininet.dll` or `ws2_32.dll` (gate
   `a11_import_table_allowlist` and the fetch import-table test). See `DEPENDENCIES.md`.
@@ -201,7 +205,7 @@ inspect the temp folder.
 ## Packaging and releases
 
 - `tools\release\make-release.ps1 -Tag vX.Y.Z` builds the portable release zip
-  (`mbench-<Tag>-windows-x64.zip`, Tag includes the `v`) and `SHA256SUMS`; `-SkipBuild` uses existing exes, `-DryRun` lists
+  (`MedusaBench-<version>-windows.zip`, the tag without the `v`) and `SHA256SUMS`; `-SkipBuild` uses existing exes, `-DryRun` lists
   and verifies inputs without writing.
 - `.github/workflows/release-draft.yml` runs on pushed `v*` tags (or manual dispatch), verifies the tag
   against `Cargo.toml` and `CHANGELOG.md`, runs the gates, packages the zip and creates a **draft**

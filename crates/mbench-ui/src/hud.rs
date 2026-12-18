@@ -23,12 +23,18 @@ use crate::parse::{HudFrame, HudSrc};
 use crate::theme as th;
 use crate::theme::Rc;
 
+/// Height of the reminder band at the foot of every level.
+pub const NOTE_H: i32 = 20;
 pub const STRIP_W: i32 = 580;
-pub const STRIP_H: i32 = 60;
+pub const STRIP_H: i32 = 60 + NOTE_H;
 pub const ADV_W: i32 = 640;
-pub const ADV_H: i32 = 148;
+pub const ADV_H: i32 = 148 + NOTE_H;
 pub const FULL_W: i32 = 640;
-pub const FULL_H: i32 = 456;
+pub const FULL_H: i32 = 456 + NOTE_H;
+
+/// The one calm line every level shows while a run is live: input in another
+/// window can take focus from the game and lose a scene.
+pub const HANDS_OFF: &str = "Benchmark running. Don't touch the mouse or keyboard.";
 
 /// The HUD background: the logo's own dark ground, blended warm.
 pub const HUD_BG: u32 = 0x0015_0B0B;
@@ -414,6 +420,14 @@ pub fn paint_strip(cv: &mut Canvas, d: &HudData) {
     cv.draw_text(Rc::new(sx, 6, STRIP_W - 12 - sx, 20), &d.strip_scene_stage, Font::semibold(13), color, TextOpts::RIGHT);
     cv.draw_text(Rc::new(260, 26, 308, 16), &d.strip_meta, Font::regular(11), th::DIM, TextOpts::RIGHT);
     bar(cv, Rc::new(12, 53, STRIP_W - 24, 3), Some(d.pct as f32 / 100.0), if d.warmup { th::GOLD } else { th::ACCENT });
+    hands_off(cv, STRIP_W, STRIP_H);
+}
+
+/// The reminder band below the panel's own content (`h` = the panel height).
+fn hands_off(cv: &mut Canvas, w: i32, h: i32) {
+    let y = h - NOTE_H;
+    cv.fill_rect(Rc::new(PAD, y, w - 2 * PAD, 1), th::LINE);
+    cv.draw_text(Rc::new(PAD, y + 3, w - 2 * PAD, 14), HANDS_OFF, Font::regular(10), th::DIM, TextOpts::CENTER);
 }
 
 fn adv_tile(cv: &mut Canvas, x: i32, w: i32, ys: (i32, i32), label: &str, value: &str, sub: &str) {
@@ -464,6 +478,7 @@ pub fn paint_advanced(cv: &mut Canvas, d: &HudData) {
             adv_tile(cv, x, w, ys, label, value, sub);
         }
     }
+    hands_off(cv, ADV_W, ADV_H);
 }
 
 /// Full (640 x 456).
@@ -558,6 +573,7 @@ pub fn paint_full(cv: &mut Canvas, d: &HudData) {
     let build = format!("mbench {}", env!("CARGO_PKG_VERSION"));
     cv.draw_text(Rc::new(PAD, 436, 300, 12), &build, Font::regular(10), th::FAINT, TextOpts::LEFT);
     cv.draw_text(Rc::new(rx, 436, col_w, 12), &d.session, Font::regular(10), th::FAINT, TextOpts::RIGHT);
+    hands_off(cv, FULL_W, FULL_H);
 }
 
 /// Paint `level` (not Off) into `cv`.
@@ -703,6 +719,27 @@ pub(crate) mod tests {
             let w = cv.measure_text(r.label, Font::regular(11)).0 + 6.0 + cv.measure_text(&r.value, Font::medium(11)).0 + 8.0 + pill_width(&cv, r.tag) as f32;
             assert!(w <= 300.0, "{}", r.label);
         }
+    }
+
+    #[test]
+    fn every_level_shows_the_hands_off_line_below_its_content() {
+        let cv = Canvas::new(640, 456, 1.0);
+        let (tw, _) = cv.measure_text(HANDS_OFF, Font::regular(10));
+        let live = HudData::live(&detail(), Some(&live_frame()), false, config(), 30);
+        // Lowest content of each level before the band: strip bar 53+3,
+        // advanced tiles 126+17, full footer 436+12.
+        for (level, content_bottom) in [(HudLevel::Strip, 56), (HudLevel::Advanced, 143), (HudLevel::Full, 448)] {
+            let (w, h) = size(level).unwrap();
+            assert!(tw <= (w - 2 * PAD) as f32, "{level:?}: the line fits the width");
+            assert!(content_bottom < h - NOTE_H, "{level:?}: the band covers no progress or numbers");
+            // The band draws the line: some pixels in it are not background.
+            let bmp = render_bmp(level, &live, 1.0);
+            let band = (h - NOTE_H + 3..h - 3).flat_map(|y| (PAD..w - PAD).map(move |x| (x, y)));
+            let lit = band.filter(|&(x, y)| bgra_at(&bmp, w as usize, x as usize, y as usize).0 != 0x15).count();
+            assert!(lit > 100, "{level:?}: the reminder is drawn ({lit})");
+        }
+        assert!(size(HudLevel::Off).is_none(), "Off has no panel and no reminder");
+        assert!(HANDS_OFF.is_ascii());
     }
 
     fn ensure_output_dir(dir: &Path) -> bool {

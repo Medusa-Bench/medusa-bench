@@ -546,6 +546,18 @@ pub fn state_with(env: &HostEnv, found: &ScanResult) -> SetupState {
     }
 }
 
+/// Whether the launcher opens on Setup: setup is not complete. That is a first run, a
+/// setup-file error, tools not installed and verified, the frame-time recorder Missing or
+/// Wrong (Unknown is still being checked and does not count), or neither a ready
+/// benchmark copy nor a chosen default runtime (`default_chosen`).
+pub fn opens_on_setup(st: &SetupState, default_chosen: bool) -> bool {
+    st.first_run
+        || st.config_error.is_some()
+        || !(st.tools.status == ToolsStatus::Installed && st.tools.verified)
+        || matches!(st.presentmon.status, PresentmonStatus::Missing | PresentmonStatus::Wrong)
+        || (st.benchmark_copy.status != CopyStatus::Ready && !default_chosen)
+}
+
 /// The custom scan roots saved in the host's store folder (validated on read).
 pub fn stored_custom_roots(env: &HostEnv) -> Vec<PathBuf> {
     scan::stored_custom_roots(env)

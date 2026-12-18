@@ -1,7 +1,9 @@
 # Draft release from a pushed tag v* (or manual workflow_dispatch).
-# Creates a DRAFT GitHub Release with the portable zip and SHA256SUMS only. It NEVER publishes:
-# the owner reviews the draft, signs SHA256SUMS offline with minisign when a key exists, then
-# clicks Publish in the GitHub UI (docs/RELEASE-CHECKLIST.md, docs/PUBLIC-REPO-CUTOVER.md).
+# Creates a DRAFT GitHub Release titled "Medusa Bench X.Y.Z" with exactly two files,
+# MedusaBench-X.Y.Z-windows.zip and SHA256SUMS (a vX.Y.Z-rcN tag is marked pre-release; naming rules
+# in docs/RELEASE-CHECKLIST.md). It refuses a tag that already has a release. It NEVER publishes:
+# the owner reviews the draft, then clicks Publish in the GitHub UI (docs/RELEASE-CHECKLIST.md,
+# docs/PUBLIC-REPO-CUTOVER.md).
 #
 # Job environment: `release` (configure required reviewer = owner in repo settings).
 # Pinned bundle inputs (fail-closed; values are never printed; make-bundle.ps1 / make-release.ps1
@@ -45,18 +47,23 @@ jobs:
       CARGO_INCREMENTAL: "0"
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
+      # The job token is not left in .git/config: the build, tests and bundle scripts never see it. The two
+      # steps that need it get it explicitly (the tag fetch below; gh via GH_TOKEN for the release steps).
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify tag, version and changelog
         shell: pwsh
+        env:
+          FETCH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:TAG
-          if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
-            Write-Host "REFUSED: tag must look like vX.Y.Z or vX.Y.Z-rcN (got '$tag')"
+          if ($tag -cnotmatch '^v\d+\.\d+\.\d+(-rc\d+)?$') {
+            Write-Host "REFUSED: tag must look like vX.Y.Z or vX.Y.Z-rcN (got '$tag'; docs/RELEASE-CHECKLIST.md, Release naming)"
             exit 1
           }
           $tagNoV = $tag.Substring(1)
@@ -81,7 +88,16 @@ jobs:
             Write-Host "REFUSED: CHANGELOG.md has no '## $tagNoV' entry for $tag"
             exit 1
           }
+          # Token for this one fetch only, given through the environment (not the command line, not .git/config),
+          # the same header actions/checkout uses; masked so it never appears in the log.
+          $basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$($env:FETCH_TOKEN)"))
+          Write-Host "::add-mask::$basic"
+          $env:GIT_CONFIG_COUNT = '1'
+          $env:GIT_CONFIG_KEY_0 = "http.$($env:GITHUB_SERVER_URL)/.extraheader"
+          $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $basic"
           & git fetch -q origin "refs/tags/${tag}:refs/tags/${tag}" 2>$null
+          Remove-Item Env:GIT_CONFIG_COUNT, Env:GIT_CONFIG_KEY_0, Env:GIT_CONFIG_VALUE_0
+          $basic = $null
           $tagSha = (& git rev-parse "$tag^{commit}" 2>$null)
           $headSha = (& git rev-parse HEAD)
           if ($LASTEXITCODE -ne 0 -or -not $tagSha -or ($tagSha.Trim() -ne $headSha.Trim())) {
@@ -90,6 +106,21 @@ jobs:
           }
           Add-Content -Path $env:GITHUB_ENV -Value "MBENCH_BUILD_TAG=$tag"
           Write-Host "OK: tag $tag matches workspace version $cargoVer and CHANGELOG entry $tagNoV"
+
+      - name: Refuse when a release for the tag already exists
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:TAG
+          # Lists drafts too (the job token has contents: write). A failed listing stops the job.
+          $tags = @(& gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: could not list the releases of $env:GITHUB_REPOSITORY (gh api exited with $LASTEXITCODE)"; exit 1 }
+          if ($tags -ccontains $tag) {
+            Write-Host "REFUSED: a release (published or draft) for $tag already exists. This job makes one release per tag. Fix a mistake with a new version tag; never replace the files of a published release (docs/RELEASE-CHECKLIST.md, Release naming)."
+            exit 1
+          }
+          Write-Host "OK: no release exists for $tag yet"
 
       - name: Install Rust 1.100.1
         shell: pwsh
@@ -214,7 +245,7 @@ jobs:
           }
           if (-not $found) { Write-Host "REFUSED: no CHANGELOG section for $tagNoV"; exit 1 }
           $out = New-Object System.Collections.Generic.List[string]
-          $out.Add("# Medusa Bench $tag")
+          $out.Add("# Medusa Bench $tagNoV")
           $out.Add("")
           $out.Add("Official builds come only from this repository's Releases page. Verify the zip against ``SHA256SUMS``.")
           $out.Add("")
@@ -222,8 +253,8 @@ jobs:
           $out.Add("")
           $out.Add("## Verify")
           $out.Add("")
-          $out.Add("- ``SHA256SUMS`` holds the SHA-256 of ``mbench-$tag-windows-x64.zip``.")
-          $out.Add("- Verify: ``Get-FileHash .\mbench-$tag-windows-x64.zip -Algorithm SHA256`` (or ``sha256sum`` / ``certutil -hashfile``).")
+          $out.Add("- ``SHA256SUMS`` holds the SHA-256 of ``MedusaBench-$tagNoV-windows.zip``.")
+          $out.Add("- Verify: ``Get-FileHash .\MedusaBench-$tagNoV-windows.zip -Algorithm SHA256`` (or ``sha256sum`` / ``certutil -hashfile``).")
           $out.Add("- The executables are not code-signed yet; Windows SmartScreen may warn on first run.")
           $out.Add("- Not affiliated with Rockstar Games, Take-Two or any launcher project. This release ships no game files.")
           $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -237,7 +268,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:TAG
-          $zipName = "mbench-$tag-windows-x64.zip"
+          $version = $tag.Substring(1)
+          $zipName = "MedusaBench-$version-windows.zip"
           $zip = Join-Path 'release-out' $zipName
           $sums = Join-Path 'release-out' 'SHA256SUMS'
           foreach ($p in @($zip, $sums)) {
@@ -246,10 +278,14 @@ jobs:
               exit 1
             }
           }
-          & gh release create $tag --draft --verify-tag --title "Medusa Bench $tag" --notes-file release-notes.md $zip $sums
+          # Always a draft; a tag with a suffix (vX.Y.Z-rcN) is a test build and is marked pre-release.
+          $flags = @('--draft', '--verify-tag')
+          if ($tag.Contains('-')) { $flags += '--prerelease' }
+          & gh release create $tag @flags --title "Medusa Bench $version" --notes-file release-notes.md $zip $sums
           if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: gh release create exited with $LASTEXITCODE"; exit 1 }
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           $size = (Get-Item -LiteralPath $zip).Length
-          $summary = "Draft release **$tag** created (NOT published).`n`n- Asset: $zipName ($size bytes)`n- Zip SHA-256: $hash`n- Also attached: SHA256SUMS`n`nReview the draft notes and assets, sign SHA256SUMS offline with minisign if a key exists, then publish manually."
+          $kind = if ($tag.Contains('-')) { 'pre-release' } else { 'release' }
+          $summary = "Draft $kind **Medusa Bench $version** ($tag) created (NOT published).`n`n- Asset: $zipName ($size bytes)`n- Zip SHA-256: $hash`n- Also attached: SHA256SUMS`n`nReview the draft notes and the two files, then publish manually."
           if ($env:GITHUB_STEP_SUMMARY) { Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary }
           Write-Host "OK: draft release created for $tag (NOT published)"

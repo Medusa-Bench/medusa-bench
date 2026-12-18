@@ -723,7 +723,8 @@ fn build_tag_ok(tag: &str) -> bool {
 }
 
 /// True when `url` is an update zip link for `build_tag` this launcher may
-/// offer to copy (same hosts and paths the update helper accepts for `zip_url`).
+/// offer to copy: only the GitHub release asset for that tag (the release
+/// tools never publish a zip anywhere else).
 pub fn update_zip_url_ok(url: &str, build_tag: &str) -> bool {
     if !build_tag_ok(build_tag) {
         return false;
@@ -732,8 +733,6 @@ pub fn update_zip_url_ok(url: &str, build_tag: &str) -> bool {
     if host == "github.com" {
         let prefix = format!("{UPDATE_RELEASES_PATH}/download/{build_tag}/");
         path.strip_prefix(&prefix).is_some_and(plain_zip_name)
-    } else if host == "medusabench.com" {
-        path.strip_prefix("/downloads/").is_some_and(plain_zip_name)
     } else {
         false
     }
@@ -899,6 +898,223 @@ pub fn open_folder(dir: &Path) -> bool {
     Command::new(win.join("explorer.exe")).arg(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().is_ok()
 }
 
+/// Open one of the launcher's own fixed web addresses (`weblink`) in the
+/// default browser through the Windows folder's `explorer.exe`. Only a
+/// compile-time `https://` address with no spaces, quotes or query is taken.
+pub fn open_web(url: &'static str) -> bool {
+    if !web_url_plain(url) {
+        return false;
+    }
+    let Some(sys) = system_dir() else { return false };
+    let Some(win) = sys.parent() else { return false };
+    Command::new(win.join("explorer.exe")).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().is_ok()
+}
+
+fn web_url_plain(url: &str) -> bool {
+    url.strip_prefix("https://").is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'/' | b'_')))
+}
+
+/// Open the upload approval page for one approval code: the address is built
+/// here, `https://medusabench.com/device?code=<code>`, and only from a code
+/// that passes [`crate::upload::code_ok`] (8 characters `[a-z2-7]`). No other
+/// caller-supplied address is opened.
+pub fn open_upload_approval(code: &str) -> bool {
+    let Some(url) = crate::upload::device_url(code) else { return false };
+    open_checked_web(&url)
+}
+
+/// Open one uploaded result: only an address of the exact form the helper
+/// prints, `https://medusabench.com/r/<26 characters [a-z2-7]>`.
+pub fn open_upload_result(url: &str) -> bool {
+    if !crate::upload::result_url_ok(url) {
+        return false;
+    }
+    open_checked_web(url)
+}
+
+/// Start the default browser on an address the two functions above checked.
+/// Tests never start a browser (the check result is returned).
+fn open_checked_web(url: &str) -> bool {
+    if cfg!(test) {
+        return true;
+    }
+    let Some(sys) = system_dir() else { return false };
+    let Some(win) = sys.parent() else { return false };
+    Command::new(win.join("explorer.exe")).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().is_ok()
+}
+
+// ---------------------------------------------------------------- upload
+//
+// The launcher has no network code: an upload is `mbench-fetch.exe upload
+// --file <path>` (the helper beside `mbench.exe`), started only after the
+// person clicked Upload in the share window's consent. Its stdout is read
+// strictly by `upload::read_answer`; nothing goes to stdin, stderr is not read.
+
+/// The launcher's bound for one upload: the longest approval code (900 s)
+/// plus time to send one file. Past it the helper tree is stopped.
+pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+
+/// After Cancel, how long the watcher waits for an `APPROVED` line already
+/// written before it ends the helper.
+const UPLOAD_CANCEL_GRACE: Duration = Duration::from_millis(200);
+
+/// How long the launcher stays (window hidden) after it was closed while an
+/// approved upload is sending, so the helper can finish and save the delete key.
+/// One send is bounded by the helper's own network timeouts (about 75 s).
+pub const UPLOAD_EXIT_WAIT: Duration = Duration::from_secs(120);
+
+/// Plain sentences for an upload that could not start.
+pub const UPLOAD_NO_HELPER: &str = "The online helper (mbench-fetch.exe) is not next to the benchmark tool, so nothing can be uploaded.";
+pub const UPLOAD_NOT_STARTED: &str = "The online helper could not be started. Nothing was sent.";
+pub const UPLOAD_BAD_FILE: &str = "The share file is not in a folder the online helper can read. Nothing was sent.";
+
+/// The variables the upload helper gets (names match case-insensitively).
+/// Its folders (store, runs folder, privacy check) come from these; nothing
+/// else of the launcher's environment (proxies, PATH, tool knobs) is passed.
+const UPLOAD_ENV_KEEP: [&str; 12] = ["SystemRoot", "SystemDrive", "windir", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "USERNAME", "USERDOMAIN", "COMPUTERNAME", "TEMP", "TMP", "ProgramData"];
+
+fn upload_env<I>(vars: I) -> Vec<(OsString, OsString)>
+where
+    I: IntoIterator<Item = (OsString, OsString)>,
+{
+    vars.into_iter().filter(|(k, _)| UPLOAD_ENV_KEEP.iter().any(|n| k.to_string_lossy().eq_ignore_ascii_case(n))).collect()
+}
+
+/// The helper's command line for one share file, exactly as it documents:
+/// `upload --file <path>`. Only an absolute local path to a `result.lbshare`
+/// file is passed (no UNC or device path).
+pub fn upload_argv(file: &Path) -> Option<Vec<OsString>> {
+    let s = file.to_str()?;
+    if !file.is_absolute() || s.starts_with(r"\\") || file.file_name()?.to_str()? != format!("result.{}", mbench_score::share::EXT) {
+        return None;
+    }
+    Some(vec![OsString::from("upload"), OsString::from("--file"), file.as_os_str().to_owned()])
+}
+
+/// One running upload helper. Dropping it asks the supervisor to stop the
+/// helper; [`UploadRun::cancel`] does the same at once. Both only work before
+/// `APPROVED`: from then on the helper is always left to finish.
+pub struct UploadRun {
+    pub pid: u32,
+    pub progress: Arc<Mutex<crate::upload::Progress>>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl UploadRun {
+    /// Stop this helper (its job: the helper and anything it started, nothing
+    /// else) unless it is already approved and sending.
+    pub fn cancel(&self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// A copy of what the helper has said so far.
+    pub fn snapshot(&self) -> crate::upload::Progress {
+        self.progress.lock().map(|p| p.clone()).unwrap_or_default()
+    }
+
+    /// Approved and still sending: the launcher must not end it.
+    pub fn sending(&self) -> bool {
+        self.progress.lock().is_ok_and(|p| p.approved && !p.done)
+    }
+}
+
+impl Drop for UploadRun {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+/// Start the upload of one share file with the helper beside `mbench.exe`.
+pub fn start_upload(host: &Host, file: &Path) -> Result<UploadRun, &'static str> {
+    let helper = fetch_helper(host).ok_or(UPLOAD_NO_HELPER)?;
+    let argv = upload_argv(file).ok_or(UPLOAD_BAD_FILE)?;
+    spawn_upload(&helper, &argv, UPLOAD_TIMEOUT).map_err(|_| UPLOAD_NOT_STARTED)
+}
+
+/// Start `exe argv` as an upload helper: no shell, no window, stdin from NUL,
+/// stdout piped to the strict reader, stderr discarded, the allowlisted
+/// environment only, in a kill-on-close job (closing the launcher ends it).
+/// A supervisor thread stops the job on Cancel, on a contract break and past
+/// `timeout`, then writes the final word into the progress.
+pub(crate) fn spawn_upload(exe: &Path, argv: &[OsString], timeout: Duration) -> io::Result<UploadRun> {
+    use crate::upload::{read_answer, Finish, Progress};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let progress = Arc::new(Mutex::new(Progress::default()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (p, c) = (Arc::clone(&progress), Arc::clone(&cancel));
+    let (exe, argv) = (exe.to_path_buf(), argv.to_vec());
+    // The job handle stays on the supervisor thread that creates it.
+    let (tx, rx) = std::sync::mpsc::channel::<io::Result<u32>>();
+    std::thread::spawn(move || {
+        let mut cmd = Command::new(&exe);
+        cmd.args(&argv).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+        cmd.env_clear().envs(upload_env(std::env::vars_os()));
+        let mut h = match HelperChild::spawn(&mut cmd, true) {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = tx.send(Err(e));
+                return;
+            }
+        };
+        match h.child.stdout.take() {
+            Some(out) => {
+                let p2 = Arc::clone(&p);
+                std::thread::spawn(move || read_answer(out, &p2));
+            }
+            None => {
+                if let Ok(mut g) = p.lock() {
+                    g.reader_done = true;
+                }
+            }
+        }
+        let _ = tx.send(Ok(h.pid));
+        let deadline = Instant::now() + timeout;
+        // (contract broken, approved): once `APPROVED` has arrived the helper is
+        // sending and saving the delete key, so it is never ended from here.
+        let state = || p.lock().map_or((true, false), |g| (g.broken(), g.approved));
+        let (how, status) = loop {
+            match h.child.try_wait() {
+                Ok(Some(s)) => break (Finish::Exited, Some(s)),
+                Ok(None) => {}
+                Err(_) => break (Finish::Exited, None),
+            }
+            let (broken, approved) = state();
+            if !approved && c.load(Ordering::SeqCst) {
+                // An APPROVED line already written may still be on its way to the
+                // reader: look once more after a short grace.
+                std::thread::sleep(UPLOAD_CANCEL_GRACE);
+                if !state().1 {
+                    break (Finish::Cancelled, h.stop());
+                }
+            }
+            if broken && !approved {
+                break (Finish::Exited, h.stop());
+            }
+            if Instant::now() >= deadline {
+                if !approved {
+                    break (Finish::TimedOut, h.stop());
+                }
+                if let Ok(mut g) = p.lock() {
+                    g.overdue = true;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        };
+        // Closing the job ends anything the helper left behind, so the pipe closes.
+        drop(h.job.take());
+        // The last lines may still be in the pipe: give the reader a short bound.
+        let wait = Instant::now() + Duration::from_secs(3);
+        while !p.lock().map_or(true, |g| g.reader_done) && Instant::now() < wait {
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        if let Ok(mut g) = p.lock() {
+            g.finish(how, status.and_then(|s| s.code()));
+        }
+    });
+    let pid = rx.recv().map_err(|_| io::Error::other("upload helper thread"))??;
+    Ok(UploadRun { pid, progress, cancel })
+}
+
 /// Put ASCII `text` on the clipboard through the system folder's `clip.exe`.
 pub fn copy_text(text: &str) -> bool {
     let Some(sys) = system_dir() else { return false };
@@ -908,7 +1124,7 @@ pub fn copy_text(text: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// smallfix item 9: the launcher's first-start bound covers everything the verb may
@@ -944,6 +1160,10 @@ mod tests {
 
     fn stub() -> (PathBuf, Vec<OsString>) {
         (system_dir().unwrap().join("ping.exe"), ["-n", "3", "127.0.0.1"].map(OsString::from).to_vec())
+    }
+
+    pub(crate) fn alive_pid(pid: u32) -> bool {
+        alive(pid)
     }
 
     fn alive(pid: u32) -> bool {
@@ -1100,6 +1320,15 @@ mod tests {
     }
 
     #[test]
+    fn open_web_takes_only_plain_https_addresses() {
+        assert!(web_url_plain("https://medusabench.com/upload"));
+        assert!(web_url_plain("https://fluxer.gg/kppkPHaG"));
+        for bad in ["", "https://", "http://medusabench.com", "https://a.com/x?y", "https://a.com/\"x", "https://a b", "file:///C:/x", "https://a.com/x&calc"] {
+            assert!(!web_url_plain(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn open_folder_refuses_unc_files_and_missing() {
         assert!(!open_folder(Path::new(r"\\localhost\c$\Windows")));
         assert!(!open_folder(Path::new(r"C:\Windows\notepad.exe")));
@@ -1198,8 +1427,8 @@ mod tests {
         }
         let zip = "https://github.com/Medusa-Bench/medusa-bench/releases/download/v0.2.0/medusa-bench-v0.2.0.zip";
         assert!(update_zip_url_ok(zip, "v0.2.0"));
-        assert!(update_zip_url_ok("https://medusabench.com/downloads/medusa-bench-v0.2.0.zip", "v0.2.0"));
         for bad in [
+            "https://medusabench.com/downloads/medusa-bench-v0.2.0.zip",
             "http://github.com/Medusa-Bench/medusa-bench/releases/download/v0.2.0/medusa-bench-v0.2.0.zip",
             "https://github.com/Medusa-Bench/medusa-bench/releases/download/v0.3.0/medusa-bench-v0.3.0.zip",
             "https://github.com/Medusa-Bench/medusa-bench/releases/download/v0.2.0/evil.exe",
@@ -1268,5 +1497,215 @@ mod tests {
         assert!(!update_check_disabled_from(Some(std::ffi::OsStr::new("0"))));
         assert!(!update_check_disabled_from(Some(std::ffi::OsStr::new("true"))));
         assert!(!update_check_disabled_from(None));
+    }
+
+    // ------------------------------------------------------------ upload
+    //
+    // The stand-in helper is the system folder's cmd.exe printing the helper's
+    // lines; no network is used and the real helper is never started.
+
+    pub(crate) const UP_ID: &str = "abcdefghijklmnopqrstuvwxyz";
+
+    /// cmd.exe arguments that print `script` (a cmd line) as a stand-in helper.
+    pub(crate) fn stand_in(script: &str) -> (PathBuf, Vec<OsString>) {
+        (system_dir().unwrap().join("cmd.exe"), vec![OsString::from("/c"), OsString::from(script)])
+    }
+
+    pub(crate) fn wait_upload(run: &UploadRun) -> crate::upload::Progress {
+        let t = Instant::now();
+        loop {
+            let p = run.snapshot();
+            if p.done {
+                return p;
+            }
+            assert!(t.elapsed() < Duration::from_secs(30), "upload stand-in did not finish: {p:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn up(script: &str) -> (u32, crate::upload::Progress, Duration) {
+        let (exe, argv) = stand_in(script);
+        let t = Instant::now();
+        let run = spawn_upload(&exe, &argv, Duration::from_secs(25)).expect("stand-in start");
+        let p = wait_upload(&run);
+        (run.pid, p, t.elapsed())
+    }
+
+    #[test]
+    fn upload_stand_in_happy_path_and_existing_result() {
+        use crate::upload::{End, Published};
+        for kind in ["new", "existing"] {
+            let script = format!("echo CODE abcd2345 600& echo APPROVED& echo RESULT 1 {kind} https://medusabench.com/r/{UP_ID}& echo OK: 1 result is shared on medusabench.com.& exit /b 0");
+            let (pid, p, _) = up(&script);
+            assert_eq!(p.end, Some(End::Ok), "{p:?}");
+            assert_eq!(p.code, Some(("abcd2345".into(), 600)));
+            assert_eq!(p.results, vec![Published { url: format!("https://medusabench.com/r/{UP_ID}"), existing: kind == "existing" }]);
+            assert!(!alive(pid));
+        }
+    }
+
+    #[test]
+    fn upload_stand_in_refusal_keeps_its_code_and_published_link() {
+        use crate::upload::End;
+        let (_, p, _) = up(&format!("echo CODE abcd2345 600& echo APPROVED& echo RESULT 1 new https://medusabench.com/r/{UP_ID}& echo REFUSED UPLOAD_TOKEN_NOT_SAVED: The result is on the site.& exit /b 3"));
+        assert_eq!(p.end, Some(End::Refused("UPLOAD_TOKEN_NOT_SAVED".into())));
+        assert_eq!(p.results.len(), 1);
+        let (_, p, _) = up("echo REFUSED UPLOAD_PRIVACY: A result file holds this PC's user or host name, so nothing was sent.& exit /b 3");
+        assert_eq!(p.end, Some(End::Refused("UPLOAD_PRIVACY".into())));
+        // The right last line with the wrong exit code is not trusted.
+        let (_, p, _) = up("echo REFUSED UPLOAD_PRIVACY: x.& exit /b 0");
+        assert!(matches!(p.end, Some(End::Broken(_))), "{p:?}");
+        let (_, p, _) = up("echo CODE abcd2345 600& exit /b 0");
+        assert_eq!(p.end, Some(End::Broken(crate::upload::BROKEN_EXIT_TEXT)));
+    }
+
+    #[test]
+    fn upload_stand_in_malformed_flooding_and_oversized_output_stop_the_helper() {
+        use crate::upload::End;
+        let long = "x".repeat(crate::upload::MAX_LINE + 100);
+        for script in [
+            "echo hello& %SystemRoot%\\System32\\ping.exe -n 30 127.0.0.1 >nul".to_string(),
+            "echo CODE abcd2345 600& echo RESULT 1 new https://evil.example/r/abcdefghijklmnopqrstuvwxyz& %SystemRoot%\\System32\\ping.exe -n 30 127.0.0.1 >nul".to_string(),
+            format!("echo {long}& %SystemRoot%\\System32\\ping.exe -n 30 127.0.0.1 >nul"),
+            "for /l %i in (1,1,200000) do @echo CODE abcd2345 600".to_string(),
+        ] {
+            let (pid, p, took) = up(&script);
+            assert!(matches!(p.end, Some(End::Broken(_))), "{script}: {p:?}");
+            assert!(took < Duration::from_secs(15), "{script}: the helper was not stopped ({took:?})");
+            assert!(!alive(pid), "{script}: the helper was left running");
+        }
+    }
+
+    #[test]
+    fn upload_cancel_stops_only_the_helper_it_started() {
+        use crate::upload::End;
+        // A bystander process the launcher did not start for this upload.
+        let ping = system_dir().unwrap().join("ping.exe");
+        let mut by = Command::new(&ping);
+        by.args(["-n", "60", "127.0.0.1"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+        let bystander = HelperChild::spawn(&mut by, true).expect("bystander");
+        let (exe, argv) = stand_in("echo CODE abcd2345 600& %SystemRoot%\\System32\\ping.exe -n 60 127.0.0.1 >nul");
+        let run = spawn_upload(&exe, &argv, Duration::from_secs(60)).unwrap();
+        let t = Instant::now();
+        while run.snapshot().code.is_none() {
+            assert!(t.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(alive(run.pid));
+        run.cancel();
+        let p = wait_upload(&run);
+        assert_eq!(p.end, Some(End::Cancelled));
+        assert!(!alive(run.pid), "cancel must end the helper");
+        assert!(alive(bystander.pid), "cancel must not touch any other process");
+        drop(bystander);
+    }
+
+    /// The stand-in sends for about `secs` seconds after APPROVED, then finishes.
+    fn sending_script(secs: u32, extra: &str) -> String {
+        format!("echo CODE abcd2345 600& echo APPROVED& {extra}%SystemRoot%\\System32\\ping.exe -n {} 127.0.0.1 >nul& echo RESULT 1 new https://medusabench.com/r/{UP_ID}& echo OK: 1 result is shared on medusabench.com.& exit /b 0", secs + 1)
+    }
+
+    fn wait_approved(run: &UploadRun) {
+        let t = Instant::now();
+        while !run.snapshot().approved {
+            assert!(t.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn upload_after_approval_cancel_and_drop_leave_the_helper_to_finish() {
+        use crate::upload::End;
+        let (exe, argv) = stand_in(&sending_script(2, ""));
+        let run = spawn_upload(&exe, &argv, Duration::from_secs(30)).unwrap();
+        wait_approved(&run);
+        assert!(run.sending());
+        run.cancel();
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(alive(run.pid), "cancel after APPROVED must not end the helper");
+        let p = wait_upload(&run);
+        assert_eq!(p.end, Some(End::Ok), "{p:?}");
+        assert_eq!(p.results.len(), 1);
+        // Dropping the run (the share state going away) does not end it either.
+        let run = spawn_upload(&exe, &argv, Duration::from_secs(30)).unwrap();
+        wait_approved(&run);
+        let (pid, progress) = (run.pid, Arc::clone(&run.progress));
+        drop(run);
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(alive(pid), "dropping the run after APPROVED must not end the helper");
+        let t = Instant::now();
+        while !progress.lock().unwrap().done {
+            assert!(t.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(progress.lock().unwrap().end, Some(End::Ok));
+        // Before APPROVED, Cancel still ends it at once (see the cancel test above).
+    }
+
+    #[test]
+    fn upload_after_approval_timeout_and_bad_output_do_not_end_the_helper() {
+        use crate::upload::End;
+        // Past the bound: reported as overdue, the helper finishes by itself.
+        let (exe, argv) = stand_in(&sending_script(2, ""));
+        let run = spawn_upload(&exe, &argv, Duration::from_millis(300)).unwrap();
+        wait_approved(&run);
+        let t = Instant::now();
+        while !run.snapshot().overdue {
+            assert!(t.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(alive(run.pid), "the timeout after APPROVED must not end the helper");
+        let p = wait_upload(&run);
+        assert_eq!(p.end, Some(End::Ok), "{p:?}");
+        // A bad line after APPROVED ends the attempt in the window, not the helper;
+        // its pipe keeps being emptied, so it exits by itself.
+        let (exe, argv) = stand_in(&sending_script(2, "echo something odd& "));
+        let t = Instant::now();
+        let run = spawn_upload(&exe, &argv, Duration::from_secs(30)).unwrap();
+        let p = wait_upload(&run);
+        assert_eq!(p.end, Some(End::Broken(crate::upload::BROKEN_TEXT)), "{p:?}");
+        assert!(t.elapsed() >= Duration::from_millis(1500), "the helper was ended early ({:?})", t.elapsed());
+    }
+
+    #[test]
+    fn upload_timeout_stops_the_helper() {
+        let (exe, argv) = stand_in("echo CODE abcd2345 600& %SystemRoot%\\System32\\ping.exe -n 60 127.0.0.1 >nul");
+        let run = spawn_upload(&exe, &argv, Duration::from_millis(600)).unwrap();
+        let p = wait_upload(&run);
+        assert_eq!(p.end, Some(crate::upload::End::TimedOut));
+        assert!(!alive(run.pid));
+        assert!(UPLOAD_TIMEOUT >= Duration::from_secs(900 + 60), "shorter than the longest code");
+    }
+
+    #[test]
+    fn upload_command_line_is_exactly_the_documented_form() {
+        let f = Path::new(r"C:\Users\x\AppData\Local\mbench\runs\d\r\result.lbshare");
+        let a = upload_argv(f).unwrap();
+        assert_eq!(a, vec![OsString::from("upload"), OsString::from("--file"), OsString::from(r"C:\Users\x\AppData\Local\mbench\runs\d\r\result.lbshare")]);
+        for bad in [r"result.lbshare", r"runs\result.lbshare", r"\\server\share\result.lbshare", r"\\?\C:\r\result.lbshare", r"C:\r\result.json", r"C:\r\other.lbshare", r"C:\r\"] {
+            assert!(upload_argv(Path::new(bad)).is_none(), "{bad}");
+        }
+        // The helper documents exactly this form.
+        let doc = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/SITE-API.md")).unwrap();
+        assert!(doc.contains("`mbench-fetch upload --file <path>"), "the helper's documented command changed");
+    }
+
+    #[test]
+    fn upload_helper_gets_only_the_allowlisted_environment() {
+        let vars = [("SystemRoot", "C:\\Windows"), ("localappdata", "C:\\la"), ("USERNAME", "u"), ("PATH", "C:\\x"), ("HTTPS_PROXY", "http://p"), ("MBENCH_PRESENTMON", "x"), ("PSModulePath", "x"), ("MBENCH_NO_UPLOAD", "")];
+        let kept: Vec<String> = upload_env(vars.iter().map(|(k, v)| (OsString::from(k), OsString::from(v)))).into_iter().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+        assert_eq!(kept, vec!["SystemRoot", "localappdata", "USERNAME"]);
+    }
+
+    #[test]
+    fn upload_opens_only_the_two_fixed_address_forms() {
+        assert!(open_upload_approval("abcd2345"));
+        for bad in ["", "ABCD2345", "abcd234", "abcd2345&calc", "https://evil.example/"] {
+            assert!(!open_upload_approval(bad), "{bad}");
+        }
+        assert!(open_upload_result(&format!("https://medusabench.com/r/{UP_ID}")));
+        for bad in ["https://medusabench.com/upload", "https://evil.example/r/abcdefghijklmnopqrstuvwxyz", "file:///C:/x", "https://medusabench.com/device?code=abcd2345"] {
+            assert!(!open_upload_result(bad), "{bad}");
+        }
     }
 }

@@ -1,16 +1,225 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Live HUD inputs read while a run is going: a capture CSV read as it grows
-//! ([`Tail`], [`Cols`]) and a cheap whole-PC CPU / RAM sample ([`SysSampler`]).
+//! Live HUD inputs read while a run is going: the overlay's copy of the
+//! recorder's output ([`LiveQueue`], filled while mbench itself writes
+//! `capture.csv` from the recorder's stdout, see `crate::stream`), a capture
+//! CSV read as it grows ([`Tail`], [`Cols`]) and a cheap whole-PC CPU / RAM
+//! sample ([`SysSampler`]).
 //!
-//! Nothing here starts PresentMon or changes its arguments. PresentMon 2.6.1
-//! opens its CSV with `_wfopen_s(.., "w")`, which shares nothing with other
-//! openers while it writes; an open that fails is reported as
-//! [`TailErr::Busy`] and the caller uses another source. Every open is
-//! read-only, never follows a reparse point (`fsread::open_stream`) and is
+//! Nothing here starts PresentMon or changes its arguments. In file mode
+//! PresentMon 2.6.1 opens its CSV with `_wfopen_s(.., "w")`, which shares
+//! nothing with other openers while it writes (seen live 2026-12-18: every
+//! share mode is refused for the whole capture); an open that fails is
+//! reported as [`TailErr::Busy`] and the caller says so (the HUD feed's
+//! `why=pm_locked`), so in file mode this file gives no live frame. Every open
+//! is read-only, never follows a reparse point (`fsread::open_stream`) and is
 //! closed again before the call returns, so the writer is never held up.
 
+use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, TryLockError};
+
+/// At most this many entries wait in a [`LiveQueue`] (a chunk or a gap mark).
+pub const QUEUE_MAX_ITEMS: usize = 1024;
+/// A chunk is appended to the newest queued one while that stays this small
+/// (the recorder's pipe delivers a line or less per read).
+pub const QUEUE_COALESCE: usize = 16 * 1024;
+/// At most this many bytes wait in a [`LiveQueue`].
+pub const QUEUE_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// [`LiveQueue::offer`] tries the lock this many times before it drops a chunk.
+const TRY_LOCKS: u32 = 16;
+
+/// One entry taken from a [`LiveQueue`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LiveItem {
+    /// Recorder output, in order.
+    Bytes(Vec<u8>),
+    /// Output was dropped here for the overlay (the queue was full or busy):
+    /// the line in progress is incomplete and must be thrown away.
+    Gap,
+}
+
+/// The overlay's bounded, in-process copy of the recorder's output. The
+/// writer side ([`LiveQueue::offer`]) never waits: when the queue is full
+/// (by entries or bytes) or the reader holds it at that instant, the chunk
+/// is dropped for the overlay only and a [`LiveItem::Gap`] takes its place.
+/// The scored file is written before the overlay is offered anything.
+#[derive(Debug)]
+pub struct LiveQueue {
+    q: Mutex<(VecDeque<LiveItem>, usize)>,
+    /// A chunk was dropped and no gap mark is queued for it yet.
+    pending_gap: AtomicBool,
+    /// Chunks dropped for the overlay, ever.
+    dropped: AtomicU64,
+    max_items: usize,
+    max_bytes: usize,
+}
+
+impl Default for LiveQueue {
+    fn default() -> LiveQueue {
+        LiveQueue::with_bounds(QUEUE_MAX_ITEMS, QUEUE_MAX_BYTES)
+    }
+}
+
+impl LiveQueue {
+    pub fn new() -> LiveQueue {
+        LiveQueue::default()
+    }
+
+    /// A queue with other bounds (tests).
+    pub fn with_bounds(max_items: usize, max_bytes: usize) -> LiveQueue {
+        LiveQueue { q: Mutex::new((VecDeque::new(), 0)), pending_gap: AtomicBool::new(false), dropped: AtomicU64::new(0), max_items, max_bytes }
+    }
+
+    /// Writer side: queue a copy of `bytes`, or drop it and mark a gap.
+    /// Never blocks: `try_lock` only, a few times with a yield in between
+    /// (the reader holds the lock for a swap only), then the chunk is dropped.
+    pub fn offer(&self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let mut got = None;
+        for _ in 0..TRY_LOCKS {
+            match self.q.try_lock() {
+                Ok(g) => {
+                    got = Some(g);
+                    break;
+                }
+                Err(TryLockError::WouldBlock) => std::thread::yield_now(),
+                Err(TryLockError::Poisoned(_)) => break,
+            }
+        }
+        let Some(mut g) = got else { return self.drop_chunk() };
+        let (q, n) = &mut *g;
+        let gap = self.pending_gap.swap(false, Ordering::SeqCst);
+        let joins = !gap && matches!(q.back(), Some(LiveItem::Bytes(b)) if b.len() + bytes.len() <= QUEUE_COALESCE);
+        let need = if joins { 0 } else { usize::from(gap) + 1 };
+        if q.len() + need > self.max_items || *n + bytes.len() > self.max_bytes {
+            if gap {
+                self.pending_gap.store(true, Ordering::SeqCst);
+            }
+            drop(g);
+            return self.drop_chunk();
+        }
+        if gap {
+            q.push_back(LiveItem::Gap);
+        }
+        match q.back_mut() {
+            Some(LiveItem::Bytes(b)) if joins => b.extend_from_slice(bytes),
+            _ => q.push_back(LiveItem::Bytes(bytes.to_vec())),
+        }
+        *n += bytes.len();
+    }
+
+    fn drop_chunk(&self) {
+        self.pending_gap.store(true, Ordering::SeqCst);
+        self.dropped.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Reader side: everything queued so far, oldest first; a gap that is
+    /// not queued yet comes last (it lies after everything taken).
+    pub fn drain(&self) -> Vec<LiveItem> {
+        // Swap the queue out under the lock (no copy, no allocation), so the
+        // writer's `try_lock` rarely meets it held.
+        let taken = match self.q.lock() {
+            Ok(mut g) => {
+                g.1 = 0;
+                std::mem::take(&mut g.0)
+            }
+            Err(_) => VecDeque::new(),
+        };
+        let mut out: Vec<LiveItem> = taken.into();
+        if self.pending_gap.swap(false, Ordering::SeqCst) {
+            out.push(LiveItem::Gap);
+        }
+        out
+    }
+
+    /// Chunks dropped for the overlay so far.
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::SeqCst)
+    }
+}
+
+/// The overlay's queue of this process, when the HUD feed asked for one.
+static TAP: Mutex<Option<Arc<LiveQueue>>> = Mutex::new(None);
+
+/// Register a fresh overlay queue for this process (replacing any older
+/// one). A capture run in stdout mode copies its output into it.
+pub fn open_tap() -> Arc<LiveQueue> {
+    let q = Arc::new(LiveQueue::new());
+    if let Ok(mut g) = TAP.lock() {
+        *g = Some(q.clone());
+    }
+    q
+}
+
+/// Unregister `q` if it is still the current overlay queue.
+pub fn close_tap(q: &Arc<LiveQueue>) {
+    if let Ok(mut g) = TAP.lock() {
+        if g.as_ref().is_some_and(|c| Arc::ptr_eq(c, q)) {
+            *g = None;
+        }
+    }
+}
+
+/// The current overlay queue, if the HUD feed registered one.
+pub fn current_tap() -> Option<Arc<LiveQueue>> {
+    TAP.lock().ok().and_then(|g| g.clone())
+}
+
+/// Splits a byte stream into complete lines (UTF-8 BOM at the very start and
+/// `\r` removed, decoded lossily). A line longer than [`MAX_LINE`] is dropped
+/// whole; [`Lines::gap`] throws away the line in progress.
+#[derive(Debug, Default)]
+pub struct Lines {
+    partial: Vec<u8>,
+    over: bool,
+    started: bool,
+}
+
+impl Lines {
+    pub fn new() -> Lines {
+        Lines::default()
+    }
+
+    /// The complete lines that `bytes` finishes.
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
+        let mut b = bytes;
+        if !self.started && !b.is_empty() {
+            self.started = true;
+            if b.starts_with(&[0xEF, 0xBB, 0xBF]) {
+                b = &b[3..];
+            }
+        }
+        let mut out = Vec::new();
+        for &c in b {
+            if c == b'\n' {
+                if self.partial.last() == Some(&b'\r') {
+                    self.partial.pop();
+                }
+                if !self.over {
+                    out.push(String::from_utf8_lossy(&self.partial).into_owned());
+                }
+                self.partial.clear();
+                self.over = false;
+            } else if self.partial.len() < MAX_LINE {
+                self.partial.push(c);
+            } else {
+                self.over = true;
+            }
+        }
+        out
+    }
+
+    /// Output was lost: the line in progress is incomplete, drop it up to its newline.
+    pub fn gap(&mut self) {
+        self.partial.clear();
+        self.over = true;
+        self.started = true;
+    }
+}
 
 /// At most this many new bytes are read per call (the rest waits for the next).
 pub const READ_CAP: u64 = 4 * 1024 * 1024;
@@ -229,6 +438,82 @@ mod tests {
         // A new, shorter file in the same place starts over.
         tk::put(t.path(), "capture.csv", b"h\n");
         assert_eq!(tail.read_new().unwrap(), ["h"]);
+    }
+
+    /// The overlay queue is bounded by entries and by bytes; what does not fit
+    /// is dropped and marked as one gap in its place; a held queue drops
+    /// instead of waiting; drain empties it.
+    #[test]
+    fn the_overlay_queue_is_bounded_and_marks_gaps() {
+        // Small chunks are joined into one entry (up to QUEUE_COALESCE bytes).
+        let q = LiveQueue::new();
+        for _ in 0..1000 {
+            q.offer(b"0123456789");
+        }
+        assert_eq!(q.dropped(), 0);
+        let items = q.drain();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0], LiveItem::Bytes(b"0123456789".repeat(1000)));
+        // By entries (chunks too big to join).
+        let q = LiveQueue::with_bounds(8, QUEUE_MAX_BYTES);
+        let big = vec![7u8; QUEUE_COALESCE];
+        for _ in 0..8 + 10 {
+            q.offer(&big);
+        }
+        assert_eq!(q.dropped(), 10);
+        let items = q.drain();
+        assert_eq!(items.len(), 8 + 1, "every entry that fit, then one gap");
+        assert_eq!(items.last(), Some(&LiveItem::Gap));
+        assert_eq!(q.drain(), Vec::<LiveItem>::new(), "drained");
+        let q = LiveQueue::new();
+        // By bytes: one chunk at the bound fits, the next does not.
+        q.offer(&vec![1u8; QUEUE_MAX_BYTES]);
+        q.offer(&[2u8]);
+        assert_eq!(q.drain(), vec![LiveItem::Bytes(vec![1u8; QUEUE_MAX_BYTES]), LiveItem::Gap]);
+        // A gap still pending when room returns is queued before the next chunk.
+        q.offer(&vec![1u8; QUEUE_MAX_BYTES]);
+        q.offer(&[2u8]);
+        let mut first = q.q.lock().unwrap();
+        first.0.clear();
+        first.1 = 0;
+        drop(first);
+        q.offer(&[3u8]);
+        assert_eq!(q.drain(), vec![LiveItem::Gap, LiveItem::Bytes(vec![3u8])]);
+        // The reader holds the queue: the writer drops at once, never waits.
+        let held = q.q.lock().unwrap();
+        let t0 = std::time::Instant::now();
+        q.offer(&[4u8]);
+        assert!(t0.elapsed() < std::time::Duration::from_millis(100));
+        drop(held);
+        assert_eq!(q.drain(), vec![LiveItem::Gap]);
+        assert_eq!(q.dropped(), 3);
+    }
+
+    /// The tap registry: the newest open queue is current; closing an older
+    /// one does not unregister the newer.
+    #[test]
+    fn the_tap_registry_keeps_the_newest_queue() {
+        let a = open_tap();
+        let b = open_tap();
+        assert!(current_tap().is_some_and(|c| Arc::ptr_eq(&c, &b)));
+        close_tap(&a);
+        assert!(current_tap().is_some_and(|c| Arc::ptr_eq(&c, &b)));
+        close_tap(&b);
+        assert!(current_tap().is_none());
+    }
+
+    /// The stream splitter: rows split across chunks, one leading BOM, CRLF;
+    /// a gap drops the row in progress up to its newline.
+    #[test]
+    fn lines_split_across_chunks_and_drop_the_row_a_gap_cut() {
+        let mut l = Lines::new();
+        assert_eq!(l.push(b"\xEF\xBB\xBFh,a\r\nx,"), ["h,a"]);
+        assert_eq!(l.push(b"1\r\ny,2"), ["x,1"]);
+        l.gap();
+        assert_eq!(l.push(b"lost\r\nz,3\r\n"), ["z,3"]);
+        let mut m = Lines::new();
+        assert_eq!(m.push(b"h\n"), ["h"]);
+        assert_eq!(m.push(b"\xEF\xBB\xBFk\n").len(), 1, "a BOM only counts at the very start");
     }
 
     #[test]

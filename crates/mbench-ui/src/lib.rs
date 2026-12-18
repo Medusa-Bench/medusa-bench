@@ -37,6 +37,8 @@ pub mod taskbar;
 pub mod theme;
 pub mod thumb;
 pub mod ui;
+pub mod upload;
 pub mod view;
 pub mod warmup;
+pub mod weblink;
 pub mod winstate;

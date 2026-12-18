@@ -146,12 +146,19 @@ pub(super) fn combine_reports(reports: &[&Report]) -> Combined {
 
 impl App {
     pub(super) fn result_status(&self, s: &Shown) -> (HistoryStatus, String) {
+        self.status_in(s, &self.session_scope)
+    }
+
+    /// One part's own status, without the session's missing parts.
+    fn part_status(&self, s: &Shown) -> (HistoryStatus, String) {
+        self.status_in(s, &SessionScope::default())
+    }
+
+    fn status_in(&self, s: &Shown, scope: &SessionScope) -> (HistoryStatus, String) {
         let r = &s.report;
-        let scope = &self.session_scope;
         // The selected part's own missing scenes, when the report says it is partial.
         let scene_detail = if r.partial || !r.missing_scenes.is_empty() {
-            let missing: Vec<String> = r.missing_scenes.iter().map(|x| (x + 1).to_string()).collect();
-            Some(if missing.is_empty() { "some scenes were not measured".to_string() } else { format!("scene {} not measured", missing.join(", ")) })
+            Some(crate::report::missing_text(&r.missing_scenes, &r.left_out))
         } else {
             None
         };
@@ -237,21 +244,29 @@ impl App {
             let detail = st_text.strip_prefix("Partial: ").unwrap_or(&st_text);
             let n = r.scenes.len();
             let sw = if n == 1 { "scene" } else { "scenes" };
-            let notes = match r.warnings.len() {
-                0 => String::new(),
-                1 => " 1 note below.".to_string(),
-                k => format!(" {k} notes below."),
-            };
+            let notes = self.notes_suffix(r);
             return (BannerKind::Warn, format!("Partial result: {detail}. {n} {sw} measured.{notes}"), false);
         }
         let n = r.scenes.len();
         let sw = if n == 1 { "scene" } else { "scenes" };
-        let notes = match r.warnings.len() {
+        let notes = self.notes_suffix(r);
+        (BannerKind::Ok, format!("Valid run. {n} {sw} measured.{notes}"), false)
+    }
+
+    /// The notes count of the whole run: every part's notes when the run has parts.
+    fn notes_suffix(&self, r: &Report) -> String {
+        if self.results.len() > 1 {
+            return match self.results.iter().map(|p| p.report.warnings.len()).sum::<usize>() {
+                0 => String::new(),
+                1 => " 1 note below.".to_string(),
+                k => format!(" {k} notes below."),
+            };
+        }
+        match r.warnings.len() {
             0 => String::new(),
             1 => " 1 note below.".to_string(),
             k => format!(" {k} notes below."),
-        };
-        (BannerKind::Ok, format!("Valid run. {n} {sw} measured.{notes}"), false)
+        }
     }
 
     fn result_card_items(&self, s: &Shown, ended: bool) -> Vec<SceneCard> {
@@ -311,7 +326,7 @@ impl App {
 
     fn combined_label(c: &Combined) -> String {
         if !c.comparable() {
-            let base = "Combined: parts are not directly comparable";
+            let base = "Whole run: parts are not directly comparable";
             if !c.missing.is_empty() || c.parts != c.declared_parts {
                 return format!("{base} - Partial: {} of {} parts", c.parts, c.declared_parts);
             }
@@ -322,8 +337,8 @@ impl App {
             return base.to_string();
         }
         match c.basis {
-            FpsBasis::Rendered => "Combined: rendered frames per second".to_string(),
-            FpsBasis::Meter => "Combined: frames per second (game meter)".to_string(),
+            FpsBasis::Rendered => "Whole run: rendered frames per second over all parts".to_string(),
+            FpsBasis::Meter => "Whole run: frames per second over all parts (game meter)".to_string(),
         }
     }
 
@@ -361,7 +376,7 @@ impl App {
         let sub = self.combined_sub(c, parts);
         let sh = wrap_h(ui.cv, &sub, Font::regular(13), iw);
         let rows = parts.len() + c.missing.len();
-        20 + 20 + 4 + 56 + 4 + sh + 14 + 64 + 8 + 64 + 12 + 20 + rows as i32 * 30 + 20
+        20 + 20 + 4 + 56 + 4 + sh + 14 + 64 + 12 + 20 + rows as i32 * 30 + 20
     }
 
     fn paint_combined(&self, ui: &mut Ui, r: Rc, c: &Combined, parts: &[Shown]) {
@@ -386,22 +401,20 @@ impl App {
         let sh = wrap_h(ui.cv, &sub, Font::regular(13), iw);
         ui.text_wrap(Rc::new(ix, iy, iw, sh), &sub, Font::regular(13), th::DIM);
         iy += sh + 14;
-        let tw = (iw - 2 * 8) / 3;
+        let tw = (iw - 4 * 8) / 5;
         let score = c.score.map_or_else(|| "-".to_string(), |v| format!("{v:.1}"));
         let low = c.low1.map_or_else(|| "-".to_string(), |v| format!("{} fps", chart::fps_label(v)));
         let p99 = c.p99.map_or_else(|| "-".to_string(), chart::ms_label);
-        ui.stat_tile(Rc::new(ix, iy, tw, 64), "Score", &score);
-        ui.stat_tile(Rc::new(ix + tw + 8, iy, tw, 64), "1% low", &low);
-        ui.stat_tile(Rc::new(ix + 2 * (tw + 8), iy, tw, 64), "p99 frame time", &p99);
-        iy += 64 + 8;
         let low01 = c.low01.map_or_else(|| "-".to_string(), |v| format!("{} fps", chart::fps_label(v)));
         let longest = c.longest.map_or_else(|| "-".to_string(), chart::ms_label);
-        ui.stat_tile(Rc::new(ix, iy, tw, 64), "0.1% low", &low01);
-        ui.stat_tile(Rc::new(ix + tw + 8, iy, tw, 64), "Longest frame", &longest);
+        for (k, (label, val)) in [("Score", &score), ("1% low", &low), ("p99 frame time", &p99), ("0.1% low", &low01), ("Longest frame", &longest)].into_iter().enumerate() {
+            ui.stat_tile(Rc::new(ix + k as i32 * (tw + 8), iy, tw, 64), label, val);
+        }
         iy += 64 + 12;
         // Per-part rows keep every part's headline visible without switching tabs.
-        let name_w = (iw - 92 - 76 - 92 - 12).max(80);
-        let cols = [("Part", name_w, false), ("FPS", 92, true), ("Score", 76, true), ("1% low", 92, true)];
+        let name_w = 150.min(iw / 4);
+        let status_w = (iw - name_w - 92 - 76 - 92).max(80);
+        let cols = [("Part", name_w, false), ("Part fps", 92, true), ("Score", 76, true), ("1% low", 92, true), ("Status", status_w, false)];
         let mut cx = ix;
         for (label, w, right) in cols {
             let cr = Rc::new(cx + 4, iy, w - 8, 20);
@@ -432,6 +445,11 @@ impl App {
             ui.text_right(Rc::new(cx + 4, iy, 76 - 8, 28), &score, Font::semibold(13), th::FG_TITLE);
             cx += 76;
             ui.text_right(Rc::new(cx + 4, iy, 92 - 8, 28), &low, Font::regular(13), th::FG);
+            cx += 92;
+            let (st, st_full) = self.part_status(p);
+            let st_text = if st == HistoryStatus::Valid || st_full.is_empty() { st.label().to_string() } else { st_full };
+            let st_col = if st == HistoryStatus::Valid { th::OK } else { th::WARN };
+            ui.text_left(Rc::new(cx + 12, iy, status_w - 16, 28), &st_text, Font::regular(13), st_col);
             let id = kit::id_of(&format!("res-part-row-{i}"));
             ui.add_hit(id, rr, true, true);
             if ui.was_clicked(id) {
@@ -450,6 +468,8 @@ impl App {
             ui.text_right(Rc::new(cx + 4, iy, 76 - 8, 28), "-", Font::semibold(13), th::FAINT);
             cx += 76;
             ui.text_right(Rc::new(cx + 4, iy, 92 - 8, 28), "-", Font::regular(13), th::FAINT);
+            cx += 92;
+            ui.text_left(Rc::new(cx + 12, iy, status_w - 16, 28), "Not run", Font::regular(13), th::FAINT);
             iy += 30;
         }
     }
@@ -898,110 +918,11 @@ impl App {
                 ui.text_left(Rc::new(c.x + 16, y, sw - 32, 60), "Reading the run...", Font::regular(13), th::DIM);
                 return;
             }
-            if self.results.len() > 1 {
-                let plabels: Vec<String> = self.results.iter().map(|p| part_tab_label(&p.report.pack_id, &p.test_label)).collect();
-                let refs: Vec<&str> = plabels.iter().map(String::as_str).collect();
-                let pw = sw.min(620);
-                if let Some(i) = ui.tabs(kit::id_of("result-parts"), Rc::new(c.x, y, pw, 38), &refs, self.sel_part.min(self.results.len() - 1), true) {
-                    self.queue(Act::Part(i));
-                }
-                y += 38 + 12;
-            }
-            if let Some(comb) = self.combined() {
-                let ch = self.combined_card_h(ui, &comb, &self.results, sw);
-                self.paint_combined(ui, Rc::new(c.x, y, sw, ch), &comb, &self.results);
-                y += ch + 12;
-            }
-            let (kind, btext, ended) = self.result_banner(s);
-            let bh = banner_box(ui, c.x, y, sw, kind, &btext);
-            y += bh + 12;
-
-            let gap = 12;
-            let right_w = (((sw - gap) * 100) / 255).max(300);
-            let right_w = right_w.min(sw - gap - 280).max(240);
-            let left_w = sw - gap - right_w;
-            let hero_inner = left_w - 40;
-            let right_inner = right_w - 40;
-            let (hero_h, _) = self.hero_height(ui, s, ended, hero_inner);
-            let right_h = if ended { self.why_height(ui, s, right_inner) } else { self.since_height(ui, s, right_inner) };
-            let row_h = hero_h.max(right_h);
-            self.paint_hero(ui, Rc::new(c.x, y, left_w, row_h), s, ended);
-            if ended {
-                self.paint_why(ui, Rc::new(c.x + left_w + gap, y, right_w, row_h), s);
-            } else {
-                self.paint_since(ui, Rc::new(c.x + left_w + gap, y, right_w, row_h), s);
-            }
-            y += row_h + 14;
-
-            let mh = self.summary_metrics_h(ui, &s.report, sw - 40);
-            if mh > 0 {
-                self.paint_summary_metrics(ui, Rc::new(c.x, y, sw, mh), s);
-                y += mh + 12;
-            }
-
-            // Scene cards.
-            label_box(ui, c.x, y, sw, 20, "Scenes", th::FAINT);
-            y += 20 + 6;
-            let items = self.result_card_items(s, ended);
-            if items.is_empty() {
-                ui.text_left(Rc::new(c.x, y, sw, 24), "No scenes were measured in this run.", Font::regular(13), th::DIM);
-                y += 24 + 8;
-            } else {
-                let cols = if sw >= 860 { 5 } else if sw >= 620 { 4 } else if sw >= 430 { 3 } else { 2 };
-                let gap = 10;
-                let card_w = ((sw - (cols - 1) * gap) / cols).max(110);
-                let inner_cw = card_w - 20;
-                let mut sub_h = 0;
-                for it in &items {
-                    sub_h = sub_h.max(wrap_h(ui.cv, &it.sub, Font::regular(12), inner_cw));
-                }
-                let card_h = 10 + 62 + 8 + 18 + 2 + 26 + 2 + sub_h + 10;
-                for (n, it) in items.iter().enumerate() {
-                    let row = (n as i32) / cols;
-                    let col = (n as i32) % cols;
-                    let r = Rc::new(c.x + col * (card_w + gap), y + row * (card_h + gap), card_w, card_h);
-                    ui.cv.fill_round_rect(r, 10.0, th::SURFACE);
-                    ui.cv.stroke_round_rect(r, 10.0, th::LINE, 1.0);
-                    ui.record_container(r, "scene-card");
-                    let img = Rc::new(r.x + 10, r.y + 10, inner_cw, 62);
-                    ui.cv.fill_round_rect(img, 6.0, th::BG_SUNKEN);
-                    if let Some(art) = it.art {
-                        draw_art_cover(ui, art, img);
-                    }
-                    if it.dim {
-                        ui.cv.fill_rect(img, th::tint(th::BG_SUNKEN, 170));
-                    }
-                    let tx = r.x + 10;
-                    let ty = img.bottom() + 8;
-                    ui.text_left(Rc::new(tx, ty, inner_cw, 18), &it.name, Font::regular(12), if it.dim { th::FAINT } else { th::DIM });
-                    let fy = ty + 18 + 2;
-                    ui.text_left(Rc::new(tx, fy, inner_cw, 26), &it.fps, Font::semibold(18), if it.dim { th::FAINT } else { th::FG_TITLE });
-                    let sy = fy + 26 + 2;
-                    ui.text_wrap(Rc::new(tx, sy, inner_cw, sub_h), &it.sub, Font::regular(12), th::FAINT);
-                }
-                let rows = (items.len() as i32 + cols - 1) / cols;
-                y += rows * card_h + (rows - 1) * gap + 8;
-            }
-
-            // Warnings, wrapped in full.
-            for w in &s.report.warnings {
-                let h = banner_box(ui, c.x, y, sw, BannerKind::Warn, w);
-                y += h + 8;
-            }
-            y += 6;
-
-            // Actions.
-            let ended_primary = ("Open logs", Act::OpenLogsView);
-            let primary = if ended { ended_primary } else { ("Open details", Act::OpenDetails) };
-            let labels: Vec<(&str, Act, ButtonKind, bool)> = vec![
-                (primary.0, primary.1, ButtonKind::Primary, true),
-                ("Share result...", Act::OpenShare, ButtonKind::Default, s.dir.is_some()),
-                ("Copy results", Act::Copy, ButtonKind::Default, true),
-                ("Open results folder", Act::Open, ButtonKind::Ghost, s.dir.is_some()),
-            ];
-            let widths: Vec<i32> = labels.iter().map(|(l, _, _, _)| (ui.measure(l, Font::medium(14)).0.ceil() as i32 + 36).max(110)).collect();
+            let (_, _, ended_now) = self.result_banner(s);
+            let acts = self.result_actions(s, ended_now);
+            let widths: Vec<i32> = acts.iter().map(|(l, _, _, _)| (ui.measure(l, Font::medium(14)).0.ceil() as i32 + 36).max(110)).collect();
             let (pos, ah) = flow(&widths, sw, 10, 8, 36);
-            for (k, (label, act, kind, en)) in labels.into_iter().enumerate() {
+            for (k, (label, act, kind, en)) in acts.into_iter().enumerate() {
                 let (ox, oy) = pos[k];
                 let id = match act {
                     Act::OpenLogsView | Act::OpenDetails => "res-primary",
@@ -1019,8 +940,187 @@ impl App {
                 y += 8;
                 let nh = wrap_h(ui.cv, &self.result_note, Font::regular(12), sw);
                 ui.text_wrap(Rc::new(c.x, y, sw, nh), &self.result_note, Font::regular(12), th::DIM);
+                y += nh;
             }
+            y += 12;
+            let (kind, btext) = self.top_verdict(s);
+            let bh = banner_box(ui, c.x, y, sw, kind, &btext);
+            y += bh + 12;
+            if let Some(comb) = self.combined() {
+                let ch = self.combined_card_h(ui, &comb, &self.results, sw);
+                self.paint_combined(ui, Rc::new(c.x, y, sw, ch), &comb, &self.results);
+                y += ch + 12;
+            } else {
+                let ended = self.result_banner(s).2;
+                let gap = 12;
+                let right_w = (((sw - gap) * 100) / 255).max(300);
+                let right_w = right_w.min(sw - gap - 280).max(240);
+                let left_w = sw - gap - right_w;
+                let (hero_h, _) = self.hero_height(ui, s, ended, left_w - 40);
+                let right_h = if ended { self.why_height(ui, s, right_w - 40) } else { self.since_height(ui, s, right_w - 40) };
+                let row_h = hero_h.max(right_h);
+                self.paint_hero(ui, Rc::new(c.x, y, left_w, row_h), s, ended);
+                if ended {
+                    self.paint_why(ui, Rc::new(c.x + left_w + gap, y, right_w, row_h), s);
+                } else {
+                    self.paint_since(ui, Rc::new(c.x + left_w + gap, y, right_w, row_h), s);
+                }
+                y += row_h + 14;
+                let mh = self.summary_metrics_h(ui, &s.report, sw - 40);
+                if mh > 0 {
+                    self.paint_summary_metrics(ui, Rc::new(c.x, y, sw, mh), s);
+                    y += mh + 12;
+                }
+            }
+            self.paint_note_lines(ui, c.x, y, sw, s);
+
         });
+    }
+
+    /// The verdict line at the top: the whole run when it has parts, else the shown result.
+    fn top_verdict(&self, s: &Shown) -> (BannerKind, String) {
+        if self.combined().is_none() {
+            let (k, t, _) = self.result_banner(s);
+            return (k, t);
+        }
+        let mut ok = 0;
+        let mut bad: Vec<String> = Vec::new();
+        let mut scenes = 0;
+        for p in &self.results {
+            scenes += p.report.scenes.len();
+            let name = part_tab_label(&p.report.pack_id, &p.test_label);
+            match self.part_status(p).0 {
+                HistoryStatus::Valid => ok += 1,
+                HistoryStatus::Partial => bad.push(format!("{name} partial")),
+                HistoryStatus::EndedEarly => bad.push(format!("{name} ended early")),
+                HistoryStatus::Invalid => bad.push(format!("{name} has no score")),
+            }
+        }
+        for m in &self.session_scope.missing {
+            bad.push(format!("{} not run", missing_part_label(m)));
+        }
+        let total = self.results.len() + self.session_scope.missing.len();
+        let notes = self.notes_suffix(&s.report);
+        let sw = if scenes == 1 { "scene" } else { "scenes" };
+        if bad.is_empty() {
+            (BannerKind::Ok, format!("Valid run. All {total} parts finished, {scenes} {sw} measured.{notes}"))
+        } else {
+            (BannerKind::Warn, format!("Partial run: {ok} of {total} parts valid ({}). {scenes} {sw} measured.{notes}", bad.join(", ")))
+        }
+    }
+
+    /// Every note of the run, one line each; a run with parts names the part.
+    fn note_lines(&self, s: &Shown) -> Vec<String> {
+        if self.results.len() > 1 {
+            self.results
+                .iter()
+                .flat_map(|p| {
+                    let name = part_tab_label(&p.report.pack_id, &p.test_label);
+                    p.report.warnings.iter().map(move |w| format!("{name}: {w}"))
+                })
+                .collect()
+        } else {
+            s.report.warnings.clone()
+        }
+    }
+
+    fn note_lines_h(&self, s: &Shown) -> i32 {
+        let n = self.note_lines(s).len();
+        if n == 0 {
+            return 0;
+        }
+        (n.min(NOTE_LINES_MAX) as i32 + i32::from(n > NOTE_LINES_MAX)) * 22
+    }
+
+    /// The notes as one plain line each (the full text is on the Details tab).
+    fn paint_note_lines(&self, ui: &mut Ui, x: i32, y: i32, sw: i32, s: &Shown) {
+        let lines = self.note_lines(s);
+        let mut iy = y;
+        for l in lines.iter().take(NOTE_LINES_MAX) {
+            ui.cv.fill_round_rect(Rc::new(x + 2, iy + 8, 6, 6), 3.0, th::WARN);
+            ui.text_left(Rc::new(x + 16, iy, sw - 16, 22), l, Font::regular(13), th::DIM);
+            iy += 22;
+        }
+        if lines.len() > NOTE_LINES_MAX {
+            let more = lines.len() - NOTE_LINES_MAX;
+            let t = if more == 1 { "1 more note on the Details tab.".to_string() } else { format!("{more} more notes on the Details tab.") };
+            ui.text_left(Rc::new(x + 16, iy, sw - 16, 22), &t, Font::regular(12), th::FAINT);
+        }
+    }
+
+    /// The shown result's notes in full (Details tab).
+    pub(super) fn full_notes_h(&self, ui: &Ui, s: &Shown, sw: i32) -> i32 {
+        s.report.warnings.iter().map(|w| (wrap_h(ui.cv, w, Font::medium(13), (sw - 30).max(40)) + 16).max(40) + 8).sum()
+    }
+
+    pub(super) fn paint_full_notes(&self, ui: &mut Ui, x: i32, mut y: i32, sw: i32, s: &Shown) -> i32 {
+        for w in &s.report.warnings {
+            y += banner_box(ui, x, y, sw, BannerKind::Warn, w) + 8;
+        }
+        y
+    }
+
+    /// The scene picture cards of the shown result (Details tab).
+    pub(super) fn scene_grid_h(&self, ui: &Ui, s: &Shown, sw: i32) -> i32 {
+        let items = self.result_card_items(s, self.result_banner(s).2);
+        if items.is_empty() {
+            return 20 + 6 + 24 + 8;
+        }
+        let cols = if sw >= 860 { 5 } else if sw >= 620 { 4 } else if sw >= 430 { 3 } else { 2 };
+        let gap = 10;
+        let card_w = ((sw - (cols - 1) * gap) / cols).max(110);
+        let inner_cw = card_w - 20;
+        let sub_h = items.iter().map(|it| wrap_h(ui.cv, &it.sub, Font::regular(12), inner_cw)).max().unwrap_or(0);
+        let card_h = 10 + 62 + 8 + 18 + 2 + 26 + 2 + sub_h + 10;
+        let rows = (items.len() as i32 + cols - 1) / cols;
+        20 + 6 + rows * card_h + (rows - 1) * gap + 8
+    }
+
+    pub(super) fn paint_scene_grid(&self, ui: &mut Ui, x: i32, mut y: i32, sw: i32, s: &Shown) -> i32 {
+        let ended = self.result_banner(s).2;
+        label_box(ui, x, y, sw, 20, "Scenes", th::FAINT);
+        y += 20 + 6;
+        let items = self.result_card_items(s, ended);
+        if items.is_empty() {
+            ui.text_left(Rc::new(x, y, sw, 24), "No scenes were measured in this run.", Font::regular(13), th::DIM);
+            y += 24 + 8;
+        } else {
+            let cols = if sw >= 860 { 5 } else if sw >= 620 { 4 } else if sw >= 430 { 3 } else { 2 };
+            let gap = 10;
+            let card_w = ((sw - (cols - 1) * gap) / cols).max(110);
+            let inner_cw = card_w - 20;
+            let mut sub_h = 0;
+            for it in &items {
+                sub_h = sub_h.max(wrap_h(ui.cv, &it.sub, Font::regular(12), inner_cw));
+            }
+            let card_h = 10 + 62 + 8 + 18 + 2 + 26 + 2 + sub_h + 10;
+            for (n, it) in items.iter().enumerate() {
+                let row = (n as i32) / cols;
+                let col = (n as i32) % cols;
+                let r = Rc::new(x + col * (card_w + gap), y + row * (card_h + gap), card_w, card_h);
+                ui.cv.fill_round_rect(r, 10.0, th::SURFACE);
+                ui.cv.stroke_round_rect(r, 10.0, th::LINE, 1.0);
+                ui.record_container(r, "scene-card");
+                let img = Rc::new(r.x + 10, r.y + 10, inner_cw, 62);
+                ui.cv.fill_round_rect(img, 6.0, th::BG_SUNKEN);
+                if let Some(art) = it.art {
+                    draw_art_cover(ui, art, img);
+                }
+                if it.dim {
+                    ui.cv.fill_rect(img, th::tint(th::BG_SUNKEN, 170));
+                }
+                let tx = r.x + 10;
+                let ty = img.bottom() + 8;
+                ui.text_left(Rc::new(tx, ty, inner_cw, 18), &it.name, Font::regular(12), if it.dim { th::FAINT } else { th::DIM });
+                let fy = ty + 18 + 2;
+                ui.text_left(Rc::new(tx, fy, inner_cw, 26), &it.fps, Font::semibold(18), if it.dim { th::FAINT } else { th::FG_TITLE });
+                let sy = fy + 26 + 2;
+                ui.text_wrap(Rc::new(tx, sy, inner_cw, sub_h), &it.sub, Font::regular(12), th::FAINT);
+            }
+            let rows = (items.len() as i32 + cols - 1) / cols;
+            y += rows * card_h + (rows - 1) * gap + 8;
+        }
+        y
     }
 
     fn results_head(&self, ui: &Ui, sw: i32) -> (String, i32) {
@@ -1044,6 +1144,17 @@ impl App {
         (sub.clone(), line_h(26) + 2 + sh)
     }
 
+    /// The header row of a shown result: Share first, then Copy, details or logs, the folder.
+    fn result_actions(&self, s: &Shown, ended: bool) -> Vec<(&'static str, Act, ButtonKind, bool)> {
+        let primary = if ended { ("Open logs", Act::OpenLogsView) } else { ("Open details", Act::OpenDetails) };
+        vec![
+            ("Share result", Act::OpenShare, ButtonKind::Primary, s.dir.is_some()),
+            ("Copy", Act::Copy, ButtonKind::Default, true),
+            (primary.0, primary.1, ButtonKind::Default, true),
+            ("Open results folder", Act::Open, ButtonKind::Ghost, s.dir.is_some()),
+        ]
+    }
+
     fn summary_total(&self, ui: &Ui, sw: i32) -> i32 {
         let (_, head_h) = self.results_head(ui, sw);
         let mut h = 18 + head_h + 8 + 38 + 14;
@@ -1057,53 +1168,31 @@ impl App {
         if self.loading {
             return h + 60 + 14;
         }
-        if self.results.len() > 1 {
-            h += 38 + 12;
-        }
-        if let Some(c) = self.combined() {
-            h += self.combined_card_h(ui, &c, &self.results, sw) + 12;
-        }
-        let (kind, btext, ended) = self.result_banner(s);
-        let bh = (wrap_h(ui.cv, &btext, Font::medium(13), (sw - 30).max(40)) + 16).max(40);
-        let _ = kind;
-        h += bh + 12;
-        let gap = 12;
-        let right_w = (((sw - gap) * 100) / 255).max(300);
-        let right_w = right_w.min(sw - gap - 280).max(240);
-        let left_w = sw - gap - right_w;
-        let (hero_h, _) = self.hero_height(ui, s, ended, left_w - 40);
-        let right_h = if ended { self.why_height(ui, s, right_w - 40) } else { self.since_height(ui, s, right_w - 40) };
-        h += hero_h.max(right_h) + 14;
-        let mh = self.summary_metrics_h(ui, &s.report, sw - 40);
-        if mh > 0 {
-            h += mh + 12;
-        }
-        h += 20 + 6;
-        let items = self.result_card_items(s, ended);
-        if items.is_empty() {
-            h += 24 + 8;
-        } else {
-            let cols = if sw >= 860 { 5 } else if sw >= 620 { 4 } else if sw >= 430 { 3 } else { 2 };
-            let gap = 10;
-            let card_w = ((sw - (cols - 1) * gap) / cols).max(110);
-            let inner_cw = card_w - 20;
-            let mut sub_h = 0;
-            for it in &items {
-                sub_h = sub_h.max(wrap_h(ui.cv, &it.sub, Font::regular(12), inner_cw));
-            }
-            let card_h = 10 + 62 + 8 + 18 + 2 + 26 + 2 + sub_h + 10;
-            let rows = (items.len() as i32 + cols - 1) / cols;
-            h += rows * card_h + (rows - 1) * gap + 8;
-        }
-        for w in &s.report.warnings {
-            h += (wrap_h(ui.cv, w, Font::medium(13), (sw - 30).max(40)) + 16).max(40) + 8;
-        }
-        h += 6;
-        // Actions estimate: one row of 36 plus optional note.
-        h += 36;
+        let widths: Vec<i32> = self.result_actions(s, self.result_banner(s).2).iter().map(|(l, _, _, _)| (ui.measure(l, Font::medium(14)).0.ceil() as i32 + 36).max(110)).collect();
+        h += flow(&widths, sw, 10, 8, 36).1;
         if !self.result_note.is_empty() {
             h += 8 + wrap_h(ui.cv, &self.result_note, Font::regular(12), sw);
         }
+        h += 12;
+        let (_, vtext) = self.top_verdict(s);
+        h += (wrap_h(ui.cv, &vtext, Font::medium(13), (sw - 30).max(40)) + 16).max(40) + 12;
+        if let Some(c) = self.combined() {
+            h += self.combined_card_h(ui, &c, &self.results, sw) + 12;
+        } else {
+            let ended = self.result_banner(s).2;
+            let gap = 12;
+            let right_w = (((sw - gap) * 100) / 255).max(300);
+            let right_w = right_w.min(sw - gap - 280).max(240);
+            let left_w = sw - gap - right_w;
+            let (hero_h, _) = self.hero_height(ui, s, ended, left_w - 40);
+            let right_h = if ended { self.why_height(ui, s, right_w - 40) } else { self.since_height(ui, s, right_w - 40) };
+            h += hero_h.max(right_h) + 14;
+            let mh = self.summary_metrics_h(ui, &s.report, sw - 40);
+            if mh > 0 {
+                h += mh + 12;
+            }
+        }
+        h += self.note_lines_h(s);
         h + 14 + 10
     }
 
@@ -1117,19 +1206,34 @@ impl App {
         }
         ui.push_modal();
         ui.cv.fill_rect(l.client, th::tint(th::BG_SUNKEN, 204));
-        let w = 580.min((l.client.w - 60).max(360));
+        let w = 620.min((l.client.w - 60).max(360));
         let inner_w = w - 40;
-        let intro = "Nothing leaves this PC unless you choose it. The shared file holds scores, hashes, your graphics card, driver and a coarse PC summary. It never holds your folder names, user name, paths or the time you ran it.";
+        let intro = "Nothing leaves this PC unless you upload it. The share file holds scores, your graphics card, driver and a coarse PC summary, never your folder names, user name or paths.";
         let ih = wrap_h(ui.cv, intro, Font::regular(13), inner_w);
-        let result_line = self.shown.as_ref().map(|s| format!("Result: {} - {}", s.test_label, s.when));
+        let result_line = self.shown.as_ref().map(|s| {
+            let n = self.results.len();
+            if n > 1 {
+                format!("Sharing part {} of {}: {} - {}", self.sel_part + 1, n, s.test_label, s.when)
+            } else {
+                format!("Sharing: {} - {}", s.test_label, s.when)
+            }
+        });
         let rh = if result_line.is_some() { line_h(13) + 4 } else { 0 };
-        let hint = "Saves this result as a .lbshare file in its results folder. You can post it or send it yourself.";
-        let hh = wrap_h(ui.cv, hint, Font::regular(12), inner_w);
-        let upload = "Upload and auto-share come with the results site.";
-        let uh = wrap_h(ui.cv, upload, Font::regular(13), inner_w);
+        let parts_note = (self.results.len() > 1).then_some("Each part is shared as its own file. Pick another part in the parts table to share it.");
+        let ph = parts_note.map_or(0, |t| wrap_h(ui.cv, t, Font::regular(12), inner_w) + 4);
+        let can_export = self.shown.as_ref().is_some_and(|s| s.dir.is_some());
+        let upload_off = self.upload_off();
+        let idle = self.upload_stage == UploadStage::Idle;
+        // The manual way (path, upload page) only while no upload panel is open.
+        let path = self.share_path.as_ref().filter(|_| idle).map(|p| p.display().to_string());
+        let path_h = path.as_ref().map_or(0, |t| 8 + wrap_h(ui.cv, t, Font::medium(13), inner_w));
+        let how = "To upload by hand: click Open upload page, click Browse on the page, paste the path into the file name box and press Enter.";
+        let how_h = if path.is_some() { 8 + 36 + 8 + wrap_h(ui.cv, how, Font::regular(12), inner_w) } else { 0 };
         let msg = self.share_msg.clone();
         let mh = if msg.is_empty() { 0 } else { 8 + wrap_h(ui.cv, &msg, Font::regular(13), inner_w) };
-        let h = 20 + 26 + 8 + ih + 8 + rh + 12 + 36 + 8 + hh + 8 + uh + mh + 20;
+        let panel = self.upload_panel(upload_off);
+        let panel_h = panel_height(ui, &panel, inner_w);
+        let h = 20 + 36 + 8 + ih + 8 + rh + ph + 12 + 36 + panel_h + path_h + how_h + mh + 20;
         let x = (l.client.w - w) / 2;
         let y = ((l.client.h - h) / 2).max(12);
         let r = Rc::new(x, y, w, h);
@@ -1137,39 +1241,224 @@ impl App {
         ui.record_container(r, "share-modal");
         let ix = x + 20;
         let mut iy = y + 20;
-        ui.text_left(Rc::new(ix, iy, inner_w, 26), "Share a result", Font::semibold(15), th::FG_TITLE);
-        iy += 26 + 8;
+        ui.text_left(Rc::new(ix, iy + 5, inner_w - 100, 26), "Share a result", Font::semibold(15), th::FG_TITLE);
+        if ui.button(kit::id_of("share-close"), Rc::new(ix + inner_w - 92, iy, 92, 36), "Close", ButtonKind::Ghost, ButtonSize::Md, true) {
+            self.queue(Act::CloseShare);
+        }
+        iy += 36 + 8;
         ui.text_wrap(Rc::new(ix, iy, inner_w, ih), intro, Font::regular(13), th::DIM);
         iy += ih + 8;
         if let Some(line) = result_line {
             ui.text_left(Rc::new(ix, iy, inner_w, line_h(13)), &line, Font::medium(13), th::FG);
             iy += line_h(13) + 4;
         }
+        if let Some(t) = parts_note {
+            let th_ = wrap_h(ui.cv, t, Font::regular(12), inner_w);
+            ui.text_wrap(Rc::new(ix, iy, inner_w, th_), t, Font::regular(12), th::FAINT);
+            iy += th_ + 4;
+        }
         iy += 12;
-        let can_export = self.shown.as_ref().is_some_and(|s| s.dir.is_some());
-        if ui.button(kit::id_of("share-export"), Rc::new(ix, iy, 196, 36), "Export .lbshare file", ButtonKind::Primary, ButtonSize::Md, can_export) {
+        let mut bx = ix;
+        if !upload_off {
+            let label = "Upload to medusabench.com";
+            let bw = (ui.measure(label, Font::medium(14)).0.ceil() as i32 + 36).max(110);
+            let can_upload = can_export && (idle || (self.upload_stage == UploadStage::Active && self.upload_view.done));
+            if ui.button(kit::id_of("share-upload"), Rc::new(bx, iy, bw, 36), label, if idle { ButtonKind::Primary } else { ButtonKind::Default }, ButtonSize::Md, can_upload) {
+                self.queue(Act::UploadBegin);
+            }
+            bx += bw + 8;
+        }
+        let export_kind = if upload_off && self.share_path.is_none() { ButtonKind::Primary } else { ButtonKind::Default };
+        if ui.button(kit::id_of("share-export"), Rc::new(bx, iy, 150, 36), "Save share file", export_kind, ButtonSize::Md, can_export) {
             self.queue(Act::ShareExport);
         }
-        if ui.button(kit::id_of("share-copy"), Rc::new(ix + 204, iy, 132, 36), "Copy results", ButtonKind::Default, ButtonSize::Md, self.shown.is_some()) {
+        bx += 158;
+        if ui.button(kit::id_of("share-copy"), Rc::new(bx, iy, 132, 36), "Copy results", ButtonKind::Default, ButtonSize::Md, self.shown.is_some()) {
             self.queue(Act::Copy);
         }
-        if ui.button(kit::id_of("share-close"), Rc::new(ix + 344, iy, 92, 36), "Close", ButtonKind::Ghost, ButtonSize::Md, true) {
-            self.queue(Act::CloseShare);
+        iy += 36;
+        iy = paint_panel(self, ui, &panel, ix, iy, inner_w);
+        if let Some(p) = path {
+            iy += 8;
+            let ph2 = wrap_h(ui.cv, &p, Font::medium(13), inner_w);
+            ui.text_wrap(Rc::new(ix, iy, inner_w, ph2), &p, Font::medium(13), th::FG);
+            iy += ph2 + 8;
+            if ui.button(kit::id_of("share-copy-path"), Rc::new(ix, iy, 120, 36), "Copy path", ButtonKind::Default, ButtonSize::Md, true) {
+                self.queue(Act::ShareCopyPath);
+            }
+            if ui.button(kit::id_of("share-open-folder"), Rc::new(ix + 128, iy, 128, 36), "Open folder", ButtonKind::Default, ButtonSize::Md, true) {
+                self.queue(Act::ShareOpenFolder);
+            }
+            let open_kind = if upload_off { ButtonKind::Primary } else { ButtonKind::Default };
+            if ui.button(kit::id_of("share-open-upload"), Rc::new(ix + 264, iy, 172, 36), "Open upload page", open_kind, ButtonSize::Md, true) {
+                self.queue(Act::ShareOpenUpload);
+            }
+            iy += 36 + 8;
+            let hw = wrap_h(ui.cv, how, Font::regular(12), inner_w);
+            ui.text_wrap(Rc::new(ix, iy, inner_w, hw), how, Font::regular(12), th::DIM);
+            iy += hw;
         }
-        iy += 36 + 8;
-        ui.text_wrap(Rc::new(ix, iy, inner_w, hh), hint, Font::regular(12), th::FAINT);
-        iy += hh + 8;
-        ui.text_wrap(Rc::new(ix, iy, inner_w, uh), upload, Font::regular(13), th::DIM);
-        iy += uh;
         if !msg.is_empty() {
             iy += 8;
             let mm = wrap_h(ui.cv, &msg, Font::regular(13), inner_w);
-            let ok = msg.starts_with("Saved") || msg.starts_with("Results copied.");
+            let ok = msg.starts_with("Saved") || msg.starts_with("Results copied.") || msg.starts_with("Path copied.");
             ui.text_wrap(Rc::new(ix, iy, inner_w, mm), &msg, Font::regular(13), if ok { th::OK } else { th::WARN });
         }
         ui.pop_modal();
     }
+
+    /// The upload part of the share window, as a list of rows (measured and
+    /// painted by the same list, so the height always matches).
+    fn upload_panel(&self, off: bool) -> Vec<Row> {
+        use crate::upload::End;
+        let mut v = Vec::new();
+        if off {
+            v.push(Row::Gap(8));
+            v.push(Row::Text(crate::upload::OPTED_OUT_TEXT.into(), Font::regular(13), th::DIM));
+            return v;
+        }
+        let p = &self.upload_view;
+        match self.upload_stage {
+            UploadStage::Idle => return v,
+            UploadStage::Consent => {
+                v.push(Row::Gap(14));
+                v.push(Row::Text("Upload this result to medusabench.com?".into(), Font::semibold(14), th::FG_TITLE));
+                for line in crate::upload::CONSENT_LINES {
+                    v.push(Row::Gap(4));
+                    v.push(Row::Text(line.into(), Font::regular(13), th::FG));
+                }
+                v.push(Row::Gap(10));
+                v.push(Row::Buttons(vec![("upload-confirm", "Upload", ButtonKind::Primary, Act::UploadConfirm), ("upload-cancel", "Cancel", ButtonKind::Default, Act::UploadCancel)]));
+                return v;
+            }
+            UploadStage::Active => {}
+        }
+        v.push(Row::Gap(14));
+        let running = !p.done;
+        if running && p.results.is_empty() {
+            match (&p.code, p.approved) {
+                (None, _) => {
+                    v.push(Row::Text("Starting the online helper and asking medusabench.com for an approval code.".into(), Font::regular(13), th::DIM));
+                    v.push(Row::Gap(10));
+                    v.push(Row::Buttons(vec![("upload-cancel", "Cancel upload", ButtonKind::Default, Act::UploadCancel)]));
+                }
+                (Some((code, _)), false) => {
+                    v.push(Row::Text("Approve this upload in your browser. Your code:".into(), Font::medium(13), th::FG));
+                    v.push(Row::Gap(4));
+                    v.push(Row::Text(code.clone(), Font::mono(30), th::FG_TITLE));
+                    let left = p.secs_left(Instant::now());
+                    v.push(Row::Text(format!("Time left: {}:{:02}", left / 60, left % 60), Font::regular(13), th::DIM));
+                    v.push(Row::Gap(10));
+                    v.push(Row::Buttons(vec![("upload-approve", "Approve in browser", ButtonKind::Primary, Act::UploadApprove), ("upload-cancel", "Cancel upload", ButtonKind::Default, Act::UploadCancel)]));
+                    if let Some(url) = crate::upload::device_url(code) {
+                        v.push(Row::Gap(8));
+                        v.push(Row::Text(format!("On another device, type this address: {url}"), Font::regular(12), th::DIM));
+                    }
+                }
+                (Some(_), true) => {
+                    // No Cancel from here: the helper is sending and saving the delete key.
+                    v.push(Row::Text(UPLOADING_TEXT.into(), Font::medium(13), th::FG));
+                }
+            }
+        }
+        if let Some(r) = p.results.last() {
+            let ok_end = matches!(p.end, Some(End::Ok));
+            let head = if r.existing { "Already on the website" } else if ok_end && p.done { "Uploaded. The result is public on medusabench.com." } else { "Uploaded to medusabench.com" };
+            v.push(Row::Text(head.into(), Font::medium(13), th::OK));
+            v.push(Row::Gap(2));
+            v.push(Row::Text(r.url.clone(), Font::mono(13), th::FG));
+            v.push(Row::Gap(8));
+            let b = vec![("upload-open-result", "Open result", if p.done { ButtonKind::Primary } else { ButtonKind::Default }, Act::UploadOpenResult), ("upload-copy-link", "Copy link", ButtonKind::Default, Act::UploadCopyLink)];
+            v.push(Row::Buttons(b));
+            if running {
+                v.push(Row::Gap(8));
+                v.push(Row::Text(UPLOADING_TEXT.into(), Font::regular(13), th::DIM));
+            }
+        }
+        if running && p.overdue {
+            v.push(Row::Gap(8));
+            v.push(Row::Text(OVERDUE_TEXT.into(), Font::regular(13), th::WARN));
+        }
+        if p.done {
+            let end = match &p.end {
+                Some(End::Ok) | None => None,
+                Some(End::Refused(c)) => Some((crate::upload::refusal_text(c).to_string(), th::WARN)),
+                Some(End::Broken(t)) if p.approved && p.results.is_empty() => Some((format!("{t} {MAYBE_ON_SITE}"), th::WARN)),
+                Some(End::Broken(t)) => Some(((*t).to_string(), th::WARN)),
+                Some(End::Cancelled) => Some(("Upload cancelled. The online helper was stopped.".to_string(), th::DIM)),
+                Some(End::TimedOut) => Some(("The upload took too long, so the online helper was stopped.".to_string(), th::WARN)),
+                Some(End::NotStarted(t)) => Some((t.clone(), th::WARN)),
+            };
+            if let Some((t, c)) = end {
+                if !p.results.is_empty() {
+                    v.push(Row::Gap(8));
+                }
+                v.push(Row::Text(t, Font::regular(13), c));
+                if !matches!(p.end, Some(End::Refused(_))) || p.results.is_empty() {
+                    v.push(Row::Gap(10));
+                    v.push(Row::Buttons(vec![("upload-again", "Try again", if p.results.is_empty() { ButtonKind::Primary } else { ButtonKind::Default }, Act::UploadBegin)]));
+                }
+            }
+        }
+        if !self.upload_note.is_empty() {
+            v.push(Row::Gap(8));
+            v.push(Row::Text(self.upload_note.clone(), Font::regular(12), th::WARN));
+        }
+        v
+    }
 }
+
+/// Shown from `APPROVED` until the helper ends (there is no Cancel then).
+pub(super) const UPLOADING_TEXT: &str = "Uploading, this takes a few seconds. Closing the window lets it finish.";
+/// Approved and past the launcher's bound: the helper is still left to finish.
+pub(super) const OVERDUE_TEXT: &str = "This is taking longer than expected. The result may already be on medusabench.com; the upload is left to finish.";
+pub(super) const MAYBE_ON_SITE: &str = "The result may already be on medusabench.com.";
+
+/// One row of the upload panel.
+pub(super) enum Row {
+    Gap(i32),
+    Text(String, Font, u32),
+    /// (id, label, kind, act) on one 36 px row.
+    Buttons(Vec<(&'static str, &'static str, ButtonKind, Act)>),
+}
+
+fn panel_height(ui: &Ui, rows: &[Row], w: i32) -> i32 {
+    rows.iter()
+        .map(|r| match r {
+            Row::Gap(g) => *g,
+            Row::Text(t, f, _) => wrap_h(ui.cv, t, *f, w),
+            Row::Buttons(_) => 36,
+        })
+        .sum()
+}
+
+fn paint_panel(app: &App, ui: &mut Ui, rows: &[Row], x: i32, mut y: i32, w: i32) -> i32 {
+    for r in rows {
+        match r {
+            Row::Gap(g) => y += *g,
+            Row::Text(t, f, c) => {
+                let h = wrap_h(ui.cv, t, *f, w);
+                ui.text_wrap(Rc::new(x, y, w, h), t, *f, *c);
+                y += h;
+            }
+            Row::Buttons(bs) => {
+                let mut bx = x;
+                for (id, label, kind, act) in bs {
+                    let bw = (ui.measure(label, Font::medium(14)).0.ceil() as i32 + 36).max(110);
+                    if ui.button(kit::id_of(id), Rc::new(bx, y, bw, 36), label, *kind, ButtonSize::Md, true) {
+                        app.queue(*act);
+                    }
+                    bx += bw + 8;
+                }
+                y += 36;
+            }
+        }
+    }
+    y
+}
+
+/// Notes shown as single lines on the summary; the rest are counted.
+const NOTE_LINES_MAX: usize = 3;
 
 pub(super) fn part_tab_label(pack_id: &str, fallback: &str) -> String {
     match pack_id {

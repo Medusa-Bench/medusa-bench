@@ -124,14 +124,11 @@ gh secret set MBENCH_BUNDLE_FETCH_TOKEN -R Medusa-Bench/medusa-bench --env relea
 inputs and for testing the path):
 `MBENCH_BUNDLE_VICEHOOK_B64`, `MBENCH_BUNDLE_DIRECTOR_B64`, `MBENCH_BUNDLE_PRESENTMON_B64`.
 
-**C. Local owner build fallback.** If neither is configured the release workflow stops with a clear
-error. The owner can instead run the gates and `tools\release\make-release.ps1 -Tag <tag>` locally with
-`MBENCH_BUNDLE_*` file paths, then create the draft manually (still never publish):
-
-```powershell
-gh release create <tag> --draft --verify-tag --title "Medusa Bench <tag>" --notes-file <notes.md> `
-  dist\mbench-<tag>-windows-x64.zip dist\SHA256SUMS
-```
+**C. Missing inputs.** If neither is configured the release workflow stops with a clear error. Set
+the inputs, then start the workflow again for the same tag (Actions -> Draft release -> Run workflow).
+A release is never created by hand (`docs/RELEASE-CHECKLIST.md`, "Release naming and publishing
+rules"). `tools\release\make-release.ps1 -Tag <tag>` with `MBENCH_BUNDLE_*` file paths still builds
+the zip locally for testing; that zip is not uploaded.
 
 Additional repo settings (owner, via UI or API):
 
@@ -166,20 +163,22 @@ git -C <clean-dir> push public <tag>
 
 Pushing the tag triggers `.github/workflows/release-draft.yml`. The `release` environment pauses the
 job for the required owner reviewer. The approved job verifies the tag against `Cargo.toml` and
-`CHANGELOG.md`, runs the gates, packages `mbench-<tag>-windows-x64.zip` + `SHA256SUMS` and creates a
-**draft** GitHub Release with those two assets. It never publishes.
+`CHANGELOG.md`, runs the gates, packages `MedusaBench-<version>-windows.zip` + `SHA256SUMS` and creates a
+**draft** GitHub Release titled `Medusa Bench <version>` with those two assets (`<version>` is the tag
+without the `v`; an `-rcN` tag is marked pre-release). It never publishes.
 
 Owner review before publishing:
 
 1. Open the draft release; check the notes (from the CHANGELOG), the two assets and the zip contents
    (`mbench.exe`, `mbench-launcher.exe`, `mbench-fetch.exe`, `Start Medusa Bench.cmd`, `bundle\`,
    `packs\` without `test` or `v02-exp-*`, `crates\mbench-runtime\profiles\`, `tools\run-test.ps1`, docs).
-2. Sign `SHA256SUMS` offline with minisign when the key exists (`SHA256SUMS.minisig`) and attach it;
-   until then `SECURITY.md`'s placeholder stays.
-3. Mark pre-release tags (`-rc.N`) as pre-release; click **Publish release**. Never publish from
-   automation; never reuse a tag; never delete assets.
+2. No signing key exists yet, so `SECURITY.md`'s placeholder stays. Shipping a signature file later
+   changes the two-file rule and is an owner decision.
+3. Click **Publish release**. Never publish from automation; never reuse a tag; never replace or
+   delete the files of a published release.
 
-After publish, write the static update manifest and hand it to the website repository:
+After publish, download the zip from the published release and build the static update manifest from
+that exact file, then hand it to the website repository:
 
 ```powershell
 tools\release\make-manifest.ps1 -ZipPath <zip> -Version <tag without v> -BuildTag <tag> `

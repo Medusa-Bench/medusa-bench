@@ -7,7 +7,9 @@ builds/tests use `--locked`). No git or path dependencies besides the workspace 
 are MIT, Apache-2.0, Unlicense or Unicode-3.0 (or a choice including one of them), all GPL-3-compatible
 (Apache-2.0 is compatible with GPL-3.0). No dependency crate does network access, and `mbench.exe` makes
 none. The separate helper binary `mbench-fetch.exe` (P5b, RB12) downloads only the pinned PresentMon
-asset through Windows WinHTTP: `winhttp.dll` is loaded at run time from System32 only
+asset and the update manifest and zip, and, only on the explicit `mbench-fetch upload` command after the
+person approves it in the browser, sends the chosen result files to `https://medusabench.com` (fixed
+host and paths, no redirects on POST), all through Windows WinHTTP: `winhttp.dll` is loaded at run time from System32 only
 (`LoadLibraryExW(LOAD_LIBRARY_SEARCH_SYSTEM32)` + `GetProcAddress`) and is not a static import of
 either binary.
 
@@ -77,7 +79,8 @@ The import-table test allows KnownDLLs (read from this PC's registry), ntdll, ke
   CWD and proves it is never loaded.
 
 `mbench-fetch.exe` (P5b) is a separate helper binary, not `mbench.exe`: it loads `winhttp.dll` (the
-Windows WinHTTP client, for the pinned PresentMon download only) at run time from System32 only and
+Windows WinHTTP client, for the pinned PresentMon download, the update check and download, and the
+approved result upload) at run time from System32 only and
 does not import it. Neither binary may ever import `winhttp.dll`, `wininet.dll` or `ws2_32.dll`; the
 import-table allowlist above applies to both.
 

@@ -58,15 +58,25 @@ pub struct Keeper {
     pid_of: fn(&GameTarget) -> Option<u32>,
     /// LF2-3: is the foreground owner (pid) above us (an administrator window)?
     above: fn(u32) -> bool,
+    /// Tell the taskbar the game's window is full screen (production:
+    /// [`crate::fullscreen::mark_game_fullscreen`]); `true` when accepted.
+    mark: fn(u32) -> bool,
     limit: focuskeep::RateLimit,
 }
 
 impl Keeper {
     pub fn production() -> Keeper {
-        Keeper::with(focuskeep::foreground_owner, focuskeep::bring_game_forward, focuskeep::send_escape).with_pid_of(|t| t.verified_pid()).with_above(focuskeep::owner_above_us)
+        Keeper::with(focuskeep::foreground_owner, focuskeep::bring_game_forward, focuskeep::send_escape)
+            .with_pid_of(|t| t.verified_pid())
+            .with_above(focuskeep::owner_above_us)
+            .with_mark(crate::fullscreen::mark_game_fullscreen)
     }
     pub fn with(fg: fn() -> Option<(u32, String)>, bring: fn(u32) -> bool, escape: fn()) -> Keeper {
-        Keeper { fg, bring, escape, pid_of: |_| None, above: |_| false, limit: focuskeep::RateLimit::new(focuskeep::ACT_GAP) }
+        Keeper { fg, bring, escape, pid_of: |_| None, above: |_| false, mark: |_| false, limit: focuskeep::RateLimit::new(focuskeep::ACT_GAP) }
+    }
+    pub fn with_mark(mut self, mark: fn(u32) -> bool) -> Keeper {
+        self.mark = mark;
+        self
     }
     pub fn with_above(mut self, above: fn(u32) -> bool) -> Keeper {
         self.above = above;
@@ -102,7 +112,13 @@ pub struct DisplayWatch {
     pid_looked: Option<Instant>,
     /// LF2-3: polls on which a failed bring met an administrator window in front.
     elevated: u32,
+    /// The game window was marked full screen for the taskbar (after GO).
+    marked: bool,
+    mark_tries: u32,
 }
+
+/// At most this many full-screen mark attempts per run.
+const MARK_TRIES: u32 = 3;
 
 /// LF2-3: the `focus_thieves` key that counts polls blocked by an administrator window.
 pub const ELEVATED_KEY: &str = focuskeep::FOCUS_BLOCKED_ELEVATED;
@@ -159,6 +175,19 @@ impl DisplayWatch {
                 }
             }
             return;
+        }
+        // After GO, the first poll that finds the game in front marks its window
+        // full screen for the taskbar: a game that got the foreground while it
+        // was still loading as a normal window is otherwise never re-checked by
+        // the shell, and the taskbar stays over the borderless window.
+        if !self.marked && self.mark_tries < MARK_TRIES {
+            if let Some(pid) = self.pid.filter(|p| fg.as_ref().is_some_and(|(f, _)| f == p)) {
+                self.mark_tries += 1;
+                self.marked = (k.mark)(pid);
+                if self.marked {
+                    println!("focus: game window marked full screen for the taskbar");
+                }
+            }
         }
         let d = focuskeep::decide(self.pid, fg.as_ref().map(|(p, n)| (*p, n.as_str())), &mut k.limit, Instant::now());
         let (owner, act) = match d {
@@ -509,6 +538,74 @@ mod tests {
         w.update(b"0 GO\n", &target(), scripted);
         assert_eq!(w.rescues, 2);
         assert_eq!(w.record.focus_thieves.get("console"), Some(&1));
+    }
+
+    /// Live A/B 2026-12-18: the game took the foreground during its load (the
+    /// launch grab ended after 4 tries, not at GO) and the taskbar stayed drawn
+    /// over the borderless window for the whole run. After GO the keeper marks
+    /// the game's window full screen for the taskbar once, on the first poll
+    /// that finds the game in front: never before GO, never for another
+    /// window, retried (bounded) only when the shell refused.
+    #[test]
+    fn after_go_the_game_window_is_marked_full_screen_once() {
+        static MARKS: AtomicU32 = AtomicU32::new(0);
+        static REFUSED: AtomicU32 = AtomicU32::new(0);
+        thread_local! {
+            static GAME_FG: Cell<bool> = const { Cell::new(true) };
+        }
+        fn fg() -> Option<(u32, String)> {
+            Some(if GAME_FG.with(|g| g.get()) { (7, "larp.exe".into()) } else { (99, "chrome.exe".into()) })
+        }
+        fn bring_ok(_: u32) -> bool {
+            true
+        }
+        fn mark(pid: u32) -> bool {
+            assert_eq!(pid, 7, "only the game's window");
+            MARKS.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+        fn refuse(_: u32) -> bool {
+            REFUSED.fetch_add(1, Ordering::SeqCst);
+            false
+        }
+        fn nokey() {}
+        // The game is in front already during the load (the new run's case).
+        GAME_FG.with(|g| g.set(true));
+        let mut w = DisplayWatch::new().with_keeper(Keeper::with(fg, bring_ok, nokey).with_pid_of(|_| Some(7)).with_mark(mark));
+        for _ in 0..3 {
+            w.update(b"", &target(), scripted);
+        }
+        assert!(w.launched && w.launch_tries == 0, "foreground during the load: no grab needed");
+        assert_eq!(MARKS.load(Ordering::SeqCst), 0, "never before GO");
+        // GO while another app holds the foreground: not yet.
+        GAME_FG.with(|g| g.set(false));
+        w.update(b"0 GO
+", &target(), scripted);
+        assert_eq!(MARKS.load(Ordering::SeqCst), 0, "not while another window is in front");
+        GAME_FG.with(|g| g.set(true));
+        for _ in 0..5 {
+            w.update(b"0 GO
+", &target(), scripted);
+        }
+        assert_eq!(MARKS.load(Ordering::SeqCst), 1, "marked once, on the first poll with the game in front");
+        assert!(w.marked);
+        // The shell refuses: bounded retries, then it stops asking.
+        let mut w = DisplayWatch::new().with_keeper(Keeper::with(fg, bring_ok, nokey).with_pid_of(|_| Some(7)).with_mark(refuse));
+        for _ in 0..10 {
+            w.update(b"0 GO
+", &target(), scripted);
+        }
+        assert_eq!(REFUSED.load(Ordering::SeqCst), MARK_TRIES);
+        // A keeper without the seam (tests, attach) never marks.
+        assert!(!(Keeper::with(fg, bring_ok, nokey).mark)(7));
+    }
+
+    /// The production mark on a pid with no window (this test process has
+    /// none) is refused without touching the shell, and pid 0 never asks.
+    #[test]
+    fn the_production_mark_needs_the_game_window() {
+        assert!(!crate::fullscreen::mark_game_fullscreen(0));
+        assert!(!crate::fullscreen::mark_game_fullscreen(std::process::id()));
     }
 
     thread_local! {

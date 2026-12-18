@@ -222,6 +222,8 @@ pub struct Report {
     pub expected_scenes: u32,
     /// Scenes with no valid measurement (0-based positions).
     pub missing_scenes: Vec<u32>,
+    /// Missing scenes that were measured and then left out by a check, with the plain reason.
+    pub left_out: Vec<(u32, String)>,
     /// Save completion bucket (`<30`, `30-70`, `70-100`).
     pub save_bucket: Option<String>,
     /// Progress overlay state: `Some(true)` shown, `Some(false)` not shown, `None` unrecorded/mixed.
@@ -502,6 +504,35 @@ fn median(mut v: Vec<f64>) -> Option<f64> {
 }
 
 /// Plain warnings, deduplicated, in the order found.
+/// Missing scenes (0-based) that a check left out after they were measured, with the plain reason.
+fn left_out(c: &Card) -> Vec<(u32, String)> {
+    let mut out: Vec<(u32, String)> = Vec::new();
+    for e in c.launches.iter().flat_map(|l| l.excluded.iter()) {
+        let Some((head, codes)) = e.split_once(": ") else { continue };
+        let Some(n) = head.strip_prefix("scene ").and_then(|n| n.parse::<u32>().ok()) else { continue };
+        if !c.missing_scenes.contains(&n) || out.iter().any(|(m, _)| *m == n) {
+            continue;
+        }
+        let why: Vec<String> = codes.split(", ").filter(|c| !c.is_empty()).map(plain_code).collect();
+        out.push((n, why.join("; ")));
+    }
+    out
+}
+
+/// Plain words for missing scenes: "left out" with the reason when a check dropped a measured
+/// scene, "not reached" when the run never measured it.
+pub fn missing_text(missing: &[u32], left_out: &[(u32, String)]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let not_reached: Vec<String> = missing.iter().filter(|m| !left_out.iter().any(|(n, _)| n == *m)).map(|m| (m + 1).to_string()).collect();
+    for (n, why) in left_out {
+        parts.push(if why.is_empty() { format!("scene {} left out by a check", n + 1) } else { format!("scene {} left out ({why})", n + 1) });
+    }
+    if !not_reached.is_empty() {
+        parts.push(format!("scene {} not reached", not_reached.join(", ")));
+    }
+    if parts.is_empty() { "some scenes are missing".to_string() } else { parts.join("; ") }
+}
+
 fn warnings(c: &Card, pack_id: &str, have_pm: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut add = |s: String| {
@@ -533,8 +564,7 @@ fn warnings(c: &Card, pack_id: &str, have_pm: bool) -> Vec<String> {
         }
     }
     if c.partial {
-        let m: Vec<String> = c.missing_scenes.iter().map(|s| (s + 1).to_string()).collect();
-        add(format!("Partial result: no valid measurement for scene {}", m.join(", ")));
+        add(format!("Partial result: {}", missing_text(&c.missing_scenes, &left_out(c))));
     }
     if let (None, Some(r)) = (c.score, c.no_score_reason) {
         add(format!("No score: {}", plain_code(r)));
@@ -1069,6 +1099,7 @@ fn from_card_with(c: &Card, pm: &[PmWindow], gpu_source: GpuSource) -> Report {
         backend: c.builds.iter().find_map(|b| b.backend.clone()),
         expected_scenes: c.expected_scenes,
         missing_scenes: c.missing_scenes.clone(),
+        left_out: left_out(c),
         save_bucket: c.save_bucket.first().cloned(),
         overlay,
         game_crashed: c.game_crashed.clone(),
@@ -1157,6 +1188,7 @@ impl Report {
             backend: None,
             expected_scenes: 0,
             missing_scenes: vec![],
+            left_out: vec![],
             save_bucket: None,
             overlay: None,
             game_crashed: vec![],
@@ -1489,7 +1521,7 @@ mod tests {
         assert_eq!(r.fp.game_build.as_deref(), Some("b3407"));
         assert!(r.warnings.contains(&"Scene 2 (vista spin): weather not verified".to_string()), "{:?}", r.warnings);
         assert!(r.warnings.iter().any(|w| w.starts_with("Run: the scripted run was refused")));
-        assert!(r.warnings.iter().any(|w| w.contains("no valid measurement for scene 3")));
+        assert!(r.warnings.iter().any(|w| w.contains("Partial result: scene 3 ")));
         assert!(!r.warnings.iter().any(|w| w.contains("No frame-time")), "pm present");
         assert!(from_card(&card(), &[]).warnings.iter().any(|w| w.contains("No frame-time")));
     }

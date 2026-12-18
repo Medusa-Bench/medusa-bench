@@ -23,12 +23,17 @@
 //!
 //! stdout / stderr are read on two threads into 64 KiB capped buffers. They
 //! are private: callers only match fixed substrings and never print them.
+//! In stdout mode ([`spawn_streaming`]) the stdout thread also hands every
+//! chunk to a [`Sink`], which writes `capture.csv` (see `crate::stream`); the
+//! wait gives it the same grace as the readers, and an unfinished writer is
+//! reported as such ([`SinkOut::finished`] false) and told to stop writing.
 //! A console control handler (CTRL_C / CTRL_BREAK / CTRL_CLOSE) terminates the
 //! job and stops this run's own ETW session, then lets the default handler run.
 
 use crate::cmd::{self, CmdErr};
 use crate::etw::{self, SessionName};
 use crate::locate::VerifiedExe;
+use crate::stream::{Sink, SinkOut};
 use std::ffi::{c_void, OsStr, OsString};
 use std::fs::File;
 use std::io::Read;
@@ -36,9 +41,9 @@ use std::mem::size_of;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::{Mutex, Once};
+use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 use windows::core::{BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{SetHandleInformation, ERROR_ELEVATION_REQUIRED, ERROR_INVALID_PARAMETER, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0};
@@ -187,6 +192,8 @@ pub struct Outcome {
     pub stderr: Captured,
     /// A reader did not reach EOF within its grace period (a pipe end leaked).
     pub reader_timeout: bool,
+    /// Stdout mode only: what the `capture.csv` writer did (`None` in file mode).
+    pub sink: Option<SinkOut>,
 }
 
 impl Outcome {
@@ -253,8 +260,10 @@ pub struct Child {
     process: OwnedHandle,
     job: OwnedHandle,
     pid: u32,
-    out_rx: mpsc::Receiver<Captured>,
-    err_rx: mpsc::Receiver<Captured>,
+    out_rx: mpsc::Receiver<(Captured, Option<SinkOut>)>,
+    err_rx: mpsc::Receiver<(Captured, Option<SinkOut>)>,
+    /// Stdout mode: the writer's stop flag, set when the wait gives up on it.
+    abandon: Option<Arc<AtomicBool>>,
 }
 
 impl Child {
@@ -288,16 +297,9 @@ impl Child {
         let mut code = 0u32;
         // SAFETY: valid process handle, local out parameter.
         let got = unsafe { GetExitCodeProcess(h, &mut code) }.is_ok();
-        let mut reader_timeout = false;
-        let mut recv = |rx: &mpsc::Receiver<Captured>| {
-            rx.recv_timeout(READER_GRACE).unwrap_or_else(|_| {
-                reader_timeout = true;
-                Captured::default()
-            })
-        };
-        let stdout = recv(&self.out_rx);
-        let stderr = recv(&self.err_rx);
-        Outcome { exit_code: if timed_out || !got { None } else { Some(code) }, stdout, stderr, reader_timeout }
+        let (outcome, sink) = collect(&self.out_rx, &self.err_rx, self.abandon.as_deref(), READER_GRACE);
+        let (stdout, stderr, reader_timeout) = outcome;
+        Outcome { exit_code: if timed_out || !got { None } else { Some(code) }, stdout, stderr, reader_timeout, sink }
     }
 }
 
@@ -349,22 +351,56 @@ fn pipe() -> Result<(OwnedHandle, OwnedHandle), SpawnErr> {
     Ok((owned(r), owned(w)))
 }
 
-fn reader(read_end: OwnedHandle) -> mpsc::Receiver<Captured> {
+type ReaderRx = mpsc::Receiver<(Captured, Option<SinkOut>)>;
+
+/// The readers' results: each gets `grace`; one that does not report in time
+/// sets `reader_timeout`. Stdout mode: a writer that does not report is told
+/// to stop writing (`abandon`) and reported as not finished.
+fn collect(out_rx: &ReaderRx, err_rx: &ReaderRx, abandon: Option<&AtomicBool>, grace: Duration) -> ((Captured, Captured, bool), Option<SinkOut>) {
+    let mut reader_timeout = false;
+    let mut recv = |rx: &ReaderRx| {
+        rx.recv_timeout(grace).ok().unwrap_or_else(|| {
+            reader_timeout = true;
+            (Captured::default(), None)
+        })
+    };
+    let (stdout, sink) = recv(out_rx);
+    let (stderr, _) = recv(err_rx);
+    let sink = match (abandon, sink) {
+        (None, _) => None,
+        (Some(_), Some(s)) => Some(s),
+        (Some(a), None) => {
+            a.store(true, Ordering::SeqCst);
+            Some(SinkOut { finished: false, ..SinkOut::default() })
+        }
+    };
+    ((stdout, stderr, reader_timeout), sink)
+}
+
+/// Read `src` to its end into a capped [`Captured`]; with a sink, every
+/// chunk also goes to it (stdout mode).
+fn read_all(mut src: impl Read, mut sink: Option<Sink>) -> (Captured, Option<SinkOut>) {
+    let mut c = Captured::default();
+    let mut buf = vec![0u8; 64 * 1024];
+    while let Ok(n) = src.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        let room = CAPTURE_CAP.saturating_sub(c.bytes.len());
+        let take = n.min(room);
+        c.bytes.extend_from_slice(&buf[..take]);
+        c.excess += (n - take) as u64;
+        if let Some(s) = sink.as_mut() {
+            s.feed(&buf[..n]);
+        }
+    }
+    (c, sink.map(Sink::finish))
+}
+
+fn reader(read_end: OwnedHandle, sink: Option<Sink>) -> ReaderRx {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut f = File::from(read_end);
-        let mut c = Captured::default();
-        let mut buf = [0u8; 4096];
-        while let Ok(n) = f.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            let room = CAPTURE_CAP.saturating_sub(c.bytes.len());
-            let take = n.min(room);
-            c.bytes.extend_from_slice(&buf[..take]);
-            c.excess += (n - take) as u64;
-        }
-        let _ = tx.send(c);
+        let _ = tx.send(read_all(File::from(read_end), sink));
     });
     rx
 }
@@ -436,6 +472,17 @@ impl Drop for AttrList {
 /// folder is `staging`. `session` is this run's own ETW session name (the
 /// ctrl handler stops it). Returns a resumed child in its job.
 pub fn spawn(exe: &VerifiedExe, args: &[OsString], staging: &Path, session: Option<&SessionName>) -> Result<Child, SpawnErr> {
+    spawn_inner(exe, args, staging, session, None)
+}
+
+/// [`spawn`] in stdout mode (`args` from [`cmd::build_stdout`]): the stdout
+/// reader thread is the `capture.csv` writer `sink`. Everything else (handle
+/// list, mitigations, environment, job, image check) is the same.
+pub fn spawn_streaming(exe: &VerifiedExe, args: &[OsString], staging: &Path, session: Option<&SessionName>, sink: Sink) -> Result<Child, SpawnErr> {
+    spawn_inner(exe, args, staging, session, Some(sink))
+}
+
+fn spawn_inner(exe: &VerifiedExe, args: &[OsString], staging: &Path, session: Option<&SessionName>, sink: Option<Sink>) -> Result<Child, SpawnErr> {
     let app = exe.final_path();
     let cmdline = cmd::command_line(app, args).map_err(SpawnErr::Cmd)?;
     if !cmd::ascii_ok(staging.as_os_str()) {
@@ -522,15 +569,16 @@ pub fn spawn(exe: &VerifiedExe, args: &[OsString], staging: &Path, session: Opti
         }
     }
     let ctrl = CtrlGuard::register(&job, session.cloned());
-    let out_rx = reader(out_r);
-    let err_rx = reader(err_r);
+    let abandon = sink.as_ref().map(Sink::abandon_flag);
+    let out_rx = reader(out_r, sink);
+    let err_rx = reader(err_r, None);
     // SAFETY: valid thread handle of the suspended child.
     if unsafe { ResumeThread(HANDLE(thread.as_raw_handle())) } == u32::MAX {
         kill(&process);
         return Err(SpawnErr::Failed(0));
     }
     drop(thread);
-    Ok(Child { _ctrl: ctrl, process, job, pid: pi.dwProcessId, out_rx, err_rx })
+    Ok(Child { _ctrl: ctrl, process, job, pid: pi.dwProcessId, out_rx, err_rx, abandon })
 }
 
 #[cfg(test)]
@@ -551,6 +599,86 @@ mod tests {
 
     fn json(o: &Outcome) -> serde_json::Value {
         serde_json::from_slice(o.stdout.bytes()).unwrap_or_else(|e| panic!("probe output not JSON ({e}): {:?}", String::from_utf8_lossy(o.stdout.bytes())))
+    }
+
+    /// Stdout mode: a writer thread that does not finish within the grace is
+    /// told to stop writing and reported as not finished, which refuses the
+    /// capture; one that finishes reports its result; file mode has no sink.
+    #[test]
+    fn an_unfinished_writer_is_abandoned_and_refuses() {
+        let t = mbench_testkit::temp();
+        // A writer stuck in its source (the pipe never ends within the grace).
+        let sink = Sink::new(t.path().to_path_buf(), 1 << 20, None);
+        let abandon = sink.abandon_flag();
+        let (out_tx, out_rx) = mpsc::channel();
+        let (err_tx, err_rx) = mpsc::channel();
+        err_tx.send((Captured::default(), None)).unwrap();
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let stuck = std::thread::spawn(move || {
+            let src = std::io::Cursor::new(b"h\r\n".to_vec()).chain(Blocking(go_rx));
+            let _ = out_tx.send(read_all(src, Some(sink)));
+        });
+        let start = Instant::now();
+        let ((_, _, reader_timeout), s) = collect(&out_rx, &err_rx, Some(&abandon), Duration::from_millis(300));
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(reader_timeout);
+        let s = s.expect("stdout mode reports a sink");
+        assert!(!s.finished);
+        assert_eq!(s.refusal().map(|r| r.0), Some(crate::stream::WRITE_FAILED));
+        assert!(abandon.load(Ordering::SeqCst), "the writer was told to stop");
+        // Released afterwards, it writes nothing more: no capture file appears.
+        drop(go_tx);
+        stuck.join().unwrap();
+        assert!(!t.path().join(cmd::CSV_NAME).exists());
+        // A writer that finishes reports what it wrote.
+        let sink = Sink::new(t.path().to_path_buf(), 1 << 20, None);
+        let abandon = sink.abandon_flag();
+        let (out_tx, out_rx) = mpsc::channel();
+        let (err_tx, err_rx) = mpsc::channel();
+        out_tx.send(read_all(&b"h\r\nx\r\n"[..], Some(sink))).unwrap();
+        err_tx.send((Captured::default(), None)).unwrap();
+        let ((stdout, _, reader_timeout), s) = collect(&out_rx, &err_rx, Some(&abandon), Duration::from_millis(300));
+        assert!(!reader_timeout && stdout.len() == 6);
+        assert_eq!(s.map(|s| (s.finished, s.bytes_written, s.refusal())), Some((true, 6, None)));
+        assert_eq!(std::fs::read(t.path().join(cmd::CSV_NAME)).unwrap(), b"h\r\nx\r\n");
+        // File mode: no sink at all.
+        let (out_tx, out_rx) = mpsc::channel();
+        let (err_tx, err_rx) = mpsc::channel();
+        out_tx.send((Captured::default(), None)).unwrap();
+        err_tx.send((Captured::default(), None)).unwrap();
+        assert_eq!(collect(&out_rx, &err_rx, None, Duration::from_millis(300)).1, None);
+    }
+
+    /// Stdout mode with a real child process (the spawn probe standing in for
+    /// the recorder; same handle list, job, mitigations and image check): its
+    /// stdout reaches `capture.csv` through the writer byte for byte, the
+    /// writer reports finished, and the stderr reader is unaffected.
+    #[test]
+    fn stdout_mode_writes_a_real_childs_stdout_to_the_capture_file() {
+        let (t, exe) = probe_exe(None);
+        let staging = mbench_testkit::mkdir(t.path(), "st");
+        let tap = Arc::new(crate::live::LiveQueue::new());
+        let sink = Sink::new(staging.clone(), crate::csv::MAX_FILE_BYTES, Some(tap.clone()));
+        let o = spawn_streaming(&exe, &[], &staging, None, sink).expect("spawn probe").wait(Duration::from_secs(30), &mut || {});
+        assert_eq!(o.exit_code, Some(0));
+        assert!(!o.reader_timeout);
+        let s = o.sink.expect("stdout mode reports the writer");
+        let file = std::fs::read(staging.join(cmd::CSV_NAME)).expect("capture.csv written by the writer");
+        assert!(!file.is_empty() && file.len() < CAPTURE_CAP);
+        assert_eq!(file, o.stdout.bytes(), "the file holds exactly the child's stdout");
+        assert_eq!((s.finished, s.bytes_in, s.bytes_written, s.refusal()), (true, file.len() as u64, file.len() as u64, None));
+        let copy: Vec<u8> = tap.drain().into_iter().flat_map(|i| if let crate::live::LiveItem::Bytes(b) = i { b } else { Vec::new() }).collect();
+        assert_eq!(copy, file, "the overlay got the same bytes");
+        let _: serde_json::Value = serde_json::from_slice(&file).expect("the probe's report, intact");
+    }
+
+    /// A source that blocks until its sender is dropped, then ends.
+    struct Blocking(mpsc::Receiver<()>);
+    impl Read for Blocking {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            let _ = self.0.recv();
+            Ok(0)
+        }
     }
 
     #[test]

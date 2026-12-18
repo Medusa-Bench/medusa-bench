@@ -18,7 +18,13 @@
 //! 5. SEC5-11: immediately before the spawn, `WaitForSingleObject(target, 0)`
 //!    signalled → `PM_PID_EXITED` (exit 2), nothing started;
 //! 6. spawn and wait (`seconds + 15` s), result mapping as the self-test
-//!    (§4.4); on overrun our own session is stopped;
+//!    (§4.4); on overrun our own session is stopped. Stdout mode
+//!    ([`cmd::stdout_mode`]: the pinned recorder and a printable-ASCII target
+//!    name, else file mode as before): the recorder writes its CSV to stdout
+//!    and mbench writes `<staging>\capture.csv` from it (`crate::stream`),
+//!    copying it to the overlay's queue (`live::current_tap`); a writer that
+//!    failed, did not finish, or passed the size cap refuses the capture
+//!    (`PM_CSV_WRITE_FAILED` exit 7, `PM_CSV_TOO_LARGE` exit 5);
 //! 7. on `OK`: `seal_check` (`PM_STAGING_UNEXPECTED`, exit 3); no
 //!    `capture.csv` (2.6.1 writes none for a process without frames) →
 //!    `PM_CAPTURE_TOO_SHORT` (R5-3, S5-13b, exit 5); else the §5 ingest with
@@ -438,6 +444,8 @@ pub(crate) mod hooks {
         pub static LAUNCH_ID_AFTER_STEP1: RefCell<Option<SafeToken>> = const { RefCell::new(None) };
         /// FIX4: wait ticks that saw the cancel flag set (the session is stopped on each while it runs).
         pub static CANCEL_STOPS: Cell<u32> = const { Cell::new(0) };
+        /// Overrides the output mode choice (`Some(true)` = stdout mode with a fake recorder).
+        pub static FORCE_STDOUT: Cell<Option<bool>> = const { Cell::new(None) };
     }
 }
 
@@ -549,8 +557,10 @@ fn shared(input: Input, image: Option<ImageRule<'_>>, persist: bool, nonce: &mut
     let Some(target) = Target::open(input.pid) else {
         return done(refusal(perm, "PM_PID_NOT_FOUND", "no running process with that id could be opened"));
     };
+    // One read of the held handle's image: the image rule and the output mode.
+    let target_image = target.image();
     if let Some(rule) = &image {
-        if !target.image().is_some_and(|img| image_allowed(&img, rule)) {
+        if !target_image.clone().is_some_and(|img| image_allowed(&img, rule)) {
             return done(refusal(perm, "PM_TARGET_IMAGE_REFUSED", IMAGE_REFUSED_MESSAGE));
         }
     }
@@ -583,7 +593,14 @@ fn shared(input: Input, image: Option<ImageRule<'_>>, persist: bool, nonce: &mut
         Ok(s) => s,
         Err(e) => return discard(done(report(perm, e.code(), 7, "no free mbench ETW session name could be drawn".into())), prep),
     };
-    let args = match cmd::build(&Req { mode: Mode::Capture { pid: input.pid, seconds: input.seconds }, own_pid: input.own_pid, csv: &prep.csv, session: &session }) {
+    #[allow(unused_mut)]
+    let mut stdout_mode = cmd::stdout_mode(&exe.sha256_hex(), target_image.as_deref());
+    #[cfg(test)]
+    if let Some(f) = hooks::FORCE_STDOUT.with(|c| c.get()) {
+        stdout_mode = f;
+    }
+    let req = Req { mode: Mode::Capture { pid: input.pid, seconds: input.seconds }, own_pid: input.own_pid, csv: &prep.csv, session: &session };
+    let args = match if stdout_mode { cmd::build_stdout(&req) } else { cmd::build(&req) } {
         Ok(a) => a,
         Err(e) => return discard(done(report(perm, e.code(), e.exit(), e.message())), prep),
     };
@@ -597,7 +614,7 @@ fn shared(input: Input, image: Option<ImageRule<'_>>, persist: bool, nonce: &mut
     let budget = Duration::from_secs(u64::from(input.seconds)) + input.slack;
     let start_unix_ms = unix_ms();
     let cancel = input.cancel;
-    let res = runner.run(&exe, &args, &staging_dir, &session, budget, &mut || {
+    let mut tick = || {
         let running = etw::query(&session) == SessionState::Running;
         if !seen && running {
             seen = true;
@@ -611,7 +628,13 @@ fn shared(input: Input, image: Option<ImageRule<'_>>, persist: bool, nonce: &mut
             #[cfg(test)]
             hooks::CANCEL_STOPS.with(|n| n.set(n.get() + 1));
         }
-    });
+    };
+    let res = if stdout_mode {
+        let sink = crate::stream::Sink::new(staging_dir.clone(), crate::csv::MAX_FILE_BYTES, crate::live::current_tap());
+        runner.run_streaming(&exe, &args, &staging_dir, &session, budget, &mut tick, sink)
+    } else {
+        runner.run(&exe, &args, &staging_dir, &session, budget, &mut tick)
+    };
     let mut r = match res {
         Err(e) => report(perm, e.code(), e.exit(), e.message()),
         Ok(o) => {
@@ -620,6 +643,16 @@ fn shared(input: Input, image: Option<ImageRule<'_>>, persist: bool, nonce: &mut
             if o.timed_out() {
                 // §4.4: our own session only (absent before PresentMon started).
                 etw::stop(&session);
+            }
+            // Stdout mode: the file is only as good as its writer. A stand-in
+            // runner without a sink report is refused too.
+            if stdout_mode && r.state == "OK" {
+                let sink = o.sink.unwrap_or(crate::stream::SinkOut { write_failed: true, finished: true, ..Default::default() });
+                if let Some((state, exit, message)) = sink.refusal() {
+                    r.state = state;
+                    r.exit = exit;
+                    r.message = message;
+                }
             }
             r
         }
@@ -731,7 +764,7 @@ mod tests {
     struct NoCsv;
     impl Runner for NoCsv {
         fn run(&mut self, _: &VerifiedExe, _: &[OsString], _: &Path, _: &SessionName, _: Duration, _: &mut dyn FnMut()) -> Result<Outcome, SpawnErr> {
-            Ok(Outcome { exit_code: Some(0), stdout: Captured::default(), stderr: Captured::default(), reader_timeout: false })
+            Ok(Outcome { exit_code: Some(0), stdout: Captured::default(), stderr: Captured::default(), reader_timeout: false, sink: None })
         }
     }
 
@@ -894,10 +927,10 @@ mod tests {
                 }
                 if hooks::CANCEL_STOPS.with(|n| n.get()) > 0 {
                     tk::put(staging, CSV_NAME, &self.csv);
-                    return Ok(Outcome { exit_code: Some(0), stdout: Captured::default(), stderr: Captured::default(), reader_timeout: false });
+                    return Ok(Outcome { exit_code: Some(0), stdout: Captured::default(), stderr: Captured::default(), reader_timeout: false, sink: None });
                 }
             }
-            Ok(Outcome { exit_code: None, stdout: Captured::default(), stderr: Captured::default(), reader_timeout: false })
+            Ok(Outcome { exit_code: None, stdout: Captured::default(), stderr: Captured::default(), reader_timeout: false, sink: None })
         }
     }
 
@@ -930,6 +963,116 @@ mod tests {
         let c = run(i, &mut OsNonce, &mut r);
         assert_eq!(c.report.state, "PM_TIMEOUT", "{:?}", c.report);
         assert_eq!(hooks::CANCEL_STOPS.with(|n| n.get()), 0);
+    }
+
+    /// Stdout mode stand-in: records the arguments and whether the streaming
+    /// path was taken; feeds `csv` to the sink in small chunks (as the pipe
+    /// delivers it), optionally after planting a file where the sink writes,
+    /// or reports `forced` instead of the sink's own result.
+    struct Streamer {
+        csv: Vec<u8>,
+        plant: bool,
+        forced: Option<crate::stream::SinkOut>,
+        no_report: bool,
+        args: Vec<OsString>,
+        streamed: Option<bool>,
+    }
+    impl Streamer {
+        fn new(csv: Vec<u8>) -> Streamer {
+            Streamer { csv, plant: false, forced: None, no_report: false, args: Vec::new(), streamed: None }
+        }
+    }
+    impl Runner for Streamer {
+        fn run(&mut self, _: &VerifiedExe, args: &[OsString], staging: &Path, _: &SessionName, _: Duration, _: &mut dyn FnMut()) -> Result<Outcome, SpawnErr> {
+            self.args = args.to_vec();
+            self.streamed = Some(false);
+            tk::put(staging, CSV_NAME, &self.csv);
+            Ok(Outcome { exit_code: Some(0), stdout: Captured::default(), stderr: Captured::default(), reader_timeout: false, sink: None })
+        }
+        fn run_streaming(&mut self, _: &VerifiedExe, args: &[OsString], staging: &Path, _: &SessionName, _: Duration, poll: &mut dyn FnMut(), mut sink: crate::stream::Sink) -> Result<Outcome, SpawnErr> {
+            self.args = args.to_vec();
+            self.streamed = Some(true);
+            if self.plant {
+                tk::put(staging, CSV_NAME, b"planted");
+            }
+            for c in self.csv.chunks(333) {
+                sink.feed(c);
+                poll();
+            }
+            let out = sink.finish();
+            let sink = if self.no_report { None } else { Some(self.forced.unwrap_or(out)) };
+            Ok(Outcome { exit_code: Some(0), stdout: Captured::default(), stderr: Captured::default(), reader_timeout: false, sink })
+        }
+    }
+
+    fn without_bom(b: Vec<u8>) -> Vec<u8> {
+        b.strip_prefix(b"\xEF\xBB\xBF").map(<[u8]>::to_vec).unwrap_or(b)
+    }
+
+    /// Stdout mode end to end through the capture body (stand-in recorder):
+    /// `cmd::OUTPUT_STDOUT` instead of `--output_file <csv>`, mbench writes the
+    /// file, the ingest accepts it (no BOM, as 2.6.1 writes stdout) with the
+    /// same frame count as the file-mode capture of the same rows, and
+    /// `--keep-csv` keeps exactly the bytes the recorder printed.
+    #[test]
+    fn stdout_mode_capture_is_written_by_mbench_and_ingested() {
+        let s = Sleeper::start(60);
+        let body = without_bom(valid_csv(s.pid()));
+        // File mode (the fake's hash is not the pin): the file-writing path.
+        let e = Env::new();
+        let mut r = Streamer::new(valid_csv(s.pid()));
+        let c = run(e.input(e.fake(FakePmMode::Normal, None), s.pid(), None), &mut OsNonce, &mut r);
+        assert_eq!((c.report.state, r.streamed), ("OK", Some(false)), "{:?}", c.report);
+        assert!(r.args.iter().any(|a| a == "--output_file") && !r.args.iter().any(|a| a == cmd::OUTPUT_STDOUT));
+        let file_mode = c.summary.clone().expect("summary");
+        // Stdout mode, forced (only the pinned exe gets it for real).
+        let e = Env::new();
+        let mut r = Streamer::new(body.clone());
+        hooks::FORCE_STDOUT.with(|f| f.set(Some(true)));
+        let c = run(e.input(e.fake(FakePmMode::Normal, None), s.pid(), None), &mut OsNonce, &mut r);
+        hooks::FORCE_STDOUT.with(|f| f.set(None));
+        assert_eq!((c.report.state, c.report.exit, r.streamed), ("OK", 0, Some(true)), "{:?}", c.report);
+        assert!(r.args.iter().any(|a| a == cmd::OUTPUT_STDOUT) && !r.args.iter().any(|a| a == "--output_file"));
+        assert!(!r.args.iter().any(|a| a.to_string_lossy().contains("capture.csv")), "no file path reaches the recorder");
+        assert_eq!(c.report.csv, CsvFinding::HeaderOk { rows: 721 });
+        let sum = c.summary.expect("summary");
+        assert_eq!(sum.validity, PmValidity::Valid);
+        assert_eq!((sum.n_rows, sum.n_application, sum.n_intel_xefg), (file_mode.n_rows, file_mode.n_application, file_mode.n_intel_xefg));
+        assert_eq!((sum.app_fps, sum.displayed_fps, sum.duration_ms), (file_mode.app_fps, file_mode.displayed_fps, file_mode.duration_ms));
+        assert_eq!(c.written, [SUMMARY_NAME, CAPTURE_JSON_NAME, CSV_NAME]);
+        assert_eq!(std::fs::read(e.pm_dir().join(CSV_NAME)).unwrap(), body, "the kept file is exactly the recorder's stdout");
+        assert_eq!(c.facts.pm_args.iter().filter(|a| a.as_str() == CSV_ARG_PLACEHOLDER).count(), 0);
+    }
+
+    /// Stdout mode: a failing writer (here: create-new refused because a file
+    /// is already there), a writer that did not finish, a stand-in without a
+    /// writer report, and a capture past the size cap are each refused and
+    /// keep nothing; the staging folder is removed.
+    #[test]
+    fn stdout_mode_refuses_failed_unfinished_or_oversized_writes() {
+        use crate::stream::{SinkOut, WRITE_FAILED};
+        let s = Sleeper::start(60);
+        let body = without_bom(valid_csv(s.pid()));
+        type Case = (&'static str, Box<dyn Fn(&mut Streamer)>, &'static str, u8);
+        let cases: [Case; 4] = [
+            ("planted file", Box::new(|r: &mut Streamer| r.plant = true), WRITE_FAILED, 7),
+            ("unfinished", Box::new(|r: &mut Streamer| r.forced = Some(SinkOut { finished: false, ..SinkOut::default() })), WRITE_FAILED, 7),
+            ("no report", Box::new(|r: &mut Streamer| r.no_report = true), WRITE_FAILED, 7),
+            ("too large", Box::new(|r: &mut Streamer| r.forced = Some(SinkOut { overflow: true, finished: true, ..SinkOut::default() })), "PM_CSV_TOO_LARGE", 5),
+        ];
+        for (what, set, code, exit) in cases {
+            let e = Env::new();
+            let mut r = Streamer::new(body.clone());
+            set(&mut r);
+            hooks::FORCE_STDOUT.with(|f| f.set(Some(true)));
+            let c = run(e.input(e.fake(FakePmMode::Normal, None), s.pid(), None), &mut OsNonce, &mut r);
+            hooks::FORCE_STDOUT.with(|f| f.set(None));
+            assert_eq!((c.report.state, c.report.exit, r.streamed), (code, exit, Some(true)), "{what}: {:?}", c.report);
+            assert!(c.report.message.ends_with("nothing was kept"), "{what}: {}", c.report.message);
+            assert!(c.summary.is_none() && c.written.is_empty() && !c.report.kept_csv, "{what}");
+            assert_eq!(c.report.staging_removed, Some(true), "{what}");
+            assert_eq!(names(&e.pm_dir()), Vec::<String>::new(), "{what}");
+        }
     }
 
     /// SEC5-1b: a valid capture without `--keep-csv` → exactly `summary.json`

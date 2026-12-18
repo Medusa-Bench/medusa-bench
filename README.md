@@ -6,6 +6,8 @@
 [![Latest release](https://img.shields.io/github/v/release/Medusa-Bench/medusa-bench?include_prereleases)](https://github.com/Medusa-Bench/medusa-bench/releases)
 [![License: GPL-3.0-or-later](https://img.shields.io/github/license/Medusa-Bench/medusa-bench)](LICENSE)
 
+Website: [medusabench.com](https://medusabench.com) | Releases: [GitHub](https://github.com/Medusa-Bench/medusa-bench/releases) | Community server: [fluxer.gg/kppkPHaG](https://fluxer.gg/kppkPHaG)
+
 **Status: preview release (0.1).** Validated on one machine and one game build so far. Expect rough edges.
 
 ## What it is
@@ -27,13 +29,13 @@ describes the public results API it serves.
 
 | File | What it is |
 |---|---|
-| `mbench-vX.Y.Z-windows-x64.zip` | The portable release (`-rcN` in the name for pre-releases). Unzip it anywhere and run `Start Medusa Bench.cmd` (or `mbench-launcher.exe`). It holds `mbench.exe`, `mbench-launcher.exe`, `mbench-fetch.exe`, the pinned `bundle\` with its `licenses\`, scene packs, runtime profiles, `tools\run-test.ps1` and the docs. |
+| `MedusaBench-X.Y.Z-windows.zip` | The portable release (`-rcN` after the version for test builds, which are pre-releases). Unzip it anywhere and run `Start Medusa Bench.cmd` (or `mbench-launcher.exe`). It holds `mbench.exe`, `mbench-launcher.exe`, `mbench-fetch.exe`, the pinned `bundle\` with its `licenses\`, scene packs, runtime profiles, `tools\run-test.ps1` and the docs. |
 | `SHA256SUMS` | The SHA-256 of the zip file. |
 
 Verify the download before running it:
 
 ```powershell
-Get-FileHash .\mbench-vX.Y.Z-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\MedusaBench-X.Y.Z-windows.zip -Algorithm SHA256
 # compare with the lower-case hex in SHA256SUMS
 ```
 
@@ -82,8 +84,9 @@ Screenshots show the Medusa Bench UI only. No game scenes.
   telemetry. The launcher asks `https://medusabench.com/downloads/latest.json` once at startup whether a
   newer build exists (set `MBENCH_NO_UPDATE_CHECK=1` to turn this off); you can also check from System ->
   This PC. It never replaces its own files: a downloaded update is saved as a zip only after its exact
-  size and SHA-256 match, for you to extract. Sharing is offline (a text code or a file) and you choose to
-  send it. The other download is the pinned PresentMon 2.6.1 helper when you install missing tools
+  size and SHA-256 match, for you to extract. A result is sent only when you choose Share and then
+  approve it in your browser (`mbench-fetch upload`, below); set `MBENCH_NO_UPLOAD=1` to turn that off.
+  Sharing as a text code or a file stays offline. The other download is the pinned PresentMon 2.6.1 helper when you install missing tools
   without a local bundle (or run `mbench-fetch` yourself).
 - It needs no administrator rights.
 - It never changes your graphics driver or Windows settings. It only asks Windows to keep the screen awake
@@ -194,6 +197,7 @@ game's own behaviour and Medusa Bench cannot turn it off.
 Run "Create bug bundle" in the launcher (or `mbench bugbundle <run folder>`) and open the zip first: check
 it holds no personal data, saves or game files before attaching it to an issue. Do not include story
 spoilers. Use the GitHub issue templates; for security problems read `SECURITY.md` and report privately.
+For questions and help, join the community server: [fluxer.gg/kppkPHaG](https://fluxer.gg/kppkPHaG).
 
 ## Building from source
 
@@ -259,17 +263,31 @@ mbench-fetch update download [--out <dir/file>]
 (`MBENCH_BUILD_TAG`, default `v0.1.0-rc1`). `update download` fetches the published release zip only
 from an allowlisted HTTPS host, verifies the manifest's exact size and SHA-256, and saves it to
 `%LOCALAPPDATA%\mbench\updates\medusa-bench-<build_tag>.zip` (or `--out`). It never runs, extracts or
-replaces any program file. Release builds set the tag, for example
+replaces any program file. The zip is accepted only from the GitHub release of this repository.
+
+Sharing a result online uses the same helper, and only on request:
+
+```powershell
+mbench-fetch upload --file <result.lbshare> [--file <result.lbshare> ...]   # 1 to 4 files
+```
+
+Each file must be a plain `.lbshare` in your runs folder (no links), at most 65,536 bytes, and must pass
+the share checker (valid, not partial) and the privacy self-test. The helper asks `medusabench.com` for
+an upload session that lists the SHA-256 of each file, prints `CODE <code> <seconds>`, and sends nothing
+until you approve that code at `https://medusabench.com/device?code=<code>`. Then it sends each file
+once and prints `RESULT <n> <new|existing> <link>`. Delete tokens are saved in
+`%LOCALAPPDATA%\mbench\upload-tokens\` (user and SYSTEM only) and never printed. `MBENCH_NO_UPLOAD=1`
+refuses every upload. The exact output is in `docs/SITE-API.md`. Release builds set the tag, for example
 `$env:MBENCH_BUILD_TAG = 'v0.1.0-rc2'` before `cargo build --release --locked`.
 
 To package a release and write the static manifest after the code is built:
 
 ```powershell
 tools\release\make-release.ps1 -Tag v0.2.0-rc1
-tools\release\make-manifest.ps1 -ZipPath dist\mbench-v0.2.0-rc1-windows-x64.zip -Version 0.2.0-rc1 -BuildTag v0.2.0-rc1
+tools\release\make-manifest.ps1 -ZipPath dist\MedusaBench-0.2.0-rc1-windows.zip -Version 0.2.0-rc1 -BuildTag v0.2.0-rc1
 ```
 
-`make-release.ps1` assembles the flat release layout into `mbench-<Tag>-windows-x64.zip` (Tag includes the `v`, e.g. `mbench-v0.1.0-windows-x64.zip`) and writes
+`make-release.ps1` assembles the flat release layout into `MedusaBench-<version>-windows.zip` (the tag without the `v`, e.g. `MedusaBench-0.1.0-windows.zip`) and writes
 `SHA256SUMS` beside it. `make-manifest.ps1` writes the update manifest `latest.json` (pass `-OutFile`;
 the default path matches the website repository layout) and a `SHA256SUMS` file beside the zip. The
 manifest URL rules allow only GitHub release assets of `Medusa-Bench/medusa-bench` for the same build
@@ -277,7 +295,8 @@ tag, or `https://medusabench.com/downloads/`. An unpublished manifest (`-Unpubli
 false` with `files.zip: null`) keeps the update check showing "up to date" and points at no missing
 asset until a release is published. The draft release workflow (`.github/workflows/release-draft.yml`)
 packages a pushed `v*` tag and creates a **draft** GitHub Release only; the owner reviews and publishes
-it.
+it. Run `make-manifest.ps1` for the website only after publishing, on the zip downloaded from that
+release. Naming and publishing rules: `docs/RELEASE-CHECKLIST.md`.
 
 The repeatable clean-profile setup check is `tools\clean-profile-e2e.ps1 -GameSource <package folder>`
 (it creates a temp profile and installs from the bundle), or `tools\clean-profile-e2e.ps1 -Synthetic`

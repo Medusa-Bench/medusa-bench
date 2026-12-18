@@ -55,7 +55,7 @@
    "native_table": "none",
    "director": "T0",
    "last_verified": "",
-   "note": "0.7.x: NVIDIA plus experimental Radeon; no live run yet (R27 vodka.md); PresentMon and log at best"
+   "note": "0.7.x: NVIDIA plus experimental Radeon (R27 vodka.md). 0.7.3: vodka.exe pinned (runtime-exe-pins.json), one valid test-copy run with PresentMon frame capture (2026-12-17). Other 0.7.x builds, 0.7.4 included: no live run yet; PresentMon and log at best"
   },
   {
    "profile": "vodka",

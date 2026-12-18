@@ -27,6 +27,7 @@ use crate::etw::{self, NonceSource, SessionName, SessionState};
 use crate::locate::{PmRefuse, VerifiedExe};
 use crate::perm::PermState;
 use crate::spawn::{self, Outcome, SpawnErr};
+use crate::stream::Sink;
 use mbench_detect::fsread;
 use mbench_detect::scan::HostEnv;
 use std::ffi::OsString;
@@ -50,6 +51,17 @@ pub const OK_SENTENCE: &str = "PresentMon 2.6.1 verified (Intel signature), trac
 pub trait Runner {
     fn run(&mut self, exe: &VerifiedExe, args: &[OsString], staging: &Path, session: &SessionName, budget: Duration, poll: &mut dyn FnMut()) -> Result<Outcome, SpawnErr>;
 
+    /// Stdout mode (`cmd::build_stdout` args): the child's stdout goes to
+    /// `sink`, which writes `capture.csv`. The default is for stand-ins that
+    /// write the file themselves: it ignores the sink and calls [`Runner::run`];
+    /// its `Outcome::sink` is then `None`, which `pm capture` refuses in
+    /// stdout mode.
+    #[allow(clippy::too_many_arguments)]
+    fn run_streaming(&mut self, exe: &VerifiedExe, args: &[OsString], staging: &Path, session: &SessionName, budget: Duration, poll: &mut dyn FnMut(), sink: Sink) -> Result<Outcome, SpawnErr> {
+        let _ = sink;
+        self.run(exe, args, staging, session, budget, poll)
+    }
+
     /// SEC5-11 test hook: `pm capture` calls it after the target process was
     /// opened and before its exited-check right before the spawn. Absent from
     /// release builds (no `testkit` feature in the normal tree, SEC5-12).
@@ -64,6 +76,10 @@ pub struct RealRunner;
 impl Runner for RealRunner {
     fn run(&mut self, exe: &VerifiedExe, args: &[OsString], staging: &Path, session: &SessionName, budget: Duration, poll: &mut dyn FnMut()) -> Result<Outcome, SpawnErr> {
         Ok(spawn::spawn(exe, args, staging, Some(session))?.wait(budget, poll))
+    }
+
+    fn run_streaming(&mut self, exe: &VerifiedExe, args: &[OsString], staging: &Path, session: &SessionName, budget: Duration, poll: &mut dyn FnMut(), sink: Sink) -> Result<Outcome, SpawnErr> {
+        Ok(spawn::spawn_streaming(exe, args, staging, Some(session), sink)?.wait(budget, poll))
     }
 }
 

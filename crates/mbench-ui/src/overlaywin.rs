@@ -34,7 +34,7 @@ use windows::Win32::Graphics::Gdi::SetWindowRgn;
 /// Layout in logical pixels (96 dpi); `px` scales it to the window's DPI (G6).
 pub const WIDTH: i32 = 580;
 /// A little taller strip: the logo, one readable line and a 6 px bar.
-pub const HEIGHT: i32 = 60;
+pub const HEIGHT: i32 = 60 + hud::NOTE_H;
 pub const LOGO_X: i32 = 12;
 pub const LOGO_Y: i32 = 9;
 pub const LOGO_SIZE: i32 = 42;
@@ -54,7 +54,7 @@ const LOGO_PX: i32 = 256;
 // Advanced panel (logical pixels at 96 dpi). The standard strip above stays
 // exactly as it was; these constants only apply when the advanced panel is on.
 pub const ADV_WIDTH: i32 = 640;
-pub const ADV_HEIGHT: i32 = 148;
+pub const ADV_HEIGHT: i32 = 148 + hud::NOTE_H;
 pub const ADV_PAD_X: i32 = 14;
 pub const ADV_COL_GAP: i32 = 12;
 pub const ADV_TEXT_X: i32 = 66;
@@ -368,9 +368,9 @@ mod tests {
 
     #[test]
     fn panel_size_and_placement_use_the_target_monitor_dpi() {
-        assert_eq!(panel_px(HudLevel::Strip, 96), (580, 60));
-        assert_eq!(panel_px(HudLevel::Strip, 144), (870, 90));
-        assert_eq!(panel_px(HudLevel::Strip, 192), (1160, 120));
+        assert_eq!(panel_px(HudLevel::Strip, 96), (580, 80));
+        assert_eq!(panel_px(HudLevel::Strip, 144), (870, 120));
+        assert_eq!(panel_px(HudLevel::Strip, 192), (1160, 160));
         assert_eq!(panel_px(HudLevel::Advanced, 96), (ADV_WIDTH, ADV_HEIGHT));
         assert_eq!(panel_px(HudLevel::Advanced, 192), (ADV_WIDTH * 2, ADV_HEIGHT * 2));
         // Same game window on a 96 dpi monitor and on a 192 dpi monitor: both
@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn advanced_layout_fits_all_dpi_scales_and_keeps_rows_apart() {
-        assert_eq!(panel_px(HudLevel::Strip, 96), (WIDTH, HEIGHT), "the standard strip size is unchanged");
+        assert_eq!(panel_px(HudLevel::Strip, 96), (WIDTH, HEIGHT), "the strip keeps its own size");
         assert_eq!(panel_px(HudLevel::Strip, 144), (px(WIDTH, 144), px(HEIGHT, 144)));
         assert_eq!(panel_px(HudLevel::Advanced, 96), (ADV_WIDTH, ADV_HEIGHT));
         // Header, sub line, bar, divider and the two tile rows stack without overlap.

@@ -13,6 +13,10 @@
 //! argument identical (the command-line quoting, the wide `argv`, and any narrow
 //! conversion PresentMon may make internally).
 //!
+//! [`build_stdout`] is the same vector with `--output_file <csv>` replaced by
+//! `--output_stdout` (live overlay numbers; chosen by [`stdout_mode`]); mbench
+//! then writes `<staging>\capture.csv` itself (`crate::stream`).
+//!
 //! [`prepare_out`] resolves the pm out dir, runs `acl::check_pm_out_dir` on it
 //! before any staging folder exists, then creates the protected staging folder
 //! and records `capture.csv` as the one file the child may write.
@@ -146,6 +150,38 @@ pub fn validate_capture(pid: u32, seconds: u32, own_pid: u32) -> Result<(), CmdE
         return Err(CmdErr::SecondsOutOfRange);
     }
     Ok(())
+}
+
+/// Live overlay numbers: the one output flag besides [`FLAGS`]. It replaces
+/// `--output_file <csv>`; it is emitted only by [`build_stdout`], and gate
+/// S5-14 allows it in this file only.
+pub const OUTPUT_STDOUT: &str = "--output_stdout";
+
+/// Whether a capture may run in stdout mode (mbench writes `capture.csv`
+/// itself from the recorder's stdout, so the overlay can read it live). Only
+/// when BOTH hold: the recorder is the pinned exe (`exe_sha256_hex` equals
+/// [`crate::pin::PM_SHA256`]; its stdout format was checked against file mode
+/// for this exact build), and the target's image file name is printable ASCII
+/// (2.6.1 writes the name to stdout in the ANSI code page, which the ingest
+/// refuses for anything else). Any other case: file mode, exactly as before.
+pub fn stdout_mode(exe_sha256_hex: &str, target_image: Option<&str>) -> bool {
+    let pinned = exe_sha256_hex == crate::pin::hex(&crate::pin::PM_SHA256);
+    let name = target_image.and_then(|p| p.rsplit(['\\', '/']).next()).filter(|n| !n.is_empty());
+    pinned && name.is_some_and(|n| n.bytes().all(|b| (0x20..=0x7E).contains(&b)))
+}
+
+/// [`build`] in stdout mode: the same validated vector (the CSV path is still
+/// checked: it is where mbench writes the file), with `--output_file <csv>`
+/// replaced by [`OUTPUT_STDOUT`]. Nothing else differs.
+pub fn build_stdout(req: &Req) -> Result<Vec<OsString>, CmdErr> {
+    let mut v = build(req)?;
+    match v.iter().position(|a| a == FLAGS[1]) {
+        Some(i) if i + 1 < v.len() && v[i + 1] == req.csv.as_os_str() => {
+            v.splice(i..i + 2, [OsString::from(OUTPUT_STDOUT)]);
+            Ok(v)
+        }
+        _ => Err(CmdErr::CsvPathRejected),
+    }
 }
 
 /// §4.2: the exact argument vector (without argv[0]).
@@ -432,6 +468,55 @@ mod tests {
                 "--terminate_on_proc_exit",
             ])
         );
+    }
+
+    /// Stdout mode: the file-mode vector with `--output_file <csv>` replaced by
+    /// `--output_stdout`; the same refusals apply (the CSV path is still checked).
+    #[test]
+    fn golden_capture_stdout() {
+        let csv = Path::new(r"C:\Users\x\AppData\Local\mbench\pm\.staging-abc\capture.csv");
+        let v = build_stdout(&Req { mode: Mode::Capture { pid: 1234, seconds: 30 }, own_pid: 4321, csv, session: &s() }).unwrap();
+        assert_eq!(
+            v,
+            os(&[
+                "--process_id",
+                "1234",
+                "--output_stdout",
+                "--session_name",
+                "mbench-4321-0badf00d",
+                "--no_console_stats",
+                "--qpc_time",
+                "--track_frame_type",
+                "--no_track_input",
+                "--write_display_time",
+                "--timed",
+                "30",
+                "--terminate_after_timed",
+                "--terminate_on_proc_exit",
+            ])
+        );
+        let r = |pid, csv: &str| build_stdout(&Req { mode: Mode::Capture { pid, seconds: 3 }, own_pid: 9, csv: Path::new(csv), session: &s() });
+        assert_eq!(r(9, r"C:\o\.staging-1\capture.csv"), Err(CmdErr::PidRefused));
+        assert_eq!(r(10, r"C:\o\.staging-1\other.csv"), Err(CmdErr::CsvPathRejected));
+        assert_eq!(r(10, "C:\\caf\u{e9}\\.staging-1\\capture.csv"), Err(CmdErr::PathNotAscii));
+    }
+
+    /// Stdout mode only for the pinned exe AND a printable-ASCII target name;
+    /// every other case is file mode.
+    #[test]
+    fn stdout_mode_needs_the_pin_and_an_ascii_name() {
+        let pin = crate::pin::hex(&crate::pin::PM_SHA256);
+        let other = "0".repeat(64);
+        assert!(stdout_mode(&pin, Some(r"C:\g\t\bin\larp.exe")));
+        assert!(stdout_mode(&pin, Some("C:\\Spiele\\caf\u{e9}\\vodka.exe")), "only the file name counts");
+        assert!(stdout_mode(&pin, Some(r"C:\g\My Game (x64).exe")));
+        assert!(!stdout_mode(&other, Some(r"C:\g\t\bin\larp.exe")), "not the pinned recorder");
+        assert!(!stdout_mode(&pin.to_uppercase(), Some(r"C:\g\larp.exe")), "the hash compares exactly");
+        assert!(!stdout_mode(&pin, Some("C:\\g\\caf\u{e9}.exe")), "non-ASCII name");
+        assert!(!stdout_mode(&pin, Some("C:\\g\\\u{30b2}\u{30fc}\u{30e0}.exe")), "non-ASCII name");
+        assert!(!stdout_mode(&pin, Some("C:\\g\\a\tb.exe")), "control character");
+        assert!(!stdout_mode(&pin, None), "image unknown");
+        assert!(!stdout_mode(&pin, Some(r"C:\g\")), "no file name");
     }
 
     #[test]

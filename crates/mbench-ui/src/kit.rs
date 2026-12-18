@@ -458,7 +458,16 @@ impl<'a> Ui<'a> {
             return (0.0, 0.0);
         }
         let m = self.record_text(rect, s, font, opts);
-        self.cv.draw_text(rect, s, font, color, opts);
+        // Scroll lag: text wholly outside the current clip (rows scrolled out of a
+        // scroll area) is not laid out or drawn. The 24 px margin keeps glyphs that
+        // overhang their rectangle.
+        let near = Rc::new(rect.x - 24, rect.y - 24, rect.w + 48, rect.h + 48);
+        if self.clip_stack.last().is_none_or(|c| {
+            let v = near.clip(c);
+            v.w > 0 && v.h > 0
+        }) {
+            self.cv.draw_text(rect, s, font, color, opts);
+        }
         m
     }
 

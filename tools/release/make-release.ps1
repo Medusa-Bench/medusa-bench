@@ -24,7 +24,8 @@
 # The three exes are scanned for the Windows user name and user profile path (plain and UTF-16);
 # a hit refuses the build. tools\release\build-release.ps1 remaps build paths so a normal build passes.
 #
-# Output: <OutputDir>\<ZipName> (default mbench-<Tag>-windows-x64.zip) and <OutputDir>\SHA256SUMS
+# Output: <OutputDir>\<ZipName> (default MedusaBench-<tag without v>-windows.zip, e.g.
+# MedusaBench-0.1.0-windows.zip; docs\RELEASE-CHECKLIST.md "Release naming") and <OutputDir>\SHA256SUMS
 # written beside the zip, outside the staged release folder (<sha256> *<zip name>).
 # The tag must match the workspace version in Cargo.toml (suffix allowed, e.g. v0.1.0-rc1),
 # and CHANGELOG.md must have a "## <tag without v>" entry.
@@ -45,8 +46,8 @@
 # -SkipBuild uses the exes and bundle already present in -TargetDir / -BundleDir and runs no cargo.
 # -DryRun verifies every input (exes, bundle pins, packs, docs) and prints the planned file list
 # without writing the zip or SHA256SUMS.
-# Nothing is uploaded or published; the draft GitHub Release is created by
-# .github\workflows\release-draft.yml or by the owner with `gh release create --draft`.
+# Nothing is uploaded or published; the draft GitHub Release is created only by
+# .github\workflows\release-draft.yml (never by hand; docs\RELEASE-CHECKLIST.md).
 #
 # Exit codes: 0 ok, 1 refused or failed, 2 usage.
 param(
@@ -152,7 +153,7 @@ if ($env:MBENCH_BUILD_TAG -and ($env:MBENCH_BUILD_TAG -cne $Tag)) {
     Refuse "MBENCH_BUILD_TAG is '$($env:MBENCH_BUILD_TAG)' but -Tag is $Tag (unset it or make them equal)"
 }
 
-if (-not $ZipName) { $ZipName = "mbench-$Tag-windows-x64.zip" }
+if (-not $ZipName) { $ZipName = "MedusaBench-$tagNoV-windows.zip" }
 if ($ZipName -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$') {
     Refuse 'ZipName must be a plain ASCII name ending in .zip'
 }

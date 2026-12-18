@@ -25,6 +25,7 @@ pub mod perm;
 pub mod pin;
 pub mod selftest;
 pub mod spawn;
+pub mod stream;
 pub mod trust;
 
 pub use fg::{fg_evidence, FgEvidence, PmFgCode, PmFgConf};

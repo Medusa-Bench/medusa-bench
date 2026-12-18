@@ -12,6 +12,7 @@ pub mod crashlog;
 pub mod display;
 pub mod forkoverlay;
 pub mod hw;
+pub mod launcher_id;
 pub mod load;
 pub mod metrics;
 pub mod pdh;
@@ -1203,12 +1204,21 @@ fn or_unknown(v: &[String]) -> String {
     }
 }
 
+/// The plain reason a card has no score (its `no_score_reason` code).
+pub fn no_score_text(code: Option<&str>) -> &'static str {
+    match code {
+        Some("NO_VALID_WINDOWS") => "no scene had a usable measurement, so there is nothing to score",
+        Some("NO_SCENES") => "the pack has no scored scenes, only check or stress scenes",
+        _ => "no scene could be scored",
+    }
+}
+
 /// Copyable plain text. No line starts with "#" (it pastes cleanly into chat).
 pub fn render_text(c: &Card) -> String {
     let mut o = String::new();
     match c.score {
         Some(s) => o.push_str(&format!("MBENCH SCORE {s:.1}{}\n", if c.partial { "  (PARTIAL)" } else { "" })),
-        None => o.push_str(&format!("MBENCH SCORE none ({})\n", c.no_score_reason.unwrap_or("NO_SCORE"))),
+        None => o.push_str(&format!("MBENCH SCORE none ({}): {}\n", c.no_score_reason.unwrap_or("NO_SCORE"), no_score_text(c.no_score_reason))),
     }
     o.push_str(&format!("100 = {:.0} fps in every scene (geometric mean of per-scene median fps; {})\n", c.reference_fps, c.schema));
     match (c.rendered_fps, c.frame_gen_fps) {

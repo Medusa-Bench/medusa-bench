@@ -12,6 +12,12 @@
 //! store (`<store_dir>\updates\`), verifying exact size and SHA-256 first. It
 //! never executes anything and never replaces any program file.
 //!
+//! `mbench-fetch upload --file <path> [--file <path> ...]` shares one to four
+//! result files (`.lbshare`) from the user's runs folder on
+//! `https://medusabench.com` after the person approves it in the browser (see
+//! the upload section below for the exact stdout contract). It is the only
+//! command that sends anything, and only the bytes of the named files.
+//!
 //! Network code lives only here, in its own binary crate root: neither
 //! `mbench.exe` nor `mbench-fetch.exe` statically imports winhttp.dll /
 //! wininet.dll / ws2_32.dll (A#11). winhttp.dll is loaded at run time from
@@ -32,6 +38,7 @@ use mbench_presentmon::pin::{PM_ASSET, PM_SHA256, PM_SIZE, PM_VERSION};
 use std::cmp::Ordering;
 use std::ffi::c_void;
 use std::path::{Component, Path, PathBuf};
+use std::io::Read;
 use std::process::ExitCode;
 use std::sync::OnceLock;
 use windows::core::PCWSTR;
@@ -42,6 +49,7 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD
 // crate's WinHTTP feature is not enabled; the values match winhttp.h.
 const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
 const WINHTTP_OPTION_REDIRECT_POLICY: u32 = 88;
+const WINHTTP_OPTION_REDIRECT_POLICY_NEVER: u32 = 0;
 const WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP: u32 = 1;
 const WINHTTP_OPTION_AUTOLOGON_POLICY: u32 = 77;
 const WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH: u32 = 2;
@@ -145,6 +153,7 @@ Usage:
   mbench-fetch presentmon [--out <file>]
   mbench-fetch update check [--json]
   mbench-fetch update download [--out <dir/file>]
+  mbench-fetch upload --file <result.lbshare> [--file <result.lbshare> ...]
 
 Assets (closed list; only the pinned SHA-256 and size are accepted):
   presentmon   PresentMon 2.6.1 (PresentMon-2.6.1-x64.exe)
@@ -154,6 +163,11 @@ Update commands:
                    --json prints one JSON detail line before the final OK:/REFUSED line.
   update download  Download the published update zip into the updates folder (or --out) after
                    checking its exact size and SHA-256. It is never run or extracted.
+
+Upload command:
+  upload           Share 1 to 4 result files (.lbshare in your runs folder) on medusabench.com.
+                   Prints an approval code; nothing is sent until you approve it in the browser.
+                   MBENCH_NO_UPLOAD=1 turns uploading off.
 
 Options:
   --out <dir/file>  Where to save it. For presentmon the default is
@@ -247,6 +261,7 @@ enum Parsed {
     Fetch { asset: &'static Asset, out: Option<String> },
     UpdateCheck { json: bool },
     UpdateDownload { out: Option<String> },
+    Upload { files: Vec<String> },
 }
 
 fn usage<T>(text: &str) -> Result<T, Refusal> {
@@ -316,6 +331,9 @@ fn parse_cli(args: &[String]) -> Result<Parsed, Refusal> {
     }
     if args[0] == "update" {
         return parse_update_cli(&args[1..]);
+    }
+    if args[0] == "upload" {
+        return parse_upload_cli(&args[1..]);
     }
     let mut asset_name: Option<&str> = None;
     let mut out: Option<String> = None;
@@ -895,23 +913,21 @@ fn plain_zip_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
-/// Only GitHub release assets of the pinned repository/tag or our own
-/// `/downloads/` folder may be an update zip URL.
+/// Only GitHub release assets of the pinned repository/tag may be an update
+/// zip URL. The website is not a zip host: the release tools never publish a
+/// zip there, and accepting one would let the site alone deliver any bytes
+/// (the manifest that pins the hash comes from the same site).
 fn valid_zip_url(url: &str, build_tag: &str) -> bool {
     if url.is_empty() || url.len() > 512 || !is_printable_ascii(url) {
         return false;
     }
     let Ok((host, path)) = parse_https_url(url) else { return false };
-    if host == "github.com" {
-        let prefix = format!("{UPDATE_RELEASES_PATH}/download/{build_tag}/");
-        let Some(name) = path.strip_prefix(&prefix) else { return false };
-        plain_zip_name(name)
-    } else if host == "medusabench.com" {
-        let Some(name) = path.strip_prefix("/downloads/") else { return false };
-        plain_zip_name(name)
-    } else {
-        false
+    if host != "github.com" {
+        return false;
     }
+    let prefix = format!("{UPDATE_RELEASES_PATH}/download/{build_tag}/");
+    let Some(name) = path.strip_prefix(&prefix) else { return false };
+    plain_zip_name(name)
 }
 
 fn valid_notes_url(url: &str) -> bool {
@@ -1261,6 +1277,640 @@ fn fetch_update_zip_live(url: &str, size: u64, build_tag: &str) -> Result<Vec<u8
     http_get(host, path, BodyLimit::Pinned(size), Some(ZIP_REDIRECT_HOSTS))
 }
 
+// ------------------------------------------------------------------------
+// Result upload (`mbench-fetch upload`)
+// ------------------------------------------------------------------------
+//
+// stdout contract of `mbench-fetch upload --file <path> [--file <path> ...]`
+// (one line each, in this order; the launcher reads them):
+//
+//   CODE <code> <seconds>
+//       The approval code (exactly 8 characters from [a-z2-7]) and how many
+//       seconds it stays valid (60..=900). The launcher builds the approval
+//       address itself: https://medusabench.com/device?code=<code>.
+//   APPROVED
+//       The person approved the upload in the browser; sending starts.
+//   RESULT <n> <new|existing> https://medusabench.com/r/<id>
+//       File number <n> (1-based, in --file order) is on the site. `existing`:
+//       the site already held these exact bytes and returned that result (no
+//       new delete token). <id> is exactly 26 characters from [a-z2-7].
+//   OK: <sentence>               (exit 0), or
+//   REFUSED <CODE>: <sentence>   (exit 3)
+//       Always the last line. RESULT lines printed before a REFUSED line are
+//       published on the site.
+//
+// Nothing else is printed, and nothing at all goes to stderr. The session
+// ticket lives in memory only (never printed, logged, written or taken from
+// the command line). The delete token of a new result is written to
+// `<store>\upload-tokens\<id>.json` (protected folder, user and SYSTEM only)
+// and never printed.
+
+/// The only host results are sent to.
+const SITE_HOST: &str = "medusabench.com";
+const SITE_ORIGIN: &str = "https://medusabench.com";
+const SESSIONS_PATH: &str = "/api/v1/upload-sessions";
+const RESULTS_PATH: &str = "/api/v1/results";
+const UPLOAD_MAX_FILES: usize = 4;
+/// The site's body cap for one result file.
+const SHARE_MAX_BYTES: u64 = 65_536;
+/// Answer caps: session creation and polling, and one upload answer.
+const SESSION_ANSWER_MAX: u64 = 4 * 1024;
+const RESULT_ANSWER_MAX: u64 = 32 * 1024;
+const POLL_SECS: u64 = 3;
+/// Consecutive failed polls (network, 429, 5xx) before giving up.
+const POLL_FAILURES_MAX: u32 = 3;
+const UPLOAD_TOKENS_DIR: &str = "upload-tokens";
+const UPLOAD_TOKEN_SCHEMA: &str = "mbench-upload-token/1";
+
+fn parse_upload_cli(args: &[String]) -> Result<Parsed, Refusal> {
+    let mut files: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let v = if a == "--file" {
+            i += 1;
+            match args.get(i) {
+                Some(v) => v.clone(),
+                None => return usage("--file needs a result file path."),
+            }
+        } else if let Some(v) = a.strip_prefix("--file=") {
+            v.to_string()
+        } else {
+            return usage("Unknown option for upload; only --file is accepted (no URL, proxy, ticket or environment override).");
+        };
+        if v.is_empty() {
+            return usage("--file needs a result file path.");
+        }
+        if files.iter().any(|f| cmp_form(f) == cmp_form(&v)) {
+            return usage("The same file was given twice.");
+        }
+        files.push(v);
+        i += 1;
+    }
+    if files.is_empty() {
+        return usage("Give at least one --file <result.lbshare>.");
+    }
+    if files.len() > UPLOAD_MAX_FILES {
+        return usage("At most 4 files can be shared at once.");
+    }
+    Ok(Parsed::Upload { files })
+}
+
+/// `MBENCH_NO_UPLOAD`: any value other than empty or `0` turns uploading off.
+fn upload_opted_out(v: Option<std::ffi::OsString>) -> bool {
+    v.is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// A secret held in memory only: never formatted, zeroed when dropped.
+struct Secret(Vec<u8>);
+
+impl Secret {
+    fn from_string(s: String) -> Self {
+        Secret(s.into_bytes())
+    }
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap_or("")
+    }
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.0.fill(0);
+        std::hint::black_box(&self.0);
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<secret>")
+    }
+}
+
+fn is_b32(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
+}
+
+/// One result file, read once; `bytes` is exactly what is sent.
+struct Payload {
+    bytes: Vec<u8>,
+    sha256: String,
+}
+
+fn file_invalid<T>() -> Result<T, Refusal> {
+    refuse("UPLOAD_FILE_INVALID", "Each file must be a .lbshare result inside your Medusa Bench runs folder, not a link, a folder or a file elsewhere.")
+}
+
+/// The runs folders a shared file may come from: `<store>\runs` and the
+/// configured runs folder (literal paths, never resolved through links).
+fn upload_runs_roots(env: &HostEnv, drive_ok: &mut dyn FnMut(char) -> bool) -> Vec<PathBuf> {
+    let Some(la) = env.local_appdata.as_deref() else { return Vec::new() };
+    let mut roots = vec![config::store_dir(la).join("runs")];
+    if let Ok(c) = config::load_from(Some(la), drive_ok) {
+        if !roots.iter().any(|r| cmp_form(&r.to_string_lossy()) == cmp_form(&c.runs_root.to_string_lossy())) {
+            roots.push(c.runs_root);
+        }
+    }
+    roots
+}
+
+/// Check one file path, read it once and validate those bytes.
+fn load_payload(raw: &str, roots: &[PathBuf], drive_ok: &mut dyn FnMut(char) -> bool, privacy_ok: &dyn Fn(&[u8]) -> bool) -> Result<Payload, Refusal> {
+    let Ok(p) = config::check_path(raw, drive_ok) else { return file_invalid() };
+    if p.extension().and_then(|e| e.to_str()) != Some(mbench_score::share::EXT) {
+        return file_invalid();
+    }
+    let form = cmp_form(&p.to_string_lossy());
+    let under = roots.iter().any(|r| {
+        let rf = cmp_form(&r.to_string_lossy());
+        !rf.is_empty() && form.strip_prefix(&rf).is_some_and(|rest| rest.len() > 1 && rest.starts_with('\\'))
+    });
+    if !under {
+        return file_invalid();
+    }
+    // Every component from the drive down must be a plain folder and the last
+    // one a plain file: no link, junction or other reparse point anywhere.
+    let comps: Vec<Component> = p.components().collect();
+    let mut cur = PathBuf::new();
+    for (i, c) in comps.iter().enumerate() {
+        cur.push(c.as_os_str());
+        if matches!(c, Component::Prefix(_) | Component::RootDir) {
+            continue;
+        }
+        let ok = if i + 1 == comps.len() { fsread::is_plain_file(&cur) } else { fsread::is_plain_dir(&cur) };
+        if !ok {
+            return file_invalid();
+        }
+    }
+    // One read through a handle that opens a reparse point as itself (and
+    // refuses it) and denies writers while it is open.
+    let Ok(f) = fsread::open_read_deny_write(&p) else { return file_invalid() };
+    let mut bytes = Vec::new();
+    if f.take(SHARE_MAX_BYTES + 1).read_to_end(&mut bytes).is_err() {
+        return file_invalid();
+    }
+    if bytes.len() as u64 > SHARE_MAX_BYTES {
+        return refuse("UPLOAD_FILE_TOO_LARGE", "A result file is larger than 65,536 bytes, which the site does not accept.");
+    }
+    check_payload(bytes, privacy_ok)
+}
+
+/// The share checker and privacy self-test on the exact bytes to send.
+fn check_payload(bytes: Vec<u8>, privacy_ok: &dyn Fn(&[u8]) -> bool) -> Result<Payload, Refusal> {
+    let not_result = || Refusal { code: "UPLOAD_NOT_A_RESULT", text: "A file is not a result file written by Medusa Bench (mbench-share/3, /2 or /1).".into() };
+    let text = std::str::from_utf8(&bytes).map_err(|_| not_result())?;
+    if text.starts_with('\u{feff}') {
+        return Err(not_result());
+    }
+    let doc = mbench_score::share::parse(text).ok_or_else(not_result)?;
+    if doc.result.partial {
+        return refuse("UPLOAD_PARTIAL", "A result is partial (not every scene finished), so it cannot be shared.");
+    }
+    if !doc.validity.valid || !mbench_score::validate::is_ok(&mbench_score::validate::validate(&doc)) {
+        return refuse("UPLOAD_NOT_VALID", "A result is not a valid run, so it cannot be shared.");
+    }
+    if !privacy_ok(&bytes) {
+        return refuse("UPLOAD_PRIVACY", "A result file holds this PC's user or host name, so nothing was sent.");
+    }
+    let sha256 = fsread::sha256_bytes(&bytes);
+    Ok(Payload { bytes, sha256 })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Method {
+    Get,
+    Post,
+}
+
+/// One request to the fixed site. The host is not part of it: the live
+/// transport always talks to [`SITE_HOST`].
+struct ApiRequest<'a> {
+    method: Method,
+    path: String,
+    ticket: Option<&'a Secret>,
+    body: Option<&'a [u8]>,
+    cap: u64,
+}
+
+struct ApiResponse {
+    status: u32,
+    body: Vec<u8>,
+}
+
+trait Transport {
+    fn send(&mut self, req: &ApiRequest) -> Result<ApiResponse, Refusal>;
+    fn wait(&mut self, secs: u64);
+}
+
+/// Where the delete token of a new result goes.
+trait TokenStore {
+    fn prepare(&mut self) -> Result<(), Refusal>;
+    fn save(&mut self, upload_id: &str, token: &Secret, url: &str, payload_sha256: &str) -> Result<(), Refusal>;
+}
+
+fn bad_answer<T>() -> Result<T, Refusal> {
+    refuse("UPLOAD_BAD_ANSWER", "The site sent an answer this version does not accept, so nothing more was sent.")
+}
+
+/// Network failures and oversized answers, with plain upload wording.
+fn net_refusal(e: Refusal, what: &str) -> Refusal {
+    if e.code == "FETCH_TOO_LARGE" {
+        return Refusal { code: "UPLOAD_BAD_ANSWER", text: "The site sent an answer larger than allowed, so nothing more was sent.".into() };
+    }
+    Refusal { code: "UPLOAD_NETWORK", text: format!("{what} Check your internet connection and try again.") }
+}
+
+/// Strict JSON object: UTF-8, nothing after it, and (when given) exactly these keys.
+fn answer_object(body: &[u8], exact: Option<&[&str]>) -> Result<serde_json::Map<String, serde_json::Value>, Refusal> {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) else { return bad_answer() };
+    let serde_json::Value::Object(o) = v else { return bad_answer() };
+    if let Some(keys) = exact {
+        if o.len() != keys.len() || !keys.iter().all(|k| o.contains_key(*k)) {
+            return bad_answer();
+        }
+    }
+    Ok(o)
+}
+
+fn result_link(upload_id: &str) -> String {
+    format!("{SITE_ORIGIN}/r/{upload_id}")
+}
+
+/// The site's relative result path must be exactly `/r/<id>` for the id it gave.
+fn checked_link(o: &serde_json::Map<String, serde_json::Value>) -> Result<(String, String), Refusal> {
+    let Some(id) = o.get("upload_id").and_then(|v| v.as_str()).filter(|s| is_b32(s, 26)) else { return bad_answer() };
+    if o.get("url").and_then(|v| v.as_str()) != Some(format!("/r/{id}").as_str()) {
+        return bad_answer();
+    }
+    Ok((id.to_string(), result_link(id)))
+}
+
+struct Session {
+    code: String,
+    ticket: Secret,
+    expires_in: u64,
+}
+
+fn parse_session(mut body: Vec<u8>, want_results: usize) -> Result<Session, Refusal> {
+    let parsed = answer_object(&body, Some(&["code", "ticket", "url", "expires_at", "expires_in", "results"]));
+    body.fill(0);
+    let mut o = parsed?;
+    let code = match o.get("code").and_then(|v| v.as_str()) {
+        Some(c) if is_b32(c, 8) => c.to_string(),
+        _ => return bad_answer(),
+    };
+    let ticket = match o.remove("ticket") {
+        Some(serde_json::Value::String(t)) => Secret::from_string(t),
+        _ => return bad_answer(),
+    };
+    if !is_b32(ticket.as_str(), 52) {
+        return bad_answer();
+    }
+    let Some(expires_in) = o.get("expires_in").and_then(|v| v.as_u64()).filter(|n| (60..=900).contains(n)) else { return bad_answer() };
+    if o.get("results").and_then(|v| v.as_u64()) != Some(want_results as u64) {
+        return bad_answer();
+    }
+    if !o.get("url").is_some_and(|v| v.is_string()) || !o.get("expires_at").is_some_and(|v| v.is_string()) {
+        return bad_answer();
+    }
+    Ok(Session { code, ticket, expires_in })
+}
+
+/// Map a refused POST answer to a refusal. Only fixed texts: nothing the site
+/// sends is echoed.
+fn post_refusal(status: u32, body: &[u8]) -> Refusal {
+    let r = |code: &'static str, text: &str| Refusal { code, text: text.into() };
+    if (300..=399).contains(&status) {
+        return r("UPLOAD_REDIRECT", "The site answered with a redirect, which is refused; it was not followed and nothing more was sent.");
+    }
+    let err = serde_json::from_slice::<serde_json::Value>(body).ok().and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string));
+    match (status, err.as_deref()) {
+        (403, Some("payload_not_listed")) => r("UPLOAD_REJECTED", "The site refused a file the approval did not list."),
+        (403, Some("payload_used")) => r("UPLOAD_REJECTED", "The site says this file was already sent in this approval."),
+        (403, Some("session_used")) => r("UPLOAD_REJECTED", "The approval was already used up. Share again to get a new code."),
+        (403, Some("expired")) => r("UPLOAD_EXPIRED", "The approval expired before the upload finished. Share again to get a new code."),
+        (409, _) => r("UPLOAD_REJECTED", "The site already holds a result with this submission id."),
+        (413, _) => r("UPLOAD_REJECTED", "The site says the result file is too large."),
+        (400 | 422, _) => r("UPLOAD_REJECTED", "The site found the result file not valid."),
+        (429, _) => r("UPLOAD_RATE_LIMITED", "The site is receiving too many uploads from this connection. Wait a minute and share again."),
+        _ => Refusal { code: "UPLOAD_REJECTED", text: format!("The site refused the upload (HTTP {status}).") },
+    }
+}
+
+/// Wait until the session is approved, polling at most until it expires.
+fn wait_for_approval(transport: &mut dyn Transport, s: &Session) -> Result<(), Refusal> {
+    let polls = s.expires_in / POLL_SECS + 1;
+    let mut failures = 0u32;
+    let path = format!("{SESSIONS_PATH}/{}", s.code);
+    for _ in 0..polls {
+        transport.wait(POLL_SECS);
+        let req = ApiRequest { method: Method::Get, path: path.clone(), ticket: Some(&s.ticket), body: None, cap: SESSION_ANSWER_MAX };
+        let res = match transport.send(&req) {
+            Ok(r) => r,
+            Err(e) if e.code == "FETCH_TOO_LARGE" => return Err(net_refusal(e, "")),
+            Err(_) => {
+                failures += 1;
+                if failures >= POLL_FAILURES_MAX {
+                    return refuse("UPLOAD_NETWORK", "The site could not be reached while waiting for approval. Check your internet connection and share again.");
+                }
+                continue;
+            }
+        };
+        match res.status {
+            200 => failures = 0,
+            300..=399 => return Err(post_refusal(res.status, &[])),
+            404 => return refuse("UPLOAD_SESSION_LOST", "The site no longer knows this approval. Share again to get a new code."),
+            429 | 500..=599 => {
+                failures += 1;
+                if failures >= POLL_FAILURES_MAX {
+                    return refuse("UPLOAD_NETWORK", "The site did not answer while waiting for approval. Share again later.");
+                }
+                continue;
+            }
+            _ => return bad_answer(),
+        }
+        let o = answer_object(&res.body, Some(&["status", "expires_at", "approved_at", "used_at", "upload_id"]))?;
+        match o.get("status").and_then(|v| v.as_str()) {
+            Some("pending") => continue,
+            Some("approved") => return Ok(()),
+            Some("expired") => return refuse("UPLOAD_EXPIRED", "The approval code expired before it was approved. Nothing was sent."),
+            Some("used") => return refuse("UPLOAD_SESSION_LOST", "This approval was already used. Share again to get a new code."),
+            _ => return bad_answer(),
+        }
+    }
+    refuse("UPLOAD_TIMEOUT", "Nobody approved the upload in time. Nothing was sent.")
+}
+
+/// The whole upload: check and read the files, create a session listing their
+/// SHA-256, print the code, wait for approval, then send each file once.
+/// Returns how many results are on the site.
+#[allow(clippy::too_many_arguments)]
+fn run_upload(
+    files: &[String],
+    env: &HostEnv,
+    drive_ok: &mut dyn FnMut(char) -> bool,
+    opted_out: bool,
+    privacy_ok: &dyn Fn(&[u8]) -> bool,
+    transport: &mut dyn Transport,
+    store: &mut dyn TokenStore,
+    emit: &mut dyn FnMut(&str),
+) -> Result<usize, Refusal> {
+    if opted_out {
+        return refuse("UPLOAD_DISABLED", "Uploading is turned off on this PC (MBENCH_NO_UPLOAD). Nothing was read or sent.");
+    }
+    if files.is_empty() || files.len() > UPLOAD_MAX_FILES {
+        return usage("Give 1 to 4 result files.");
+    }
+    let roots = upload_runs_roots(env, drive_ok);
+    if roots.is_empty() {
+        return file_invalid();
+    }
+    let mut payloads: Vec<Payload> = Vec::with_capacity(files.len());
+    for f in files {
+        let p = load_payload(f, &roots, drive_ok, privacy_ok)?;
+        if payloads.iter().any(|q| q.sha256 == p.sha256) {
+            return refuse("UPLOAD_SAME_FILE", "Two of the files hold the same result. Share each result once.");
+        }
+        payloads.push(p);
+    }
+    store.prepare()?;
+
+    let listed: Vec<&str> = payloads.iter().map(|p| p.sha256.as_str()).collect();
+    let req_body = serde_json::to_vec(&serde_json::json!({ "payloads": listed })).map_err(|_| Refusal { code: "UPLOAD_NETWORK", text: "The request could not be built.".into() })?;
+    let req = ApiRequest { method: Method::Post, path: SESSIONS_PATH.to_string(), ticket: None, body: Some(&req_body), cap: SESSION_ANSWER_MAX };
+    let res = transport.send(&req).map_err(|e| net_refusal(e, "The site could not be reached, so nothing was sent."))?;
+    match res.status {
+        201 => {}
+        300..=399 => return Err(post_refusal(res.status, &[])),
+        429 => return refuse("UPLOAD_RATE_LIMITED", "The site is receiving too many requests from this connection. Wait a minute and share again."),
+        _ => return Err(Refusal { code: "UPLOAD_SESSION_FAILED", text: format!("The site could not start an upload (HTTP {}). Nothing was sent.", res.status) }),
+    }
+    let session = parse_session(res.body, payloads.len())?;
+    emit(&format!("CODE {} {}", session.code, session.expires_in));
+    wait_for_approval(transport, &session)?;
+    emit("APPROVED");
+
+    let mut done = 0usize;
+    for (i, p) in payloads.iter().enumerate() {
+        let n = i + 1;
+        let req = ApiRequest { method: Method::Post, path: RESULTS_PATH.to_string(), ticket: Some(&session.ticket), body: Some(&p.bytes), cap: RESULT_ANSWER_MAX };
+        // Never retried: a failed send may still have been stored.
+        let mut res = transport.send(&req).map_err(|e| net_refusal(e, &format!("The connection failed while sending result {n}; check the site before sharing it again.")))?;
+        match res.status {
+            201 => {
+                let parsed = answer_object(&res.body, None);
+                let token = parsed.and_then(|mut o| {
+                    let (id, link) = checked_link(&o)?;
+                    if o.get("duplicate").is_some() {
+                        return bad_answer();
+                    }
+                    match o.remove("delete_token") {
+                        Some(serde_json::Value::String(t)) if is_b32(&t, 52) => Ok((id, link, Secret::from_string(t))),
+                        Some(serde_json::Value::String(t)) => {
+                            drop(Secret::from_string(t));
+                            bad_answer()
+                        }
+                        _ => bad_answer(),
+                    }
+                });
+                res.body.fill(0);
+                let (id, link, token) = token?;
+                let saved = store.save(&id, &token, &link, &p.sha256);
+                emit(&format!("RESULT {n} new {link}"));
+                saved?;
+            }
+            200 => {
+                let o = answer_object(&res.body, Some(&["duplicate", "upload_id", "url"]))?;
+                if o.get("duplicate").and_then(|v| v.as_bool()) != Some(true) {
+                    return bad_answer();
+                }
+                let (_, link) = checked_link(&o)?;
+                emit(&format!("RESULT {n} existing {link}"));
+            }
+            s => return Err(post_refusal(s, &res.body)),
+        }
+        done += 1;
+    }
+    Ok(done)
+}
+
+/// One HTTPS request to [`SITE_HOST`] with WinHTTP: redirects are never
+/// followed (a 3xx comes back as its status), cookies and authentication are
+/// off, the final address must still be the site, and the answer is capped.
+fn http_api(req: &ApiRequest) -> Result<ApiResponse, Refusal> {
+    let Some(api) = winhttp() else {
+        return Err(http_refusal("could not start WinHTTP"));
+    };
+    let agent = wide(USER_AGENT);
+    // SAFETY: all pointers are valid for the call; WinHTTP handles are wrapped and closed on drop.
+    let session = check_handle(unsafe { (api.open)(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, std::ptr::null(), std::ptr::null(), 0) }, "could not start WinHTTP")?;
+    // SAFETY: live session handle.
+    if unsafe { (api.set_timeouts)(session.0, 15_000, 15_000, 15_000, 30_000) } == 0 {
+        return Err(http_refusal("could not set timeouts"));
+    }
+    set_u32_option(api, session.0, WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER, "could not turn redirects off")?;
+    set_u32_option(api, session.0, WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, "could not set the logon policy")?;
+    let host_w = wide(SITE_HOST);
+    // SAFETY: live session handle, NUL-terminated host.
+    let connect = check_handle(unsafe { (api.connect)(session.0, host_w.as_ptr(), 443, 0) }, "could not connect to the site")?;
+    let verb_w = wide(match req.method {
+        Method::Get => "GET",
+        Method::Post => "POST",
+    });
+    let path_w = wide(&req.path);
+    // SAFETY: live connect handle, NUL-terminated verb and path; HTTPS flag set, no referrer/accept types.
+    let request = check_handle(
+        unsafe { (api.open_request)(connect.0, verb_w.as_ptr(), path_w.as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), WINHTTP_FLAG_SECURE) },
+        "could not create the HTTPS request",
+    )?;
+    set_u32_option(api, request.0, WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER, "could not turn redirects off")?;
+    if let Err(_e) = set_u32_option(api, request.0, WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION, "") {
+        // As in http_get: the request sets no cookies and no credentials either way.
+    }
+    let mut headers: Vec<u16> = Vec::new();
+    headers.extend("Accept: application/json\r\n".encode_utf16());
+    if req.body.is_some() {
+        headers.extend("Content-Type: application/json\r\n".encode_utf16());
+    }
+    if let Some(t) = req.ticket {
+        headers.extend("X-Upload-Session-Ticket: ".encode_utf16());
+        headers.extend(t.as_str().encode_utf16());
+        headers.extend("\r\n".encode_utf16());
+    }
+    let header_len = headers.len() as u32;
+    headers.push(0);
+    let (body_ptr, body_len) = match req.body {
+        Some(b) => (b.as_ptr() as *const c_void, b.len() as u32),
+        None => (std::ptr::null(), 0),
+    };
+    // SAFETY: live request handle; header buffer and body slice outlive the call and their lengths match.
+    let sent = unsafe { (api.send_request)(request.0, headers.as_ptr(), header_len, body_ptr, body_len, body_len, 0) } != 0;
+    headers.fill(0);
+    std::hint::black_box(&headers);
+    if !sent {
+        return Err(http_refusal("could not send the request"));
+    }
+    // SAFETY: live request handle.
+    if unsafe { (api.receive_response)(request.0, std::ptr::null_mut()) } == 0 {
+        return Err(http_refusal("no response from the server"));
+    }
+    let mut status = 0u32;
+    let mut status_len = std::mem::size_of::<u32>() as u32;
+    // SAFETY: live request handle, out-buffer and size match.
+    let status_ok = unsafe {
+        (api.query_headers)(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, std::ptr::null(), &mut status as *mut u32 as *mut c_void, &mut status_len, std::ptr::null_mut())
+    } != 0;
+    if !status_ok {
+        return Err(http_refusal("could not read the HTTP status"));
+    }
+    if (300..=399).contains(&status) {
+        // Never followed and never read.
+        return Ok(ApiResponse { status, body: Vec::new() });
+    }
+    let mut url_buf = [0u16; 2048];
+    let mut url_len = (url_buf.len() * 2) as u32;
+    // SAFETY: live request handle, UTF-16 buffer and byte length match.
+    let url_ok = unsafe { (api.query_option)(request.0, WINHTTP_OPTION_URL, url_buf.as_mut_ptr() as *mut c_void, &mut url_len) } != 0 && url_len >= 2;
+    if !url_ok {
+        return refuse("FETCH_HTTP_FAILED", "The answer's address could not be checked; refusing it.");
+    }
+    let units = ((url_len as usize) / 2).min(url_buf.len());
+    final_url_check(String::from_utf16_lossy(&url_buf[..units]).trim_end_matches('\0'), Some(&[SITE_HOST]))?;
+    let mut clen = 0u32;
+    let mut clen_len = std::mem::size_of::<u32>() as u32;
+    // SAFETY: live request handle; a missing Content-Length is not an error.
+    let clen_ok = unsafe {
+        (api.query_headers)(request.0, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, std::ptr::null(), &mut clen as *mut u32 as *mut c_void, &mut clen_len, std::ptr::null_mut())
+    } != 0;
+    body_limit_len_check(BodyLimit::Cap(req.cap), clen_ok.then_some(clen as u64))?;
+    let mut body = Vec::new();
+    let mut buf = vec![0u8; READ_CHUNK];
+    loop {
+        let mut got = 0u32;
+        // SAFETY: live request handle, buffer and received-byte out-pointer match.
+        let read_ok = unsafe { (api.read_data)(request.0, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut got) } != 0;
+        if !read_ok {
+            return Err(http_refusal("the answer stream failed"));
+        }
+        if got == 0 {
+            break;
+        }
+        if body.len() as u64 + got as u64 > req.cap {
+            return refuse("FETCH_TOO_LARGE", "The answer is larger than allowed, so it was stopped.");
+        }
+        body.extend_from_slice(&buf[..got as usize]);
+    }
+    buf.fill(0);
+    Ok(ApiResponse { status, body })
+}
+
+struct LiveTransport;
+
+impl Transport for LiveTransport {
+    fn send(&mut self, req: &ApiRequest) -> Result<ApiResponse, Refusal> {
+        http_api(req)
+    }
+    fn wait(&mut self, secs: u64) {
+        std::thread::sleep(std::time::Duration::from_secs(secs));
+    }
+}
+
+/// Delete tokens in `<store>\upload-tokens\<id>.json`: a folder created with
+/// the protected DACL of the copy records (user and SYSTEM only) and checked
+/// before every write; files are created new, never replaced.
+struct FileTokenStore {
+    local_appdata: Option<PathBuf>,
+}
+
+impl FileTokenStore {
+    fn dir(&self) -> Option<PathBuf> {
+        self.local_appdata.as_deref().map(|la| config::store_dir(la).join(UPLOAD_TOKENS_DIR))
+    }
+}
+
+fn token_folder_weak() -> Refusal {
+    Refusal { code: "UPLOAD_TOKEN_FOLDER", text: "The folder that keeps your delete tokens is missing, a link or not protected. Remove the upload-tokens folder in your mbench data folder, then share again.".into() }
+}
+
+impl TokenStore for FileTokenStore {
+    fn prepare(&mut self) -> Result<(), Refusal> {
+        let Some(la) = self.local_appdata.as_deref() else { return Err(token_folder_weak()) };
+        let store = config::store_dir(la);
+        if !fsread::is_plain_dir(&store) || !mbench_vicehook::record::no_reparse(&store) {
+            return Err(token_folder_weak());
+        }
+        let dir = store.join(UPLOAD_TOKENS_DIR);
+        if !fsread::exists_nofollow(&dir) {
+            let user = mbench_detect::out::current_user_sid().ok_or_else(token_folder_weak)?;
+            mbench_detect::out::create_protected_dir(&dir, &user).map_err(|_| token_folder_weak())?;
+        }
+        if !mbench_vicehook::record::no_reparse(&dir) || !mbench_vicehook::record::protected_dir_ok(&dir) {
+            return Err(token_folder_weak());
+        }
+        Ok(())
+    }
+
+    fn save(&mut self, upload_id: &str, token: &Secret, url: &str, payload_sha256: &str) -> Result<(), Refusal> {
+        let not_saved = || Refusal { code: "UPLOAD_TOKEN_NOT_SAVED", text: "The result is on the site, but its delete token could not be saved, so it can only be removed by the site owner.".into() };
+        if !is_b32(upload_id, 26) {
+            return Err(not_saved());
+        }
+        self.prepare().map_err(|_| not_saved())?;
+        let dir = self.dir().ok_or_else(not_saved)?;
+        let mut bytes = serde_json::to_vec_pretty(&serde_json::json!({
+            "schema": UPLOAD_TOKEN_SCHEMA,
+            "upload_id": upload_id,
+            "url": url,
+            "payload_sha256": payload_sha256,
+            "delete_token": token.as_str(),
+        }))
+        .map_err(|_| not_saved())?;
+        let r = mbench_detect::out::write_new_file_in(&dir, &format!("{upload_id}.json"), &bytes);
+        bytes.fill(0);
+        std::hint::black_box(&bytes);
+        r.map_err(|_| not_saved())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Outcome {
     Downloaded { sha: String },
@@ -1355,6 +2005,28 @@ fn main() -> ExitCode {
                     for line in format_download_lines(&r) {
                         println!("{line}");
                     }
+                    ExitCode::SUCCESS
+                }
+                Err(r) => {
+                    println!("REFUSED {}: {}", r.code, r.text);
+                    ExitCode::from(3)
+                }
+            }
+        }
+        Parsed::Upload { files } => {
+            let env = sys::host_env();
+            let mut drive_ok = sys::drive_is_fixed;
+            let opted_out = upload_opted_out(std::env::var_os("MBENCH_NO_UPLOAD"));
+            let needles = sys::host_needles(&env);
+            let privacy_ok = |b: &[u8]| needles.self_test(b).is_empty();
+            let mut store = FileTokenStore { local_appdata: env.local_appdata.clone() };
+            let mut emit = |line: &str| {
+                println!("{line}");
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            };
+            match run_upload(&files, &env, &mut drive_ok, opted_out, &privacy_ok, &mut LiveTransport, &mut store, &mut emit) {
+                Ok(n) => {
+                    println!("OK: {n} result{} shared on medusabench.com.", if n == 1 { " is" } else { "s are" });
                     ExitCode::SUCCESS
                 }
                 Err(r) => {
@@ -1741,6 +2413,7 @@ mod tests {
             ("zip_url_repo", Box::new(|v| v["files"]["zip"]["url"] = serde_json::json!(url.replace("medusa-bench/releases", "other/releases")))),
             ("zip_url_tag", Box::new(|v| v["files"]["zip"]["url"] = serde_json::json!(url.replace("download/v0.2.0", "download/v0.3.0")))),
             ("zip_url_query", Box::new(|v| v["files"]["zip"]["url"] = serde_json::json!(format!("{url}?x=1")))),
+            ("zip_url_site", Box::new(|v| v["files"]["zip"]["url"] = serde_json::json!("https://medusabench.com/downloads/medusa-bench-v0.2.0.zip"))),
             ("zip_size_zero", Box::new(|v| v["files"]["zip"]["size"] = serde_json::json!(0))),
             ("zip_size_big", Box::new(|v| v["files"]["zip"]["size"] = serde_json::json!(UPDATE_ZIP_MAX + 1))),
             ("zip_sha_upper", Box::new(|v| v["files"]["zip"]["sha256"] = serde_json::json!("AB".repeat(32)))),
@@ -1765,10 +2438,11 @@ mod tests {
     #[test]
     fn zip_and_notes_urls_are_allowlisted() {
         let tag = "v0.2.0-rc1";
-        for ok in [test_zip_url(tag), format!("https://medusabench.com/downloads/medusa-bench-{tag}.zip")] {
-            assert!(valid_zip_url(&ok, tag), "{ok}");
-        }
+        assert!(valid_zip_url(&test_zip_url(tag), tag));
         for bad in [
+            // The website is not a zip host (the site alone must not be able to deliver an update).
+            format!("https://medusabench.com/downloads/medusa-bench-{tag}.zip"),
+            format!("https://www.medusabench.com/downloads/medusa-bench-{tag}.zip"),
             format!("http://github.com/Medusa-Bench/medusa-bench/releases/download/{tag}/medusa-bench-{tag}.zip"),
             format!("https://user@github.com/Medusa-Bench/medusa-bench/releases/download/{tag}/x.zip"),
             format!("https://github.com/Medusa-Bench/other/releases/download/{tag}/x.zip"),
@@ -1795,6 +2469,8 @@ mod tests {
         assert!(final_url_check("https://release-assets.githubusercontent.com/x", Some(ZIP_REDIRECT_HOSTS)).is_ok());
         assert!(final_url_check("https://objects.githubusercontent.com/x", Some(ZIP_REDIRECT_HOSTS)).is_ok());
         assert!(final_url_check("https://evil.example/x", Some(ZIP_REDIRECT_HOSTS)).is_err());
+        assert!(final_url_check("https://medusabench.com/downloads/x.zip", Some(ZIP_REDIRECT_HOSTS)).is_err(), "the site is not a zip redirect host");
+        assert!(!ZIP_REDIRECT_HOSTS.contains(&"medusabench.com"));
         assert!(final_url_check("http://github.com/x", Some(ZIP_REDIRECT_HOSTS)).is_err());
         assert!(final_url_check("https://github.com/x", None).is_ok());
         assert!(final_url_check("http://github.com/x", None).is_err());
@@ -1985,6 +2661,417 @@ mod tests {
         let no_la = HostEnv::default();
         let err = run_download_with("v0.1.0-rc1", "0.1.0", None, &no_la, &mut fixed, || Ok(mb.clone()), |_, _, _| panic!("no zip for missing store")).err().unwrap();
         assert_eq!(err.code, "FETCH_OUT_INVALID");
+    }
+
+    // ---------------------------------------------------------------- upload
+
+    const FAKE_CODE: &str = "fakecode";
+    // Obviously fake secrets in the site's alphabet ([a-z2-7]).
+    const FAKE_TICKET: &str = "faketicketfaketicketfaketicketfaketicketfaketicket22";
+    const FAKE_DELETE: &str = "fakedeletetokenfakedeletetokenfakedeletetokenfakedel";
+    const FAKE_ID: &str = "fakeuploadidfakeuploadid22";
+    const FAKE_ID2: &str = "otheruploadidotheruploadid";
+
+    fn share_doc(fps: [f64; 3]) -> mbench_score::share::ShareDoc {
+        use mbench_score::share;
+        let s = |n, fps: f64| share::ShareScene { scene: n, windows: 3, fps_median: fps, fps_min: fps - 1.0, cv_pct: Some(1.0), low1_fps: Some(fps * 0.8), p99_ms: Some(1000.0 / (fps * 0.8)), rendered_fps: Some(fps), hitches_per_min: None, gpu_bound_pct: None, crowd: None, p50_ms: None, p90_ms: None, p95_ms: None, p999_ms: None, min_frame_fps: None, pct_gt_33ms: None, pct_gt_50ms: None, low_1s_fps: None, still: None, motion: None, warnings: vec![], vram_headroom: None, frame_gen_ratio: None };
+        let scenes = vec![s(1, fps[0]), s(2, fps[1]), s(3, fps[2])];
+        let score = ((fps[0] * fps[1] * fps[2]).powf(1.0 / 3.0) * 100.0 / 60.0 * 10.0).round() / 10.0;
+        share::ShareDoc {
+            schema: share::SCHEMA.into(),
+            client: share::Client { tool_version: "0".into() },
+            submission_id: share::new_submission_id(),
+            pack: share::Pack { pack_id: Some("v02".into()), pack_sha256: Some("a".repeat(64)), route_sha256: vec![] },
+            game: share::Game { title_build: None, game_exe_sha12: None, save_bucket: None },
+            runtime: share::Runtime { family: None, version: None, commit: None, gpu_line: None, backend: None, launcher: None },
+            hw: share::Hw { gpu_name: None, gpu_vendor_id: None, driver: None, cpu_model: None, cpu_threads: None, ram_gb: None, os_build: None },
+            settings: share::Settings { preset: None, console: None, resolution: None, frame_gen: None, frame_gen_on: false },
+            result: share::ShareResult { score: Some(score), score_basis: "rendered".into(), reference_fps: 60.0, rendered_fps: Some(fps[1]), frame_gen_fps: None, low1_fps: None, partial: false, scenes, frame_gen_ratio: None, vram_headroom: None, light_deltas: vec![] },
+            validity: share::Validity { valid: true, codes: vec![], comparability_key: None, attestation: share::ATTESTATION.into() },
+            date: Some("2026-12-14".into()),
+            personal: false,
+        }
+    }
+
+    fn share_bytes(fps: [f64; 3]) -> Vec<u8> {
+        let d = share_doc(fps);
+        assert!(mbench_score::validate::is_ok(&mbench_score::validate::validate(&d)), "{:?}", mbench_score::validate::validate(&d));
+        mbench_score::share::to_json(&d).into_bytes()
+    }
+
+    /// method, path, ticket, body
+    type Sent = (Method, String, Option<String>, Option<Vec<u8>>);
+
+    struct Fake {
+        replies: std::collections::VecDeque<Result<ApiResponse, Refusal>>,
+        sent: Vec<Sent>,
+        waits: u32,
+    }
+
+    impl Fake {
+        fn new(replies: Vec<(u32, String)>) -> Self {
+            Fake { replies: replies.into_iter().map(|(status, b)| Ok(ApiResponse { status, body: b.into_bytes() })).collect(), sent: Vec::new(), waits: 0 }
+        }
+        fn posts_to(&self, path: &str) -> usize {
+            self.sent.iter().filter(|s| s.0 == Method::Post && s.1 == path).count()
+        }
+    }
+
+    impl Transport for Fake {
+        fn send(&mut self, req: &ApiRequest) -> Result<ApiResponse, Refusal> {
+            assert!(req.path.starts_with("/api/v1/"), "fixed API paths only: {}", req.path);
+            self.sent.push((req.method, req.path.clone(), req.ticket.map(|t| t.as_str().to_string()), req.body.map(<[u8]>::to_vec)));
+            self.replies.pop_front().unwrap_or_else(|| panic!("unexpected request {} {}", req.path, self.sent.len()))
+        }
+        fn wait(&mut self, _secs: u64) {
+            self.waits += 1;
+        }
+    }
+
+    #[derive(Default)]
+    struct MemStore {
+        saved: Vec<(String, String, String, String)>,
+        fail_save: bool,
+    }
+
+    impl TokenStore for MemStore {
+        fn prepare(&mut self) -> Result<(), Refusal> {
+            Ok(())
+        }
+        fn save(&mut self, upload_id: &str, token: &Secret, url: &str, sha: &str) -> Result<(), Refusal> {
+            if self.fail_save {
+                return refuse("UPLOAD_TOKEN_NOT_SAVED", "test");
+            }
+            self.saved.push((upload_id.into(), token.as_str().into(), url.into(), sha.into()));
+            Ok(())
+        }
+    }
+
+    fn session_answer(n: usize) -> (u32, String) {
+        (201, serde_json::json!({ "code": FAKE_CODE, "ticket": FAKE_TICKET, "url": format!("https://medusabench.com/device?code={FAKE_CODE}"), "expires_at": "2026-12-18T12:10:00Z", "expires_in": 600, "results": n }).to_string())
+    }
+    fn poll_answer(status: &str) -> (u32, String) {
+        (200, serde_json::json!({ "status": status, "expires_at": "2026-12-18T12:10:00Z", "approved_at": null, "used_at": null, "upload_id": null }).to_string())
+    }
+    fn created_answer(id: &str) -> (u32, String) {
+        (201, serde_json::json!({ "upload_id": id, "delete_token": FAKE_DELETE, "flags": [], "url": format!("/r/{id}"), "accepted_day": "2026-12-18", "attestation": "self-reported-unverified", "personal": false, "standing": null, "receipt": {} }).to_string())
+    }
+    fn existing_answer(id: &str) -> (u32, String) {
+        (200, serde_json::json!({ "duplicate": true, "upload_id": id, "url": format!("/r/{id}") }).to_string())
+    }
+
+    struct UploadFixture {
+        _t: tk::TempDir,
+        env: HostEnv,
+        runs: PathBuf,
+    }
+
+    fn upload_fixture() -> UploadFixture {
+        let t = tk::temp();
+        let la = tk::mkdir(t.path(), "la");
+        let runs = tk::mkdir(&la, "mbench\\runs\\2026-12-18\\run-1");
+        UploadFixture { env: env_with(&la), runs, _t: t }
+    }
+
+    struct Outcome2 {
+        res: Result<usize, Refusal>,
+        lines: Vec<String>,
+    }
+
+    fn upload_with(fx: &UploadFixture, files: &[PathBuf], opted_out: bool, privacy: bool, fake: &mut Fake, store: &mut MemStore) -> Outcome2 {
+        let files: Vec<String> = files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let mut lines: Vec<String> = Vec::new();
+        let mut fixed = |_| true;
+        let privacy_ok = |_: &[u8]| privacy;
+        let res = run_upload(&files, &fx.env, &mut fixed, opted_out, &privacy_ok, fake, store, &mut |l: &str| lines.push(l.to_string()));
+        // The ticket and the delete token never reach any output line or refusal.
+        let mut all = lines.clone();
+        if let Err(r) = &res {
+            all.push(format!("REFUSED {}: {}", r.code, r.text));
+            all.push(format!("{r:?}"));
+        }
+        for l in &all {
+            assert!(!l.contains(FAKE_TICKET) && !l.contains(FAKE_DELETE), "secret in output: {l}");
+        }
+        Outcome2 { res, lines }
+    }
+
+    fn code_of(o: &Outcome2) -> &'static str {
+        o.res.as_ref().err().map(|r| r.code).unwrap_or("OK")
+    }
+
+    #[test]
+    fn upload_cli_takes_one_to_four_files_and_nothing_else() {
+        match parse_cli(&sargs(&["upload", "--file", "C:\\a.lbshare", "--file=C:\\b.lbshare"])).unwrap() {
+            Parsed::Upload { files } => assert_eq!(files, vec!["C:\\a.lbshare".to_string(), "C:\\b.lbshare".to_string()]),
+            _ => panic!("expected upload"),
+        }
+        for bad in [
+            vec!["upload"],
+            vec!["upload", "--file"],
+            vec!["upload", "--file", ""],
+            vec!["upload", "--file", "C:\\a.lbshare", "--file", "c:\\A.lbshare"],
+            vec!["upload", "--file", "1", "--file", "2", "--file", "3", "--file", "4", "--file", "5"],
+            vec!["upload", "--file", "C:\\a.lbshare", "--ticket", "x"],
+            vec!["upload", "--url", "https://example.invalid/"],
+            vec!["upload", "C:\\a.lbshare"],
+        ] {
+            assert_eq!(parse_cli(&sargs(&bad)).err().unwrap().code, "FETCH_USAGE", "{bad:?}");
+        }
+        assert!(HELP.contains("upload --file"));
+        assert!(upload_opted_out(Some("1".into())));
+        assert!(upload_opted_out(Some("yes".into())));
+        assert!(!upload_opted_out(Some("0".into())));
+        assert!(!upload_opted_out(Some("".into())));
+        assert!(!upload_opted_out(None));
+    }
+
+    #[test]
+    fn upload_shares_files_after_approval_and_keeps_secrets_out_of_output() {
+        let fx = upload_fixture();
+        let a = share_bytes([60.0, 90.0, 45.0]);
+        let b = share_bytes([61.0, 91.0, 46.0]);
+        let fa = tk::put(&fx.runs, "a.lbshare", &a);
+        let fb = tk::put(&fx.runs, "b.lbshare", &b);
+        let mut fake = Fake::new(vec![session_answer(2), poll_answer("pending"), poll_answer("approved"), created_answer(FAKE_ID), existing_answer(FAKE_ID2)]);
+        let mut store = MemStore::default();
+        let o = upload_with(&fx, &[fa, fb], false, true, &mut fake, &mut store);
+        assert_eq!(o.res.as_ref().ok(), Some(&2), "{:?}", o.res.as_ref().err());
+        assert_eq!(
+            o.lines,
+            vec![
+                format!("CODE {FAKE_CODE} 600"),
+                "APPROVED".to_string(),
+                format!("RESULT 1 new https://medusabench.com/r/{FAKE_ID}"),
+                format!("RESULT 2 existing https://medusabench.com/r/{FAKE_ID2}"),
+            ]
+        );
+        // The session lists exactly the SHA-256 of each payload, in order, with no ticket.
+        let (m, path, ticket, body) = &fake.sent[0];
+        assert_eq!((*m, path.as_str(), ticket.is_none()), (Method::Post, SESSIONS_PATH, true));
+        let v: serde_json::Value = serde_json::from_slice(body.as_ref().unwrap()).unwrap();
+        assert_eq!(v, serde_json::json!({ "payloads": [fsread::sha256_bytes(&a), fsread::sha256_bytes(&b)] }));
+        // Polls carry the ticket; each POST carries the exact file bytes and the ticket, once.
+        assert_eq!(fake.sent[1].1, format!("{SESSIONS_PATH}/{FAKE_CODE}"));
+        assert_eq!(fake.sent[1].2.as_deref(), Some(FAKE_TICKET));
+        assert_eq!(fake.sent[3].3.as_deref(), Some(a.as_slice()));
+        assert_eq!(fake.sent[4].3.as_deref(), Some(b.as_slice()));
+        assert!(fake.sent[3..].iter().all(|s| s.0 == Method::Post && s.1 == RESULTS_PATH && s.2.as_deref() == Some(FAKE_TICKET)));
+        assert_eq!(fake.sent.len(), 5);
+        // Only the new result has a delete token, and it went to the store.
+        assert_eq!(store.saved, vec![(FAKE_ID.to_string(), FAKE_DELETE.to_string(), format!("https://medusabench.com/r/{FAKE_ID}"), fsread::sha256_bytes(&a))]);
+    }
+
+    #[test]
+    fn upload_refuses_files_outside_the_runs_folder_links_and_oversized_files_before_any_request() {
+        let fx = upload_fixture();
+        let good = share_bytes([60.0, 90.0, 45.0]);
+        let mut cases: Vec<(&str, PathBuf, &str)> = Vec::new();
+        // Outside the store's runs folder.
+        let outside = tk::mkdir(fx._t.path(), "elsewhere");
+        cases.push(("outside", tk::put(&outside, "x.lbshare", &good), "UPLOAD_FILE_INVALID"));
+        // The store itself, not its runs folder.
+        let store_dir = fx.env.local_appdata.as_ref().unwrap().join("mbench");
+        cases.push(("store", tk::put(&store_dir, "x.lbshare", &good), "UPLOAD_FILE_INVALID"));
+        // A junction inside the runs folder pointing elsewhere.
+        tk::junction(&fx.runs.join("linked"), &outside);
+        cases.push(("junction", fx.runs.join("linked").join("x.lbshare"), "UPLOAD_FILE_INVALID"));
+        // Wrong extension, dots, missing file, a folder.
+        cases.push(("ext", tk::put(&fx.runs, "x.json", &good), "UPLOAD_FILE_INVALID"));
+        cases.push(("dots", PathBuf::from(format!("{}\\..\\run-1\\x.lbshare", fx.runs.display())), "UPLOAD_FILE_INVALID"));
+        cases.push(("missing", fx.runs.join("missing.lbshare"), "UPLOAD_FILE_INVALID"));
+        cases.push(("folder", tk::mkdir(&fx.runs, "dir.lbshare"), "UPLOAD_FILE_INVALID"));
+        // One byte over the site's cap.
+        let mut big = good.clone();
+        big.resize(SHARE_MAX_BYTES as usize + 1, b' ');
+        cases.push(("oversized", tk::put(&fx.runs, "big.lbshare", &big), "UPLOAD_FILE_TOO_LARGE"));
+        for (name, path, code) in cases {
+            let mut fake = Fake::new(vec![]);
+            let o = upload_with(&fx, &[path], false, true, &mut fake, &mut MemStore::default());
+            assert_eq!(code_of(&o), code, "{name}");
+            assert!(fake.sent.is_empty() && o.lines.is_empty(), "{name}: nothing may be sent or printed");
+        }
+    }
+
+    #[test]
+    fn upload_refuses_partial_invalid_private_and_repeated_results() {
+        let fx = upload_fixture();
+        let mut partial = share_doc([60.0, 90.0, 45.0]);
+        partial.result.partial = true;
+        let mut invalid = share_doc([60.0, 90.0, 45.0]);
+        invalid.validity.valid = false;
+        let mut implausible = share_doc([60.0, 90.0, 45.0]);
+        implausible.result.score = Some(999.0);
+        let good = share_bytes([60.0, 90.0, 45.0]);
+        let mut bom = "\u{feff}".as_bytes().to_vec();
+        bom.extend_from_slice(&good);
+        let cases: Vec<(&str, Vec<u8>, bool, &str)> = vec![
+            ("partial", mbench_score::share::to_json(&partial).into_bytes(), true, "UPLOAD_PARTIAL"),
+            ("not valid", mbench_score::share::to_json(&invalid).into_bytes(), true, "UPLOAD_NOT_VALID"),
+            ("implausible", mbench_score::share::to_json(&implausible).into_bytes(), true, "UPLOAD_NOT_VALID"),
+            ("not json", b"not a result".to_vec(), true, "UPLOAD_NOT_A_RESULT"),
+            ("bom", bom, true, "UPLOAD_NOT_A_RESULT"),
+            ("not utf8", vec![0xff, 0xfe, b'{'], true, "UPLOAD_NOT_A_RESULT"),
+            ("privacy", good.clone(), false, "UPLOAD_PRIVACY"),
+        ];
+        for (i, (name, bytes, privacy, code)) in cases.into_iter().enumerate() {
+            let f = tk::put(&fx.runs, &format!("c{i}.lbshare"), &bytes);
+            let mut fake = Fake::new(vec![]);
+            let o = upload_with(&fx, &[f], false, privacy, &mut fake, &mut MemStore::default());
+            assert_eq!(code_of(&o), code, "{name}");
+            assert!(fake.sent.is_empty(), "{name}: nothing may be sent");
+        }
+        // The same bytes under two names.
+        let f1 = tk::put(&fx.runs, "same1.lbshare", &good);
+        let f2 = tk::put(&fx.runs, "same2.lbshare", &good);
+        let mut fake = Fake::new(vec![]);
+        assert_eq!(code_of(&upload_with(&fx, &[f1, f2], false, true, &mut fake, &mut MemStore::default())), "UPLOAD_SAME_FILE");
+        assert!(fake.sent.is_empty());
+    }
+
+    #[test]
+    fn upload_opt_out_refuses_before_reading_or_sending() {
+        let fx = upload_fixture();
+        let mut fake = Fake::new(vec![]);
+        let o = upload_with(&fx, &[fx.runs.join("does-not-exist.lbshare")], true, true, &mut fake, &mut MemStore::default());
+        assert_eq!(code_of(&o), "UPLOAD_DISABLED");
+        assert!(fake.sent.is_empty() && o.lines.is_empty());
+    }
+
+    #[test]
+    fn upload_refuses_malformed_session_answers_without_printing_a_code() {
+        let fx = upload_fixture();
+        let f = tk::put(&fx.runs, "a.lbshare", share_bytes([60.0, 90.0, 45.0]));
+        let mut bad_answers: Vec<(&str, (u32, String), &str)> = Vec::new();
+        for code in ["FAKECODE", "fakecod", "fakecode1", "fake-ode", "fakec0de", "fakecode\n"] {
+            let mut v: serde_json::Value = serde_json::from_str(&session_answer(1).1).unwrap();
+            v["code"] = serde_json::json!(code);
+            bad_answers.push(("code", (201, v.to_string()), "UPLOAD_BAD_ANSWER"));
+        }
+        let mut mutate = |name: &'static str, f: &dyn Fn(&mut serde_json::Value)| {
+            let mut v: serde_json::Value = serde_json::from_str(&session_answer(1).1).unwrap();
+            f(&mut v);
+            bad_answers.push((name, (201, v.to_string()), "UPLOAD_BAD_ANSWER"));
+        };
+        mutate("short ticket", &|v| v["ticket"] = serde_json::json!("abc"));
+        mutate("results count", &|v| v["results"] = serde_json::json!(2));
+        mutate("old site (no results)", &|v| {
+            v.as_object_mut().unwrap().remove("results");
+        });
+        mutate("extra key", &|v| v["extra"] = serde_json::json!(1));
+        mutate("lifetime", &|v| v["expires_in"] = serde_json::json!(86_400));
+        bad_answers.push(("trailing", (201, format!("{} x", session_answer(1).1)), "UPLOAD_BAD_ANSWER"));
+        bad_answers.push(("redirect", (302, String::new()), "UPLOAD_REDIRECT"));
+        bad_answers.push(("rate", (429, String::new()), "UPLOAD_RATE_LIMITED"));
+        bad_answers.push(("server", (500, String::new()), "UPLOAD_SESSION_FAILED"));
+        for (name, answer, code) in bad_answers {
+            let mut fake = Fake::new(vec![answer]);
+            let o = upload_with(&fx, std::slice::from_ref(&f), false, true, &mut fake, &mut MemStore::default());
+            assert_eq!(code_of(&o), code, "{name}");
+            assert!(o.lines.is_empty(), "{name}: no code line");
+            assert_eq!(fake.sent.len(), 1, "{name}: no poll and no upload");
+        }
+    }
+
+    #[test]
+    fn upload_waits_until_expiry_and_stops_on_expired_or_lost_sessions() {
+        let fx = upload_fixture();
+        let f = tk::put(&fx.runs, "a.lbshare", share_bytes([60.0, 90.0, 45.0]));
+        // Never approved: bounded polls, then a timeout, and nothing is posted.
+        let polls = (600 / POLL_SECS + 1) as usize;
+        let mut replies = vec![session_answer(1)];
+        replies.extend(std::iter::repeat_with(|| poll_answer("pending")).take(polls));
+        let mut fake = Fake::new(replies);
+        let o = upload_with(&fx, std::slice::from_ref(&f), false, true, &mut fake, &mut MemStore::default());
+        assert_eq!(code_of(&o), "UPLOAD_TIMEOUT");
+        assert_eq!(fake.waits as usize, polls);
+        assert_eq!(fake.posts_to(RESULTS_PATH), 0);
+        assert_eq!(o.lines, vec![format!("CODE {FAKE_CODE} 600")]);
+        for (answer, code) in [(poll_answer("expired"), "UPLOAD_EXPIRED"), (poll_answer("used"), "UPLOAD_SESSION_LOST"), ((404, "{}".to_string()), "UPLOAD_SESSION_LOST"), ((301, String::new()), "UPLOAD_REDIRECT"), (poll_answer("weird"), "UPLOAD_BAD_ANSWER")] {
+            let mut fake = Fake::new(vec![session_answer(1), answer]);
+            let o = upload_with(&fx, std::slice::from_ref(&f), false, true, &mut fake, &mut MemStore::default());
+            assert_eq!(code_of(&o), code);
+            assert_eq!(fake.posts_to(RESULTS_PATH), 0);
+        }
+    }
+
+    #[test]
+    fn upload_post_redirects_refusals_and_bad_links_are_refused_without_retry() {
+        let fx = upload_fixture();
+        let f = tk::put(&fx.runs, "a.lbshare", share_bytes([60.0, 90.0, 45.0]));
+        let created_with = |f: &dyn Fn(&mut serde_json::Value)| {
+            let mut v: serde_json::Value = serde_json::from_str(&created_answer(FAKE_ID).1).unwrap();
+            f(&mut v);
+            (201, v.to_string())
+        };
+        let cases: Vec<(&str, (u32, String), &str)> = vec![
+            ("redirect 302", (302, String::new()), "UPLOAD_REDIRECT"),
+            ("redirect 307", (307, String::new()), "UPLOAD_REDIRECT"),
+            ("payload not listed", (403, r#"{"error":"payload_not_listed"}"#.to_string()), "UPLOAD_REJECTED"),
+            ("session used", (403, r#"{"error":"session_used"}"#.to_string()), "UPLOAD_REJECTED"),
+            ("expired", (403, r#"{"error":"expired"}"#.to_string()), "UPLOAD_EXPIRED"),
+            ("submission duplicate", (409, r#"{"error":"duplicate"}"#.to_string()), "UPLOAD_REJECTED"),
+            ("invalid", (422, r#"{"error":"invalid","codes":["X"]}"#.to_string()), "UPLOAD_REJECTED"),
+            ("rate", (429, String::new()), "UPLOAD_RATE_LIMITED"),
+            ("server", (500, "<html>".to_string()), "UPLOAD_REJECTED"),
+            ("absolute link", created_with(&|v| v["url"] = serde_json::json!(format!("https://evil.example/r/{FAKE_ID}"))), "UPLOAD_BAD_ANSWER"),
+            ("other id", created_with(&|v| v["url"] = serde_json::json!(format!("/r/{FAKE_ID2}"))), "UPLOAD_BAD_ANSWER"),
+            ("bad id", created_with(&|v| v["upload_id"] = serde_json::json!("../../x")), "UPLOAD_BAD_ANSWER"),
+            ("bad token", created_with(&|v| v["delete_token"] = serde_json::json!("short")), "UPLOAD_BAD_ANSWER"),
+            ("no token", created_with(&|v| {
+                v.as_object_mut().unwrap().remove("delete_token");
+            }), "UPLOAD_BAD_ANSWER"),
+            ("existing without flag", (200, serde_json::json!({ "upload_id": FAKE_ID, "url": format!("/r/{FAKE_ID}") }).to_string()), "UPLOAD_BAD_ANSWER"),
+            ("existing bad link", (200, serde_json::json!({ "duplicate": true, "upload_id": FAKE_ID, "url": "/r/x" }).to_string()), "UPLOAD_BAD_ANSWER"),
+        ];
+        for (name, answer, code) in cases {
+            let mut fake = Fake::new(vec![session_answer(1), poll_answer("approved"), answer]);
+            let mut store = MemStore::default();
+            let o = upload_with(&fx, std::slice::from_ref(&f), false, true, &mut fake, &mut store);
+            assert_eq!(code_of(&o), code, "{name}");
+            assert_eq!(fake.posts_to(RESULTS_PATH), 1, "{name}: a POST is never retried");
+            assert!(store.saved.is_empty(), "{name}: nothing saved from a refused answer");
+            assert!(!o.lines.iter().any(|l| l.starts_with("RESULT")), "{name}");
+        }
+        // A network failure on the POST is not retried either.
+        let mut fake = Fake::new(vec![session_answer(1), poll_answer("approved")]);
+        fake.replies.push_back(Err(Refusal { code: "FETCH_HTTP_FAILED", text: "offline".into() }));
+        let o = upload_with(&fx, std::slice::from_ref(&f), false, true, &mut fake, &mut MemStore::default());
+        assert_eq!(code_of(&o), "UPLOAD_NETWORK");
+        assert_eq!(fake.posts_to(RESULTS_PATH), 1);
+        // A token that cannot be saved: the link is still printed, then the refusal.
+        let mut fake = Fake::new(vec![session_answer(1), poll_answer("approved"), created_answer(FAKE_ID)]);
+        let mut store = MemStore { fail_save: true, ..Default::default() };
+        let o = upload_with(&fx, std::slice::from_ref(&f), false, true, &mut fake, &mut store);
+        assert_eq!(code_of(&o), "UPLOAD_TOKEN_NOT_SAVED");
+        assert_eq!(o.lines.last().unwrap(), &format!("RESULT 1 new https://medusabench.com/r/{FAKE_ID}"));
+    }
+
+    #[test]
+    fn delete_tokens_go_to_a_protected_folder_in_the_store() {
+        let fx = upload_fixture();
+        let la = fx.env.local_appdata.clone().unwrap();
+        let mut store = FileTokenStore { local_appdata: Some(la.clone()) };
+        store.prepare().unwrap();
+        let dir = la.join("mbench").join(UPLOAD_TOKENS_DIR);
+        assert!(mbench_vicehook::record::protected_dir_ok(&dir), "the token folder must be protected");
+        let token = Secret::from_string(FAKE_DELETE.to_string());
+        let link = result_link(FAKE_ID);
+        store.save(FAKE_ID, &token, &link, &"ab".repeat(32)).unwrap();
+        let saved = fsread::read_capped(&dir.join(format!("{FAKE_ID}.json")), 4096).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(v["schema"], UPLOAD_TOKEN_SCHEMA);
+        assert_eq!(v["delete_token"], FAKE_DELETE);
+        assert_eq!(v["url"], link.as_str());
+        // Never replaced; a bad id is refused; a non-protected folder is refused.
+        assert_eq!(store.save(FAKE_ID, &token, &link, "x").unwrap_err().code, "UPLOAD_TOKEN_NOT_SAVED");
+        assert_eq!(store.save("../x", &token, &link, "x").unwrap_err().code, "UPLOAD_TOKEN_NOT_SAVED");
+        assert_eq!(format!("{token:?}"), "<secret>");
+        let t2 = tk::temp();
+        let la2 = tk::mkdir(t2.path(), "la");
+        tk::mkdir(&la2, "mbench\\upload-tokens");
+        assert_eq!(FileTokenStore { local_appdata: Some(la2) }.prepare().unwrap_err().code, "UPLOAD_TOKEN_FOLDER");
+        assert_eq!(FileTokenStore { local_appdata: None }.prepare().unwrap_err().code, "UPLOAD_TOKEN_FOLDER");
     }
 
     #[test]

@@ -92,6 +92,10 @@ Changes to these need a focused review and the re-checks listed:
 
 - Only a maintainer publishes a release, by explicit decision. Automation never publishes: the release
   workflow creates a **draft**, the maintainer reviews it and clicks Publish.
+- Tag, title, file names and publishing follow "Release naming and publishing rules" in
+  `docs/RELEASE-CHECKLIST.md` (in short: tag `vX.Y.Z`, `-rcN` only for test builds; title
+  `Medusa Bench X.Y.Z`; exactly `MedusaBench-X.Y.Z-windows.zip` and `SHA256SUMS`; never a release
+  made by hand).
 - Steps (details in `docs/RELEASE-CHECKLIST.md` and `docs/PUBLIC-REPO-CUTOVER.md`):
   `tools\release\make-release.ps1 -Tag <tag>` builds the portable zip and `SHA256SUMS` with the licence
   texts (`LICENSE`, `THIRD-PARTY-LICENSES.md`, bundled tool and crate licences); after publishing,

@@ -547,8 +547,8 @@ pub fn fetch_helper(host: &Host) -> Option<PathBuf> {
     mbench_detect::fsread::is_plain_file(&helper).then_some(helper)
 }
 
-/// Plain sentence shown when the online helper is not beside the launcher.
-pub const FETCH_NO_HELPER: &str = "The online helper (mbench-fetch.exe) is not next to the benchmark tool. Put PresentMon-2.6.1-x64.exe in the tools folder beside the launcher and press Install the tools again.";
+/// Plain sentence shown when the online helper is not beside the benchmark tool.
+pub const FETCH_NO_HELPER: &str = "The online helper (mbench-fetch.exe) is not next to the benchmark tool. Put PresentMon-2.6.1-x64.exe in the bundle folder inside the app folder beside the launcher and press Install the tools again.";
 
 /// Runs the online PresentMon fetch through an injected runner (tests pass a fake
 /// instead of starting a process). `helper` None means the helper file is absent.
@@ -948,7 +948,11 @@ fn open_checked_web(url: &str) -> bool {
 // The launcher has no network code: an upload is `mbench-fetch.exe upload
 // --file <path>` (the helper beside `mbench.exe`), started only after the
 // person clicked Upload in the share window's consent. Its stdout is read
-// strictly by `upload::read_answer`; nothing goes to stdin, stderr is not read.
+// strictly by `upload::read_answer`; stderr is not read. Its stdin is a pipe
+// the launcher holds open and never writes to: when the launcher ends (also by
+// a crash), the pipe closes and the helper stops by itself unless the upload
+// is already approved, in which case it finishes and saves the delete keys
+// (L5; the helper also has its own hard deadline).
 
 /// The launcher's bound for one upload: the longest approval code (900 s)
 /// plus time to send one file. Past it the helper tree is stopped.
@@ -1031,11 +1035,14 @@ pub fn start_upload(host: &Host, file: &Path) -> Result<UploadRun, &'static str>
     spawn_upload(&helper, &argv, UPLOAD_TIMEOUT).map_err(|_| UPLOAD_NOT_STARTED)
 }
 
-/// Start `exe argv` as an upload helper: no shell, no window, stdin from NUL,
+/// Start `exe argv` as an upload helper: no shell, no window, stdin a pipe
+/// the supervisor holds open (its end tells the helper the launcher is gone),
 /// stdout piped to the strict reader, stderr discarded, the allowlisted
-/// environment only, in a kill-on-close job (closing the launcher ends it).
-/// A supervisor thread stops the job on Cancel, on a contract break and past
-/// `timeout`, then writes the final word into the progress.
+/// environment only, in a job without kill-on-close: an approved helper must
+/// outlive a launcher that dies, so it can save the delete keys (L5); before
+/// approval the helper ends itself when the stdin pipe closes. A supervisor
+/// thread stops the job on Cancel, on a contract break and past `timeout`
+/// (all before approval only), then writes the final word into the progress.
 pub(crate) fn spawn_upload(exe: &Path, argv: &[OsString], timeout: Duration) -> io::Result<UploadRun> {
     use crate::upload::{read_answer, Finish, Progress};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1047,9 +1054,9 @@ pub(crate) fn spawn_upload(exe: &Path, argv: &[OsString], timeout: Duration) -> 
     let (tx, rx) = std::sync::mpsc::channel::<io::Result<u32>>();
     std::thread::spawn(move || {
         let mut cmd = Command::new(&exe);
-        cmd.args(&argv).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+        cmd.args(&argv).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
         cmd.env_clear().envs(upload_env(std::env::vars_os()));
-        let mut h = match HelperChild::spawn(&mut cmd, true) {
+        let mut h = match HelperChild::spawn(&mut cmd, false) {
             Ok(h) => h,
             Err(e) => {
                 let _ = tx.send(Err(e));
@@ -1067,6 +1074,8 @@ pub(crate) fn spawn_upload(exe: &Path, argv: &[OsString], timeout: Duration) -> 
                 }
             }
         }
+        // Held (never written) until this supervisor ends or the launcher dies.
+        let _launcher_alive = h.child.stdin.take();
         let _ = tx.send(Ok(h.pid));
         let deadline = Instant::now() + timeout;
         // (contract broken, approved): once `APPROVED` has arrived the helper is
@@ -1100,8 +1109,14 @@ pub(crate) fn spawn_upload(exe: &Path, argv: &[OsString], timeout: Duration) -> 
             }
             std::thread::sleep(Duration::from_millis(40));
         };
-        // Closing the job ends anything the helper left behind, so the pipe closes.
-        drop(h.job.take());
+        // The job has no kill-on-close (see above). Once the helper itself has
+        // exited, ending the job removes anything it left behind, so the pipe
+        // closes; a helper still running is never ended here.
+        if let Some(j) = h.job.take() {
+            if h.assigned && matches!(h.child.try_wait(), Ok(Some(_))) {
+                j.terminate();
+            }
+        }
         // The last lines may still be in the pipe: give the reader a short bound.
         let wait = Instant::now() + Duration::from_secs(3);
         while !p.lock().map_or(true, |g| g.reader_done) && Instant::now() < wait {
@@ -1665,6 +1680,100 @@ pub(crate) mod tests {
         let p = wait_upload(&run);
         assert_eq!(p.end, Some(End::Broken(crate::upload::BROKEN_TEXT)), "{p:?}");
         assert!(t.elapsed() >= Duration::from_millis(1500), "the helper was ended early ({:?})", t.elapsed());
+    }
+
+    #[test]
+    fn upload_helper_stdin_is_a_pipe_held_open_and_cancel_still_stops_it() {
+        use crate::upload::End;
+        // `set /p` returns at once on NUL and blocks on an open, silent pipe.
+        let (exe, argv) = stand_in("echo CODE abcd2345 600& set /p x=& echo APPROVED& echo OK: 1 result is shared on medusabench.com.& exit /b 0");
+        let run = spawn_upload(&exe, &argv, Duration::from_secs(60)).unwrap();
+        let t = Instant::now();
+        while run.snapshot().code.is_none() {
+            assert!(t.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+        let p = run.snapshot();
+        assert!(!p.approved && !p.done, "the helper's stdin must stay open while the launcher runs: {p:?}");
+        assert!(alive(run.pid));
+        // Cancel before approval still stops it at once, through the job.
+        run.cancel();
+        let p = wait_upload(&run);
+        assert_eq!(p.end, Some(End::Cancelled));
+        assert!(!alive(run.pid), "cancel must end the helper");
+    }
+
+    // L5: this test binary runs again as a stand-in launcher that starts a stand-in helper with the
+    // real `spawn_upload` and then dies (as a crash would) at a chosen point.
+
+    const LAUNCHER_ROLE_VAR: &str = "MBENCH_UI_TEST_UPLOAD_LAUNCHER";
+    const LAUNCHER_ROLE_TEST: &str = "spawn::tests::upload_launcher_role";
+
+    /// Entry point of the stand-in launcher; a no-op in a normal test run.
+    #[test]
+    fn upload_launcher_role() {
+        let Ok(die_at) = std::env::var(LAUNCHER_ROLE_VAR) else { return };
+        let script = std::env::var("MBENCH_UI_TEST_UPLOAD_SCRIPT").unwrap();
+        let (exe, argv) = stand_in(&script);
+        let run = spawn_upload(&exe, &argv, Duration::from_secs(60)).unwrap();
+        let t = Instant::now();
+        loop {
+            let p = run.snapshot();
+            if (die_at == "code" && p.code.is_some()) || (die_at == "approved" && p.approved) {
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(30) && !p.done, "{p:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if die_at == "code" {
+            // While this launcher lives, the helper's stdin stays open (its marker is not written yet).
+            std::thread::sleep(Duration::from_millis(1000));
+            if Path::new(&std::env::var_os("MBENCH_UI_TEST_UPLOAD_MARKER").unwrap()).exists() {
+                std::process::exit(7);
+            }
+        }
+        // End at once, as a crash would: no destructor runs, so neither the run's Drop nor the
+        // supervisor gets to stop the helper; the process's handles are closed by Windows.
+        std::process::exit(9);
+    }
+
+    /// Run the stand-in launcher until it dies; then wait up to `limit` for `marker`.
+    fn launcher_dies(die_at: &str, script: &str, marker: &Path, limit: Duration) -> Option<Duration> {
+        let mut l = mbench_testkit::self_test_command(LAUNCHER_ROLE_TEST);
+        l.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+        l.env(LAUNCHER_ROLE_VAR, die_at).env("MBENCH_UI_TEST_UPLOAD_SCRIPT", script).env("MBENCH_UI_TEST_UPLOAD_MARKER", marker);
+        let status = l.status().unwrap();
+        assert_eq!(status.code(), Some(9), "the stand-in launcher did not reach {die_at}");
+        let t = Instant::now();
+        while !marker.exists() {
+            if t.elapsed() > limit {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Some(t.elapsed())
+    }
+
+    #[test]
+    fn upload_helper_outlives_a_crashed_launcher_and_sees_its_stdin_close() {
+        let t = mbench_testkit::temp();
+        // The stand-in is cmd.exe given one argument: no quotes can be passed, so no spaces either.
+        assert!(!t.path().to_string_lossy().contains(' '), "the temp folder has a space");
+        // Before approval: the launcher's death closes the helper's stdin at once (the real helper
+        // then exits by itself; the stand-in writes a marker instead).
+        let eof = t.path().join("stdin-closed.txt");
+        let script = format!("echo CODE abcd2345 600& set /p x=& echo eof>{}& exit /b 3", eof.display());
+        let took = launcher_dies("code", &script, &eof, Duration::from_secs(10));
+        assert!(took.is_some_and(|d| d < Duration::from_secs(5)), "the helper's stdin did not close when the launcher died: {took:?}");
+        // After approval: the helper is not killed with the launcher (no kill-on-close job); it
+        // finishes its work (the marker stands for the saved delete key) about 2 s later.
+        let saved = t.path().join("saved.txt");
+        let script = format!(
+            "echo CODE abcd2345 600& echo APPROVED& %SystemRoot%\\System32\\ping.exe -n 3 127.0.0.1 >nul& echo saved>{}& echo RESULT 1 new https://medusabench.com/r/{UP_ID}& echo OK: 1 result is shared on medusabench.com.& exit /b 0",
+            saved.display()
+        );
+        assert!(launcher_dies("approved", &script, &saved, Duration::from_secs(20)).is_some(), "the approved helper died with the launcher");
     }
 
     #[test]

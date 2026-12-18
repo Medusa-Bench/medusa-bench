@@ -67,6 +67,8 @@ typedef struct {
     uint32_t window_ms;
     uint32_t game_ms0;
     uint64_t qpc_ms0;
+    uint64_t win_open_us; /* 0.1.1: QPC us of MEASURE_OPEN (the qpc_ms0 read) */
+    uint64_t clamp_us;    /* 0.1.1: the open window's step-gap excess over LB_FRAME_CAP_US */
     uint64_t last_readback_us;
     uint8_t issued[LB_PLAN_MAX_RECORDS];
     /* Self-timing (E6) of the open window. */
@@ -2464,7 +2466,9 @@ static void window_open(void)
     }
     D.window_ms = LB_WINDOW_MS > last + 1000u ? LB_WINDOW_MS : last + 1000u;
     D.game_ms0 = game_timer();
-    D.qpc_ms0 = D.os->qpc_us() / 1000u;
+    D.win_open_us = D.os->qpc_us();
+    D.qpc_ms0 = D.win_open_us / 1000u;
+    D.clamp_us = 0;
     D.last_readback_us = D.os->qpc_us();
     /* V1-8 (SECMO-21, SECMO-10): the window's motion statistics. */
     D.m_readbacks = 0;
@@ -2508,6 +2512,9 @@ static void window_close(void)
     /* V1-8 (SECMO-13): the absolute QPC ms of MEASURE_OPEN, for the frame-time
      * cut; raw Director log only (the analyzer never serialises it). */
     lb_line_kv(&l, "qpc0_ms", D.qpc_ms0);
+    /* 0.1.1: the window's long-frame excess (director.h LB_FRAME_CAP_US),
+     * whole ms rounded down, last on the line (an optional field). */
+    lb_line_kv(&l, "clamp_ms", D.clamp_us / 1000u);
     lb_dlog_line(&D.log, &l);
     lb_line_start(&l, now_ms(), "SELF");
     lb_line_str(&l, " ");
@@ -3810,6 +3817,35 @@ static void scene_done(void)
     D.phase = PH_GATE;
 }
 
+/* 0.1.1: one step gap of the open window into clamp_us (director.h
+ * LB_FRAME_CAP_US): the part of the gap from max(previous step, MEASURE_OPEN)
+ * to now beyond the cap; a gap at or under the cap adds nothing. QPC only (no
+ * native, no allocation); the sum saturates at LB_CLAMP_MAX_MS, and one gap
+ * here is at most LB_LOST_WINDOW_MS (a longer one is GAP + THREAD_LOST). */
+static void clamp_add(uint64_t prev_us, uint64_t now)
+{
+    const uint64_t max = (uint64_t)LB_CLAMP_MAX_MS * 1000u;
+    uint64_t from = prev_us > D.win_open_us ? prev_us : D.win_open_us;
+    uint64_t x;
+    if (now <= from || now - from <= (uint64_t)LB_FRAME_CAP_US) {
+        return;
+    }
+    x = now - from - (uint64_t)LB_FRAME_CAP_US;
+    D.clamp_us = (D.clamp_us >= max || x >= max - D.clamp_us) ? max : D.clamp_us + x;
+}
+
+#ifdef LB_DIRECTOR_TESTS
+/* Test support: clamp_add on a given open-window state (the accumulation
+ * edges without a full run); returns the new clamp_us. */
+uint64_t lb_director_test_clamp(uint64_t win_open_us, uint64_t clamp_us, uint64_t prev_us, uint64_t now)
+{
+    D.win_open_us = win_open_us;
+    D.clamp_us = clamp_us;
+    clamp_add(prev_us, now);
+    return D.clamp_us;
+}
+#endif
+
 static void run_step(void)
 {
     int c = 0, sd;
@@ -3828,6 +3864,9 @@ static void run_step(void)
         D.prev_step_us = now;
         stop(LB_D_THREAD_LOST);
         return;
+    }
+    if (D.phase == PH_MEASURE) {
+        clamp_add(D.prev_step_us, now);
     }
     D.prev_step_us = now;
     if (gap_ms > (uint64_t)LB_GAP_MS) {

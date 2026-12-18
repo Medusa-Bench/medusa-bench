@@ -4,7 +4,7 @@
 //! directory on a fixed drive. Only `pack-run.json` (capped, strictly parsed)
 //! and the score are read; the list shows date, pack and score, never a path.
 
-use crate::args::{Pack, EVERY};
+use crate::args::{Choice, Pack, CHOICES, EVERY};
 use crate::report::{self, FpsBasis};
 use mbench_detect::fsread;
 use mbench_score::record::{PackRunRecord, FILE};
@@ -71,13 +71,18 @@ fn pack_label(id: &str) -> String {
     EVERY.iter().find(|p| p.pack_id() == id).map_or_else(|| id.to_string(), |p| p.short().to_string())
 }
 
-/// Whole-run test name: the v0.2 benchmark is Standard or Extended by its length.
+/// The name of a shortened (`--quick`) Standard run: the 0.1.0 launcher's Standard, which
+/// never compares with the full-length Standard of 0.1.1 and later.
+pub const SHORT_STANDARD: &str = "Standard benchmark (shortened)";
+
+/// Whole-run test name: a single flights run is the first launch of an Extended run (or a
+/// shortened Standard); every other pack keeps its own short name.
 fn run_label(id: &str, quick: bool) -> String {
     if id == "v02" {
         if quick {
-            "Standard benchmark".to_string()
+            SHORT_STANDARD.to_string()
         } else {
-            "Extended benchmark".to_string()
+            Choice::Extended.title().to_string()
         }
     } else {
         pack_label(id)
@@ -472,16 +477,21 @@ fn read_session(date_dir: &Path, base_name: &str) -> Option<Vec<(String, String)
     parse_session(std::str::from_utf8(&raw).ok()?, base_name)
 }
 
-fn session_test_label(parts: &[HistoryPart], quick: bool) -> String {
-    let ids: Vec<&str> = parts.iter().map(|p| p.pack_id.as_str()).collect();
-    let full = !ids.is_empty() && ids[0] == "v02" && ids.iter().all(|id| matches!(*id, "v02" | "v02-drive" | "v02-drive-fast" | "v02-combat"));
-    if full {
-        if quick {
-            "Standard benchmark".to_string()
-        } else {
-            "Extended benchmark".to_string()
+/// The name of a one-launch session, from its exact declared part list: a launcher choice
+/// is named only when the list is exactly that choice's parts (with or without its
+/// explosions part); the 0.1.0 shortened Standard (flights, drive, the 0.1.0 explosions
+/// pack, all `--quick`) keeps its own name; any other list names its parts.
+fn session_test_label(declared: &[&str], parts: &[HistoryPart], quick: bool) -> String {
+    let is = |want: &[&str]| declared == want;
+    if quick && (is(&["v02", "v02-drive"]) || is(&["v02", "v02-drive", "v02-combat"])) {
+        return SHORT_STANDARD.to_string();
+    }
+    if !quick {
+        if let Some(c) = CHOICES.iter().find(|c| [false, true].iter().any(|fx| c.parts(*fx).iter().map(|p| p.pack_id()).eq(declared.iter().copied()))) {
+            return c.title().to_string();
         }
-    } else if parts.is_empty() {
+    }
+    if parts.is_empty() {
         "Session".to_string()
     } else {
         parts.iter().map(|p| p.test_label.clone()).collect::<Vec<_>>().join(" + ")
@@ -537,8 +547,10 @@ fn entry_from_session(date: &str, date_dir: &Path, base_name: &str, ms: u64, dec
     }
     let when = when.unwrap_or_else(|| date.to_string());
     let declared_packs: Vec<&str> = declared.iter().map(|(_, p)| p.as_str()).collect();
-    let pack_id = if parts.is_empty() { declared_packs.join("+") } else { parts.iter().map(|p| p.pack_id.as_str()).collect::<Vec<_>>().join("+") };
-    let test_label = session_test_label(&parts, quick);
+    // H: a session's identity is its exact declared part list (a missing part never makes a
+    // Standard with explosions look like a Standard without them, or a Night like a Standard).
+    let pack_id = declared_packs.join("+");
+    let test_label = session_test_label(&declared_packs, &parts, quick);
     let all_invalid = parts.iter().all(|p| !p.valid);
     let any_early = parts.iter().any(|p| p.status == HistoryStatus::EndedEarly);
     let any_partial = missing > 0 || parts.iter().any(|p| matches!(p.status, HistoryStatus::Partial | HistoryStatus::Invalid));
@@ -745,7 +757,7 @@ mod tests {
         let rows = list(r);
         let ids: Vec<&str> = rows.iter().map(|x| x.pack_id.as_str()).collect();
         assert_eq!(ids, ["v02-combat", "v02-drive", "v02"]);
-        for p in [Pack::V02, Pack::V02Drive, Pack::V02Fx] {
+        for p in [Pack::V02, Pack::V02Drive, Pack::V02Combat] {
             assert_eq!(find_current(&rows, 8_000, 20_000, p).map(|x| x.pack_id.as_str()), Some(p.pack_id()));
         }
     }
@@ -830,25 +842,22 @@ mod tests {
         PackRunRecord::new(pack, &"a".repeat(64), ms, Some(0)).with_quick(quick)
     }
 
-    const SESSION_JSON: &str = r#"{
-      "schema": "mbench-session/1",
-      "parts": [
-        {"folder": "director-1797090671112-p1", "pack_id": "v02", "first_scene": 0, "scenes": 2},
-        {"folder": "director-1797090671112-p2", "pack_id": "v02-drive", "first_scene": 2, "scenes": 1},
-        {"folder": "director-1797090671112-p3", "pack_id": "v02-combat", "first_scene": 3, "scenes": 1}
-      ]
-    }"#;
-
     fn session_tree(quick: bool) -> tk::TempDir {
         let t = tk::temp();
-        let ms = 1_797_090_671_112u64;
-        let base = "2026-12-12/director-1797090671112";
-        tk::put(t.path(), &format!("{base}/session.json"), SESSION_JSON);
-        for (i, pack) in ["v02", "v02-drive", "v02-combat"].into_iter().enumerate() {
-            let rec = scoring_rec(pack, ms, quick);
-            put_scoring_run(t.path(), &format!("{base}-p{}", i + 1), rec);
-        }
+        put_session(t.path(), 1_797_090_671_112, &["v02", "v02-drive", "v02-combat"], quick);
         t
+    }
+
+    /// Lay one one-launch session (base folder with `session.json`, one scoring part per pack)
+    /// out below `root`, every part with the same fixed-preset fingerprint.
+    fn put_session(root: &Path, ms: u64, packs: &[&str], quick: bool) {
+        let base = format!("2026-12-12/director-{ms}");
+        let parts: Vec<String> = packs.iter().enumerate().map(|(i, p)| format!(r#"{{"folder": "director-{ms}-p{}", "pack_id": "{p}", "first_scene": {i}, "scenes": 1}}"#, i + 1)).collect();
+        tk::put(root, &format!("{base}/session.json"), format!(r#"{{"schema": "mbench-session/1", "parts": [{}]}}"#, parts.join(", ")));
+        for (i, pack) in packs.iter().enumerate() {
+            let rec = scoring_rec(pack, ms, quick).with_fingerprint(Some("series-x-1440p-balanced"), Some("abc123def456"), Some("30-70"));
+            put_scoring_run(root, &format!("{base}-p{}", i + 1), rec);
+        }
     }
 
     #[test]
@@ -860,16 +869,16 @@ mod tests {
         assert!(e.chained);
         assert_eq!(e.dir, t.path().join("2026-12-12/director-1797090671112"), "dir is the base session folder");
         assert_eq!(e.data_dir(), t.path().join("2026-12-12/director-1797090671112-p1"), "results load from the first valid part");
-        assert_eq!(e.test_label, "Standard benchmark");
+        assert_eq!(e.test_label, SHORT_STANDARD, "the 0.1.0 Standard was shortened");
         assert!(e.quick && !e.personal);
         let rows = list(t.path());
-        assert!(rows.iter().any(|r| r.pack_id == "v02" && r.pack == "Standard benchmark"), "single-run label matches the session length: {rows:?}");
+        assert!(rows.iter().any(|r| r.pack_id == "v02" && r.pack == SHORT_STANDARD), "single-run label matches the session length: {rows:?}");
         assert_eq!(e.when, local_time(1_797_090_671_112, Some(0)).unwrap());
         let ids: Vec<&str> = e.parts.iter().map(|p| p.pack_id.as_str()).collect();
         assert_eq!(ids, ["v02", "v02-drive", "v02-combat"], "parts keep session order");
         for (i, p) in e.parts.iter().enumerate() {
             assert_eq!(p.dir, t.path().join(format!("2026-12-12/director-1797090671112-p{}", i + 1)));
-            assert_eq!(p.test_label, ["Flights", "Driving", "Explosions"][i]);
+            assert_eq!(p.test_label, ["Flights", "Driving", "Explosions (older pack)"][i]);
             assert!(p.score.is_some(), "part {i} scored: {:?}", p);
             assert!(p.valid);
             assert_eq!(p.status, HistoryStatus::Valid);
@@ -890,18 +899,62 @@ mod tests {
         }
         // The current launch lookup finds the entry and the part by pack id.
         assert_eq!(find_current_entry(&entries, 1_797_090_670_000, 1_797_090_700_000, Pack::V02Drive).map(|x| x.dir.clone()), Some(e.dir.clone()));
-        assert_eq!(find_current_part(&entries, 1_797_090_670_000, 1_797_090_700_000, Pack::V02Fx).map(|p| p.dir.clone()), Some(t.path().join("2026-12-12/director-1797090671112-p3")));
+        assert_eq!(find_current_part(&entries, 1_797_090_670_000, 1_797_090_700_000, Pack::V02Combat).map(|p| p.dir.clone()), Some(t.path().join("2026-12-12/director-1797090671112-p3")));
     }
 
+    /// A and H: a session is named and identified by its exact part list. The 0.1.1
+    /// Standard (full flights, drive, `v02-explosions`) is "Standard benchmark"; a full-length
+    /// list that is no launcher choice names its parts; Night and City skyline lists get
+    /// their names. No two of these entries share a baseline.
     #[test]
-    fn extended_session_gets_the_extended_benchmark_label() {
-        let t = session_tree(false);
+    fn sessions_are_named_and_identified_by_their_exact_part_list() {
+        let t = tk::temp();
+        let cases: [(u64, &[&str], bool, &str); 6] = [
+            (1_797_090_671_000, &["v02", "v02-drive", "v02-combat"], true, SHORT_STANDARD),
+            (1_797_090_672_000, &["v02", "v02-drive", "v02-explosions"], false, "Standard benchmark"),
+            (1_797_090_673_000, &["v02", "v02-drive"], false, "Standard benchmark"),
+            (1_797_090_674_000, &["v02", "v02-drive", "v02-combat"], false, "Flights + Driving + Explosions (older pack)"),
+            (1_797_090_675_000, &["v02-night-flight", "v02-night-highway-drive"], false, "Night flights + Night highway drive"),
+            (1_797_090_676_000, &["v02-sky-day-core", "v02-sky-night-core"], false, "City skyline"),
+        ];
+        for (ms, packs, quick, _) in cases {
+            put_session(t.path(), ms, packs, quick);
+        }
         let entries = list_entries(t.path());
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].test_label, "Extended benchmark");
-        assert!(!entries[0].quick);
-        let rows = list(t.path());
-        assert!(rows.iter().any(|r| r.pack_id == "v02" && r.pack == "Extended benchmark"), "{rows:?}");
+        assert_eq!(entries.len(), cases.len());
+        for (ms, packs, quick, label) in cases {
+            let e = entries.iter().find(|e| e.dir.ends_with(format!("director-{ms}"))).expect("entry");
+            assert_eq!((e.test_label.as_str(), e.pack_id.clone(), e.quick), (label, packs.join("+"), quick), "{packs:?}");
+        }
+        for (i, a) in entries.iter().enumerate() {
+            for (j, b) in entries.iter().enumerate() {
+                assert_eq!(a.same_baseline(b), i == j, "{} vs {}", a.pack_id, b.pack_id);
+            }
+        }
+    }
+
+    /// A: the flights part of a 0.1.0 Standard (`--quick`) and of a 0.1.1 Standard never share
+    /// a comparability key: the old key carries the `|quick` token, the new one does not, and
+    /// otherwise they are the same key. The 0.1.1 Standard and Extended flights part are one
+    /// measurement and share it.
+    #[test]
+    fn standard_flights_key_differs_from_the_shortened_0_1_0_standard() {
+        let t = tk::temp();
+        put_session(t.path(), 1_797_090_671_000, &["v02", "v02-drive", "v02-combat"], true);
+        put_session(t.path(), 1_797_090_672_000, &["v02", "v02-drive", "v02-explosions"], false);
+        put_scoring_run(t.path(), "2026-12-12/director-1797090673000", scoring_rec("v02", 1_797_090_673_000, false).with_fingerprint(Some("series-x-1440p-balanced"), Some("abc123def456"), Some("30-70")));
+        let entries = list_entries(t.path());
+        let key = |ms: u64| -> String {
+            let e = entries.iter().find(|e| e.dir.ends_with(format!("director-{ms}"))).expect("entry");
+            let p = e.parts.iter().find(|p| p.pack_id == "v02").expect("flights part");
+            p.comparability.clone().expect("a comparability key")
+        };
+        let (old, new, extended) = (key(1_797_090_671_000), key(1_797_090_672_000), key(1_797_090_673_000));
+        eprintln!("0.1.0 Standard flights key: {old}\n0.1.1 Standard flights key: {new}");
+        assert_ne!(old, new);
+        assert!(old.split('|').any(|t| t == "quick") && !new.split('|').any(|t| t == "quick"), "{old} / {new}");
+        assert_eq!(old.replacen("|quick", "", 1), new, "the only difference is the quick token");
+        assert_eq!(new, extended, "Standard and Extended flights are one measurement");
     }
 
     #[test]

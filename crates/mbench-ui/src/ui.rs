@@ -10,7 +10,7 @@
 //! cleanup; the launcher never kills anything. Closing the window during a run
 //! hides it and lets the run finish; the process ends with the run.
 
-use crate::args::{self, Pack, EVERY};
+use crate::args::{self, Choice, Pack, EVERY};
 use crate::compare::{self, Comparison};
 use crate::consent;
 use crate::errors;
@@ -120,8 +120,8 @@ enum Act {
     /// The one HUD-level control of Start options (Off, Strip, Advanced, Full).
     CycleHud,
     ToggleFx,
-    /// Start screen run length: true = Standard (the shortened quick run), false = Extended.
-    RunLength(bool),
+    /// The v0.2 benchmark card's choice: Standard, Extended, Night or City skyline.
+    Variant(Choice),
     ToggleWarm,
     Console(usize),
     Resolution(usize),
@@ -385,7 +385,7 @@ fn share_doc_of(env: &mbench_detect::scan::HostEnv, dir: &std::path::Path, gpu: 
     Ok((json, doc))
 }
 
-/// The two offered cards: the v0.2 benchmark (Standard or Extended) and Explosions only.
+/// The two offered cards: the v0.2 benchmark (Standard, Extended, Night or City skyline) and Explosions only.
 const CARD_V02: usize = 0;
 const CARD_FX: usize = 1;
 const CARD_COUNT: usize = 2;
@@ -519,15 +519,16 @@ struct App {
     /// The HUD level over the game (saved in the preferences).
     hud: overlay::HudLevel,
     fx: bool,
-    quick: bool,
+    /// The v0.2 benchmark card's choice (one of [`args::BENCH_CHOICES`]; Standard by default).
+    variant: Choice,
     offered: Vec<Pack>,
     /// S-TESTER-UI: the consent card, open after a run or setup step reported
     /// COPY_RECORD_MISSING, COPY_CONSENT_MISSING or COPY_RECORD_CHANGED.
     consent: Option<consent::Card>,
     /// The answer of the card's step: (was it the accept step, the answer).
     consent_slot: Arc<Mutex<Option<(bool, consent::Answer)>>>,
-    /// uiwire item 2: the run length the current chain was started with (Explosions only is never shortened).
-    chain_quick: bool,
+    /// The choice the current chain was started with (its name on Running and Results).
+    chain_choice: Choice,
     // Run lifecycle.
     run: Option<Run>,
     chain: Vec<Pack>,
@@ -748,10 +749,18 @@ impl App {
         self.offered.contains(&p).then_some(p)
     }
 
-    /// User-facing name of `pack` under the current run length.
+    /// The choice Start runs: the v0.2 card's variant, or Explosions only.
+    fn selected_choice(&self) -> Option<Choice> {
+        self.selected_pack().map(|p| if p == Pack::V02 { self.variant } else { Choice::ExplosionsOnly })
+    }
+
+    /// User-facing name of `pack`: the flights pack is named by its choice (Standard or
+    /// Extended benchmark; the running chain's while a run is going), every other pack by
+    /// its short name.
     fn test_label(&self, pack: Pack) -> String {
+        let choice = if self.running() { self.chain_choice } else { self.variant };
         match pack {
-            Pack::V02 => if self.quick { "Standard benchmark" } else { "Extended benchmark" }.to_string(),
+            Pack::V02 if matches!(choice, Choice::Standard | Choice::Extended) => choice.title().to_string(),
             p => p.short().to_string(),
         }
     }
@@ -969,7 +978,7 @@ impl App {
     #[cfg(test)]
     fn launch_plan_for(&self, pack: Pack, parts: &[Pack]) -> std::io::Result<spawn::LaunchPlan> {
         let (pm, rt) = self.launch_inputs();
-        spawn::launch_plan(&self.host, pack, parts, pm, self.fx, self.setup, self.hud.on(), self.quick, rt.as_deref())
+        spawn::launch_plan(&self.host, pack, parts, pm, self.fx, self.setup, self.hud.on(), false, rt.as_deref())
     }
 
     /// R31: the package root whose saves the run will use: a runner's own data
@@ -1373,7 +1382,7 @@ impl App {
             }
         }
         let first_when = plan.first().map(|p| p.when.clone()).unwrap_or_default();
-        let label = session_label.unwrap_or_else(|| self.test_label(Pack::V02));
+        let label = session_label.unwrap_or_else(|| self.chain_choice.title().to_string());
         let mut sh = Shown::new(label.clone(), first_when, plan.first().map(|p| p.dir.clone()));
         sh.test_label = label;
         self.shown = Some(sh);
@@ -1705,7 +1714,7 @@ impl App {
             self.ignore_cargo = false;
             return;
         }
-        let Some(pack) = self.selected_pack() else {
+        let Some(choice) = self.selected_choice() else {
             self.message = "That pack is not available in this build.".into();
             self.ignore_cargo = false;
             return;
@@ -1715,7 +1724,7 @@ impl App {
         self.error = None;
         let avail: Vec<Pack> = EVERY.into_iter().filter(|p| mbench_detect::fsread::is_plain_dir(&p.dir(&self.host.repo_root))).collect();
         let wants_warm = self.warm && !self.warm_done && self.sweep.is_none();
-        let plan = match plan_start(pack, fx, self.quick, wants_warm, &avail) {
+        let plan = match plan_start(choice, fx, wants_warm, &avail) {
             Ok(p) => p,
             Err(m) => {
                 self.message = m.into();
@@ -1723,14 +1732,15 @@ impl App {
                 return;
             }
         };
-        let StartPlan { chain, session, warm: warm_pack, quick: plan_quick, warm_quick } = plan;
+        let StartPlan { chain, session, warm: warm_pack } = plan;
         let warm_skipped = wants_warm && warm_pack.is_none();
         let first = chain[0];
         let save_root = self.save_root();
         let mut facts = self.precheck_facts(first, self.running(), fx, &save_root);
         self.save_state = facts.save;
         facts.child_pid = self.run.as_ref().map(|r| r.pid);
-        let (ovl, quick) = (self.hud.on(), if warm_pack.is_some() { warm_quick } else { plan_quick });
+        // Only the unmeasured warm-up launch is shortened; every scored part runs in full.
+        let (ovl, quick) = (self.hud.on(), warm_pack.is_some());
         let first_parts: Vec<Pack> = if warm_pack.is_none() { session.clone() } else { Vec::new() };
         let ignore_cargo = std::mem::take(&mut self.ignore_cargo);
         match precheck::decide_detail_with(first, &facts, &precheck::game_exe(), ignore_cargo) {
@@ -1749,7 +1759,7 @@ impl App {
                     }
                     self.warm_ranges.clear();
                     self.chain = chain;
-                    self.chain_quick = plan_quick;
+                    self.chain_choice = choice;
                     self.session = session;
                     self.chain_i = 0;
                     self.chain_started = Some(Instant::now());
@@ -2677,7 +2687,11 @@ impl App {
                 self.hud = self.hud.next();
                 self.save_prefs();
             }
-            Act::RunLength(standard) => self.quick = standard,
+            Act::Variant(c) => {
+                if !self.running() && args::BENCH_CHOICES.contains(&c) {
+                    self.variant = c;
+                }
+            }
             Act::ToggleFx => {
                 // Explosions only is fixed-length: its card hides the toggle and ignores it.
                 if self.selected_pack() == Some(Pack::V02Fx) {
@@ -3627,7 +3641,8 @@ impl App {
         let save_root = self.save_root();
         let facts = self.precheck_facts(pack, false, fx, &save_root);
         let parts = self.session_parts_at(self.chain_i).to_vec();
-        let quick = self.chain_quick;
+        // A later launch is always a scored part (the warm-up is the first), never shortened.
+        let quick = false;
         match precheck::decide_detail(pack, &facts, &precheck::game_exe()) {
             Err(b) if b.refusal == precheck::Refusal::GameRunning && since.elapsed() < Duration::from_secs(60) => {}
             Err(b) => self.stop_chain(&b.text()),
@@ -3945,11 +3960,11 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
         pm: true,
         hud: prefs.hud,
         fx: true,
-        quick: true,
+        variant: Choice::Standard,
         offered: Vec::new(),
         consent: None,
         consent_slot: Arc::new(Mutex::new(None)),
-        chain_quick: true,
+        chain_choice: Choice::Standard,
         run: None,
         chain: Vec::new(),
         session: Vec::new(),
@@ -4119,7 +4134,7 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
         app.message = "No pack is available in this build yet.".into();
     }
     if !mbench_sweep::paths::repo_root_ok(&app.host.repo_root) {
-        app.message = "The benchmark files (packs and tools) are missing beside this program. Extract the full Medusa Bench folder again and start the launcher from it.".into();
+        app.message = "The benchmark files are missing: MedusaBench.exe only uses the app folder right beside it (with mbench.exe, packs and tools), and it is missing or incomplete. Extract the whole Medusa Bench zip again into a new, empty folder, keep the app folder beside MedusaBench.exe, and start MedusaBench.exe from there.".into();
     }
     if !cfg!(test) {
         app.refresh_save();
@@ -4135,7 +4150,8 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
 const ANOTHER_OPEN: &str = "Another launcher is already open.";
 
 /// uiwire item 2: the launches one press of Start makes, in order (the pure
-/// part of `start_inner`, shared with the golden command-line test).
+/// part of `start_inner`, shared with the golden command-line test). Only the
+/// warm-up launch (the first in `chain` when `warm` is set) gets `--quick`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct StartPlan {
     /// Every launch in order (the warm-up first, when there is one).
@@ -4143,34 +4159,25 @@ struct StartPlan {
     /// The parts of the last launch when it is one OL1 session, else empty.
     session: Vec<Pack>,
     warm: Option<Pack>,
-    /// `--quick` for this chain: the Standard choice on the v0.2 card only.
-    quick: bool,
-    /// `--quick` for the warm-up launch (the first in `chain` when `warm` is
-    /// set): the chain's own value, and always for Explosions only, whose
-    /// warm-up is a shortened run of the same pack rather than a second full run.
-    warm_quick: bool,
 }
 
-/// The plan of one Start: `pack` is the card's pack, `avail` the packs on disk.
-/// Only launchable (v0.2) packs ever enter it.
-fn plan_start(pack: Pack, fx: bool, quick_choice: bool, wants_warm: bool, avail: &[Pack]) -> Result<StartPlan, &'static str> {
+/// The plan of one Start: `choice` is the picker's choice, `avail` the packs on disk.
+/// Only launchable (v0.2) packs ever enter it, and every part of the choice must be on disk.
+fn plan_start(choice: Choice, fx: bool, wants_warm: bool, avail: &[Pack]) -> Result<StartPlan, &'static str> {
     const MISSING: &str = "A part of that test is not available in this build.";
-    // Explosions only is fixed-length: the hidden Standard/Extended choice never shortens it.
-    let quick = quick_choice && pack == Pack::V02;
-    let want = pack.parts_q(fx, quick);
+    let want = choice.parts(fx);
     let chain: Vec<Pack> = want.iter().copied().filter(|p| avail.contains(p)).collect();
-    if chain.first() != Some(&pack) || (pack == Pack::V02 && chain.len() != want.len()) || !chain.iter().all(|p| p.launchable()) {
+    if chain.is_empty() || chain.len() != want.len() || !chain.iter().all(|p| p.launchable()) {
         return Err(MISSING);
     }
     let session = if args::one_launch(&chain) { chain.clone() } else { Vec::new() };
-    let mut chain = if session.is_empty() { chain } else { vec![pack] };
+    let mut chain = if session.is_empty() { chain } else { vec![chain[0]] };
     let bench_parts: Vec<Pack> = if session.is_empty() { chain.clone() } else { session.clone() };
     let warm = if wants_warm { warmup::pick_pack(&bench_parts, avail).filter(|w| w.launchable()) } else { None };
     if let Some(w) = warm {
         chain.insert(0, w);
     }
-    let warm_quick = quick || (warm.is_some() && pack == Pack::V02Fx);
-    Ok(StartPlan { chain, session, warm, quick, warm_quick })
+    Ok(StartPlan { chain, session, warm })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5164,40 +5171,46 @@ mod tests {
     #[test]
     fn card_text_has_no_path_and_cards_map_to_offered_packs() {
         with_app(|app| {
-            assert!(app.quick, "Standard (quick) is the default");
+            assert_eq!(app.variant, Choice::Standard, "Standard is the default");
             for fx in [false, true] {
                 for card in 0..CARD_COUNT {
-                    let pack = card_pack(card);
-                    app.fx = fx;
-                    app.quick = card == CARD_V02;
-                    let (n, d, m) = app.card_info(pack);
-                    for t in [n.clone(), d.clone(), m.to_string()] {
-                        assert!(!t.contains('\\') && !t.contains('/') && !t.contains(":/"), "{t}");
-                    }
-                    assert!(args::OFFERED.contains(&pack), "{pack:?}");
-                    if pack == Pack::V02 {
-                        let lead = if fx { "Flights, driving and close explosions." } else { "Flights and driving." };
-                        assert!(d.starts_with(lead), "fx={fx}: {d}");
-                        assert_eq!(d.contains("explosions"), fx, "fx={fx}: {d}");
+                    for v in args::BENCH_CHOICES {
+                        let pack = card_pack(card);
+                        app.fx = fx;
+                        app.variant = v;
+                        let (n, d, m) = app.card_info(pack);
+                        for t in [n.clone(), d.clone(), m.to_string()] {
+                            assert!(!t.contains('\\') && !t.contains('/') && !t.contains(":/"), "{t}");
+                        }
+                        assert!(args::OFFERED.contains(&pack), "{pack:?}");
+                        if pack == Pack::V02 {
+                            assert_eq!(n, v.title());
+                            assert_eq!(d.contains("explosions"), fx && v != Choice::Skyline, "fx={fx} {v:?}: {d}");
+                            assert!(m.starts_with("About ") && m.ends_with("minutes"), "{m}");
+                        }
                     }
                 }
             }
             assert_eq!(card_pack(CARD_V02), Pack::V02, "v0.2 is the first card");
-            assert_eq!(card_pack(CARD_FX), Pack::V02Fx, "Explosions only runs the current v02-combat pack");
-            // Only Standard/Extended and Explosions are offered; legacy and motion cards are gone.
+            assert_eq!(card_pack(CARD_FX), Pack::V02Fx, "Explosions only runs the current v02-explosions pack");
+            // Only the benchmark card and Explosions are offered; legacy and motion cards are gone.
             app.offered = args::offered_with(true, |_| true);
             assert_eq!(app.offered, vec![Pack::V02, Pack::V02Fx]);
             app.fx = true;
-            app.quick = true;
-            let (title, _, meta) = app.card_info(Pack::V02);
-            assert_eq!(title, "Standard benchmark");
-            assert!(meta.contains("10 minutes"));
-            app.quick = false;
-            let (title, _, meta) = app.card_info(Pack::V02);
-            assert_eq!(title, "Extended benchmark");
-            assert!(meta.contains("16 to 20 minutes"), "measured Extended length");
+            for (v, title, meta) in [
+                (Choice::Standard, "Standard benchmark", "About 15 minutes"),
+                (Choice::Extended, "Extended benchmark", "About 30 minutes"),
+                (Choice::Night, "Night benchmark", "About 22 minutes"),
+                (Choice::Skyline, "City skyline", "About 20 minutes"),
+            ] {
+                app.variant = v;
+                assert_eq!(app.card_info(Pack::V02), (title.to_string(), v.about(true).to_string(), meta));
+            }
+            app.card = CARD_FX;
             assert_eq!(app.card_info(Pack::V02Fx).0, "Explosions only");
-            assert!(crate::args::Pack::V02.plain().contains("16 to 20 minutes"));
+            assert_eq!(app.selected_choice(), Some(Choice::ExplosionsOnly));
+            app.card = CARD_V02;
+            assert_eq!(app.selected_choice(), Some(Choice::Skyline));
             assert_eq!(change_color(5.0, Some(true)), th::DIM);
             assert_eq!(change_color(5.0, Some(false)), th::OK);
             assert_eq!(change_color(-5.0, Some(false)), th::BAD);
@@ -6316,7 +6329,7 @@ mod tests {
         let mut q = valid_report(40.0);
         q.quick = true;
         let c = super::views_results::combine_reports(&[&q, &valid_report(60.0)]);
-        assert!(c.issues.iter().any(|s| s.contains("Standard and Extended")), "{:?}", c.issues);
+        assert!(c.issues.iter().any(|s| s.contains("shortened and full-length")), "{:?}", c.issues);
         assert!(c.score.is_none());
         let mut sb = valid_report(60.0);
         sb.score_basis = "rendered";
@@ -6643,16 +6656,18 @@ mod tests {
             // Benchmark start.
             app.dest = Dest::Benchmark;
             app.setup = Setup::default();
-            app.quick = true;
+            app.variant = Choice::Standard;
             app.fx = true;
             app.pm = true;
             app.hud = overlay::HudLevel::Strip;
             app.card = 0;
             app.offered = args::offered(&app.host.repo_root, app.fx);
             audit_sizes(app, "start default standard");
-            app.quick = false;
-            audit_sizes(app, "start extended");
-            app.quick = true;
+            for v in [Choice::Extended, Choice::Night, Choice::Skyline] {
+                app.variant = v;
+                audit_sizes(app, &format!("start {}", v.name()));
+            }
+            app.variant = Choice::Standard;
             app.fx = false;
             app.card = 0;
             app.offered = args::offered(&app.host.repo_root, app.fx);
@@ -6911,6 +6926,33 @@ mod tests {
         });
     }
 
+    /// 0.1.1 tidy-up: at 1120x800 and no scrolling, the "3. Options" row of the Start screen
+    /// sits fully above the status bar for every choice (no extra line under the selector).
+    #[test]
+    fn start_options_row_is_visible_without_scrolling_at_1120x800() {
+        with_app(|app| {
+            app.dest = Dest::Benchmark;
+            app.fx = true;
+            app.offered = args::offered(&app.host.repo_root, app.fx);
+            let footer = crate::shell::Layout::new(Rc::new(0, 0, 1120, 800)).footer;
+            for c in args::CHOICES {
+                if c == Choice::ExplosionsOnly {
+                    app.card = CARD_FX;
+                } else {
+                    app.card = CARD_V02;
+                    app.variant = c;
+                }
+                app.ui_state.borrow_mut().set_scroll("main", 0.0);
+                let _ = app.render_to_canvas(1120, 800);
+                let _ = app.render_to_canvas(1120, 800);
+                for id in ["opt-pm", "opt-hud", "opt-warm"] {
+                    let r = hit_by_id(app, k::id_of(id)).unwrap_or_else(|| panic!("{id} not drawn for {c:?}"));
+                    assert!(r.y >= 0 && r.y + r.h <= footer.y, "{id} for {c:?}: {r:?} is not above the status bar at {}", footer.y);
+                }
+            }
+        });
+    }
+
     /// Dev aid, not a gate: with `MBENCH_UI_SHOTS_DIR=<folder>` set, paints the
     /// P2a screens and states into the off-screen canvas and writes `<name>.bmp`
     /// files there. `cargo test -p mbench-ui render_screens -- --ignored`.
@@ -7063,19 +7105,31 @@ mod tests {
         app.runtime_pick.selected = 1;
         app.dest = Dest::Benchmark;
         app.setup = Setup::default();
-        app.quick = false;
+        app.variant = Choice::Extended;
         app.fx = true;
         app.pm = true;
         app.hud = overlay::HudLevel::Strip;
         app.card = 0;
         app.offered = args::offered(&app.host.repo_root, app.fx);
         shot(&mut app, "ui-p2a-start");
-        app.quick = true;
+        app.variant = Choice::Standard;
         shot(&mut app, "ui-p2a-start-quick");
+        // 0.1.1: the Start screen for each of the five choices (Include Explosions ticked).
+        for (i, c) in args::CHOICES.into_iter().enumerate() {
+            if c == Choice::ExplosionsOnly {
+                app.card = CARD_FX;
+            } else {
+                app.card = CARD_V02;
+                app.variant = c;
+            }
+            shot(&mut app, &format!("ui-start-choice-{}-{}", i + 1, c.name().to_ascii_lowercase().replace(' ', "-")));
+        }
+        app.card = CARD_V02;
+        app.variant = Choice::Standard;
         app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0-rc5".into(), latest: "v0.1.0".into(), available: true, manual: false, ..Default::default() });
         shot(&mut app, "ui-start-update-notice");
         app.update_answer = None;
-        app.quick = false;
+        app.variant = Choice::Extended;
         app.setup = Setup { my_settings: true, profile: profile::Profile { console: Console::SeriesS, res: profile::Res::P1440 }, upscaler: profile::Upscaler::Quality };
         shot(&mut app, "ui-p2a-start-my-settings");
         app.setup = Setup::default();
@@ -7096,7 +7150,7 @@ mod tests {
         app.tool_tail = None;
         app.fx = true;
         app.offered = args::offered(&app.host.repo_root, app.fx);
-        app.quick = true;
+        app.variant = Choice::Standard;
         app.hud = overlay::HudLevel::Strip;
         app.hud = overlay::HudLevel::Advanced;
         app.card = 0;
@@ -7556,14 +7610,14 @@ mod tests {
     #[test]
     fn start_controls_respect_profile_and_options() {
         with_app(|app| {
-            assert!(app.quick, "Standard (quick) is the default");
+            assert_eq!(app.variant, Choice::Standard, "Standard is the default");
             frame(app, 1120, 1400);
             assert!(hit_named(app, "test-card-0").is_some());
             assert!(hit_named(app, "test-card-1").is_some());
             assert!(hit_named(app, "test-card-2").is_none(), "legacy cards are gone");
             assert!(hit_named(app, "test-card-3").is_none(), "motion/extra cards are gone");
             assert!(has_text(app, "Standard benchmark"));
-            assert!(has_text(app, "Standard: about 10 minutes"));
+            assert!(has_text(app, "About 15 minutes"));
             assert!(has_text(app, "Warm up shaders first (runs the first part once, not scored)"));
             assert!(!has_text(app, "adds about 10 minutes"), "the warm-up length varies with the benchmark's first part");
             assert!(tap_named(app, "test-card-1", 1120, 1400));
@@ -7572,16 +7626,38 @@ mod tests {
             assert!(has_text(app, "Explosions only"));
             assert!(tap_named(app, "test-card-0", 1120, 1400));
             assert_eq!(app.card, 0);
-            // Standard vs Extended replaces the old Quick mode checkbox.
+            // One selector: Standard, Extended, Night, City skyline (Explosions only is its own card).
             frame(app, 1120, 1400);
             assert!(hit_named(app, "opt-quick").is_none(), "Quick mode checkbox is gone");
-            assert!(tap_child(app, "run-length", 1, 1120, 1400));
-            assert!(!app.quick, "Extended is the long run");
-            frame(app, 1120, 1400);
-            assert!(has_text(app, "Extended benchmark"));
-            assert!(has_text(app, "Extended: about 16 to 20 minutes"));
+            for (i, (v, title, meta)) in [
+                (Choice::Extended, "Extended benchmark", "About 30 minutes"),
+                (Choice::Night, "Night benchmark", "About 22 minutes"),
+                (Choice::Skyline, "City skyline", "About 20 minutes"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                assert!(tap_child(app, "run-length", i + 1, 1120, 1400), "{v:?}");
+                assert_eq!(app.variant, v);
+                frame(app, 1120, 1400);
+                assert!(has_text(app, title) && has_text(app, meta), "{v:?}");
+                assert!(violations(app).is_empty(), "{:?}", violations(app));
+            }
+            assert!(hit_by_id(app, k::child_id(k::id_of("run-length"), 4)).is_none(), "four entries on the benchmark card");
+            // The selector sits in "1. Choose a test", right under the cards it changes and above
+            // "2. Setup"; at 1120x800 it is on screen without scrolling.
+            for (w, h) in [(1120, 1400), (1120, 800)] {
+                frame(app, w, h);
+                let card = hit_named(app, "test-card-0").expect("card");
+                let sel = hit_by_id(app, k::child_id(k::id_of("run-length"), 3)).expect("selector");
+                let setup = hit_by_id(app, k::child_id(k::id_of("setup-mode"), 0)).expect("setup mode");
+                assert!(card.y + card.h <= sel.y && sel.y + sel.h < setup.y, "{card:?} {sel:?} {setup:?}");
+                assert!(sel.y + sel.h <= h, "selector visible at {w}x{h}: {sel:?}");
+                let toggle = hit_named(app, "opt-pm").expect("options");
+                assert!(toggle.y > setup.y, "the checkboxes stay in 3. Options");
+            }
             assert!(tap_child(app, "run-length", 0, 1120, 1400));
-            assert!(app.quick);
+            assert_eq!(app.variant, Choice::Standard);
             frame(app, 1120, 1400);
             assert!(has_text(app, "Standard benchmark"));
             // Turning Explosions off hides its card; the active Standard card stays offered and selected.
@@ -7709,7 +7785,7 @@ mod tests {
         with_app(|app| {
             app.fx = true;
             app.fill_picker();
-            app.quick = false; // Extended chosen on the v0.2 card
+            app.variant = Choice::Extended; // Extended chosen on the v0.2 card
             app.card = 1; // Explosions only
             frame(app, 1120, 1400);
             assert!(hit_by_id(app, k::child_id(k::id_of("run-length"), 0)).is_none(), "Standard/Extended hidden for Explosions only");
@@ -7717,9 +7793,9 @@ mod tests {
             assert!(hit_named(app, "opt-fx").is_none(), "Include Explosions hidden for Explosions only");
             assert!(!has_text(app, "Include Explosions"), "toggle label hidden with its control");
             let all = texts(app).join("\n");
-            assert!(all.contains("one fixed length"), "neutral hint shown: {all}");
-            assert!(!all.contains("Extended: the long benchmark"), "{all}");
-            assert!(!all.contains("Standard: the shortened"), "{all}");
+            assert!(all.contains("one fixed scene"), "neutral hint shown: {all}");
+            assert!(!all.contains("Extended: every flight"), "{all}");
+            assert!(!all.contains("Standard: every flight"), "{all}");
             assert!(has_text(app, "Explosions only"));
             assert!(violations(app).is_empty(), "{:?}", violations(app));
             // Unticking cannot hide the active Explosions only card even if the action is reached directly.
@@ -7729,7 +7805,7 @@ mod tests {
             app.card = 0;
             frame(app, 1120, 1400);
             assert!(hit_by_id(app, k::child_id(k::id_of("run-length"), 1)).is_some());
-            assert!(has_text(app, "Extended: the long benchmark"));
+            assert!(has_text(app, Choice::Extended.title()));
             assert!(hit_named(app, "opt-fx").is_some(), "Include Explosions shown on the v0.2 card");
             assert!(has_text(app, "Include Explosions"));
             assert!(violations(app).is_empty(), "{:?}", violations(app));
@@ -8650,7 +8726,7 @@ mod tests {
             frame(app, 1120, 1400);
             let all = texts(app).join("\n");
             assert!(all.contains("Saved to") && all.contains("medusa-bench-v0.2.0.zip"), "{all}");
-            assert!(all.contains("copy everything inside its MedusaBench folder into") && !all.contains("over the app folder"), "{all}");
+            assert!(all.contains("extract the zip into a new, empty folder, or delete your old Medusa Bench folder") && all.contains("Do not extract it over the old folder"), "{all}");
             assert!(hit_named(app, "sys-update-open").is_some());
             // A failed check shows the launcher's own sentence, not the helper text.
             app.update_answer = Some(spawn::UpdateCheck { ok: false, code: "FETCH_HTTP_FAILED".into(), text: "child text must not be shown".into(), ..Default::default() });
@@ -9231,14 +9307,15 @@ mod tests {
     }
 
     /// The child command lines one Start makes, in order (warm-up first): the
-    /// same plan, quick choice and per-launch argument builder `start_inner` uses.
+    /// same plan and per-launch argument builder `start_inner` and `next_part` use
+    /// (only the warm-up launch is shortened).
     #[allow(clippy::too_many_arguments)]
-    fn start_lines(host: &Host, pack: Pack, fx: bool, quick: bool, warm: bool, setup: Setup, hud: overlay::HudLevel, pm: bool, avail: &[Pack]) -> Vec<String> {
-        let plan = plan_start(pack, fx, quick, warm, avail).expect("every offered choice plans");
+    fn start_lines(host: &Host, choice: Choice, fx: bool, warm: bool, setup: Setup, hud: overlay::HudLevel, pm: bool, avail: &[Pack]) -> Vec<String> {
+        let plan = plan_start(choice, fx, warm, avail).expect("every offered choice plans");
         let mut lines = Vec::new();
         for (i, p) in plan.chain.iter().enumerate() {
             let parts: &[Pack] = if !plan.session.is_empty() && i + 1 == plan.chain.len() { &plan.session } else { &[] };
-            let q = if plan.warm.is_some() && i == 0 { plan.warm_quick } else { plan.quick };
+            let q = plan.warm.is_some() && i == 0;
             let lp = spawn::launch_plan(host, *p, parts, pm, fx, setup, hud.on(), q, None).expect("launch plan");
             assert!(p.launchable() && parts.iter().all(|q| q.launchable()), "a legacy pack in the chain");
             let line: Vec<String> = lp.argv.iter().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -9260,11 +9337,12 @@ mod tests {
         let host = Host { env: mbench_detect::scan::HostEnv::default(), state_dir: None, config: mbench_detect::config::Config::default(), repo_root: PathBuf::from(r"C:\mbench"), mbench_exe: None };
         let avail = EVERY.to_vec();
         // The window's own start-up state (with_app changes none of these fields).
-        let mut d: Option<(Pack, bool, bool, bool, Setup, bool)> = None;
+        let mut d: Option<(Choice, bool, bool, Setup, bool)> = None;
         with_app(|app| {
-            d = Some((card_pack(app.card), app.fx, app.quick, app.warm, app.setup, app.pm));
+            d = Some((app.selected_choice().expect("a card is selected"), app.fx, app.warm, app.setup, app.pm));
         });
-        let (dpack, dfx, dquick, dwarm, dsetup, dpm) = d.expect("default state");
+        let (dchoice, dfx, dwarm, dsetup, dpm) = d.expect("default state");
+        assert_eq!(dchoice, Choice::Standard, "Standard is the default");
         let dhud = crate::prefs::Prefs::default().hud;
         assert!(dpm, "frame capture is on by default");
         let mut out = String::from("# Medusa Bench launcher: every Start choice and its child command lines (mbench.exe <args>).\n# Generated by mbench-ui ui::tests::start_command_lines_golden; frame capture as on a first start (on), no runner.\n");
@@ -9274,22 +9352,27 @@ mod tests {
                 out.push_str(&format!("  {}: {l}\n", i + 1));
             }
         };
-        block("First click on Start: launcher defaults (frame capture on)", start_lines(&host, dpack, dfx, dquick, dwarm, dsetup, dhud, dpm, &avail));
-        block("Launcher defaults, frame capture off", start_lines(&host, dpack, dfx, dquick, dwarm, dsetup, dhud, false, &avail));
-        let choices: [(&str, Pack, bool, bool); 5] = [
-            ("Standard, Include Explosions on", Pack::V02, true, true),
-            ("Standard, Include Explosions off", Pack::V02, false, true),
-            ("Extended, Include Explosions on", Pack::V02, true, false),
-            ("Extended, Include Explosions off", Pack::V02, false, false),
-            ("Explosions only", Pack::V02Fx, true, true),
-        ];
-        for (name, pack, fx, quick) in choices {
+        block("First click on Start: launcher defaults (frame capture on)", start_lines(&host, dchoice, dfx, dwarm, dsetup, dhud, dpm, &avail));
+        block("Launcher defaults, frame capture off", start_lines(&host, dchoice, dfx, dwarm, dsetup, dhud, false, &avail));
+        // Every choice with Include Explosions on and off (Explosions only exists only with it on;
+        // City skyline has no explosions part, so both of its rows are the same).
+        let mut choices: Vec<(String, Choice, bool)> = Vec::new();
+        for c in args::CHOICES {
+            for fx in [true, false] {
+                if c == Choice::ExplosionsOnly && !fx {
+                    continue;
+                }
+                let name = if c == Choice::ExplosionsOnly { c.name().to_string() } else { format!("{}, Include Explosions {}", c.name(), if fx { "on" } else { "off" }) };
+                choices.push((name, c, fx));
+            }
+        }
+        for (name, choice, fx) in choices {
             for warm in [false, true] {
                 for hud in [overlay::HudLevel::Off, overlay::HudLevel::Strip] {
                     for personal in [false, true] {
                         let setup = Setup { my_settings: personal, ..Setup::default() };
                         let title = format!("{name} | warm-up {} | HUD {} | personal settings {}", if warm { "on" } else { "off" }, hud.label(), if personal { "on" } else { "off" });
-                        block(&title, start_lines(&host, pack, fx, quick, warm, setup, hud, dpm, &avail));
+                        block(&title, start_lines(&host, choice, fx, warm, setup, hud, dpm, &avail));
                     }
                 }
             }
@@ -9300,11 +9383,20 @@ mod tests {
             let _ = ensure_output_dir(&d) && write_shot(&d, "start-commands.actual.txt", out.as_bytes());
             panic!("the Start command lines changed; actual written to {}", d.join("start-commands.actual.txt").display());
         }
-        // The Explosions-only card runs v02-combat, never the legacy v01-fx, and is never shortened.
-        assert!(golden.contains(r"--pack C:\mbench\packs\v02-combat --probe vs-combat"));
-        assert!(!golden.contains("v01-fx"));
-        // The first-click block runs with frame capture; the capture-off row does not.
         let first = golden.split("\n[").nth(1).expect("first block");
+        // The Explosions-only card runs v02-explosions, never the 0.1.0 v02-combat or the legacy v01-fx.
+        assert!(golden.contains(r"--pack C:\mbench\packs\v02-explosions --probe vs-combat"));
+        assert!(!golden.contains("v01-fx") && !golden.contains("v02-combat"));
+        // A: no scored launch is shortened; only a warm-up line (the first of a warm-up block) has --quick.
+        for blk in golden.split("\n[").skip(1) {
+            let warm = blk.contains("| warm-up on");
+            for (i, l) in blk.lines().skip(1).enumerate() {
+                assert_eq!(l.ends_with("--quick"), warm && i == 0, "{blk}");
+            }
+        }
+        // The default Standard is one launch of the full flights, the drive and v02-explosions.
+        assert!(first.contains(r"--session C:\mbench\packs\v02 C:\mbench\packs\v02-drive C:\mbench\packs\v02-explosions --probe vs-full"), "{first}");
+        // The first-click block runs with frame capture; the capture-off row does not.
         assert!(first.starts_with("First click on Start") && first.contains("--presentmon"), "{first}");
         let off = golden.split("\n[").nth(2).expect("capture-off block");
         assert!(off.starts_with("Launcher defaults, frame capture off") && !off.contains("--presentmon"), "{off}");
@@ -9507,7 +9599,7 @@ mod tests {
             assert!(!app.warm, "warm-up is opt-in");
         });
         let avail = crate::args::EVERY.to_vec();
-        for next in [vec![Pack::V02], vec![Pack::V02, Pack::V02Drive, Pack::V02DriveFast], vec![Pack::V02Fx]] {
+        for next in args::CHOICES.map(|c| c.parts(true)) {
             let w = warmup::pick_pack(&next, &avail).expect("a warm-up pack");
             assert_eq!(w, next[0], "the benchmark's own first part");
             let chain = warmup::chain_with(w, &next);
@@ -9555,7 +9647,7 @@ mod tests {
             assert!(a.iter().any(|x| x == "--presentmon") && !a.iter().any(|x| x.contains("allow-unpinned")), "{a:?}");
             assert_eq!(single.pm_env.as_deref(), Some(pm_path.as_str()));
             // One-launch session path (OL1).
-            let parts = Pack::V02.parts_q(false, true);
+            let parts = Choice::Standard.parts(false);
             assert!(args::one_launch(&parts));
             let sess = app.launch_plan_for(Pack::V02, &parts).expect("session plan");
             let sa = flat(&sess);
@@ -10645,21 +10737,24 @@ mod tests {
         });
     }
 
-    /// Task C: the install sentence names the folder to extract into, so the zip's
-    /// MedusaBench folder replaces the app's files instead of nesting a second one.
+    /// 0.1.1: the install sentence asks for a new folder (or deleting the old one first),
+    /// never extracting over the old folder, and names the program folder (the parent of
+    /// `app\` in the one-program layout).
     #[test]
-    fn update_install_sentence_names_where_to_extract() {
+    fn update_install_sentence_asks_for_a_new_folder() {
         use super::views_system::update_install_sentence;
         let home = std::path::Path::new(r"C:\Users\x");
-        let s = update_install_sentence(Some(std::path::Path::new(r"C:\Users\x\Downloads\mbench-v0.1.0-rc5-windows-x64\MedusaBench")), Some(home));
-        assert!(s.contains(r"extract the zip into %USERPROFILE%\Downloads\mbench-v0.1.0-rc5-windows-x64 (the folder that holds your MedusaBench folder)"), "{s}");
-        assert!(s.contains("replace the files") && !s.contains("over the app folder"), "{s}");
-        let s = update_install_sentence(Some(std::path::Path::new(r"D:\medusabench")), None);
-        assert!(s.contains(r"extract the zip into D:\ "), "{s}");
+        let s = update_install_sentence(Some(std::path::Path::new(r"C:\Users\x\Downloads\MedusaBench\app")), Some(home));
+        assert!(s.contains("extract the zip into a new, empty folder, or delete your old Medusa Bench folder (%USERPROFILE%\\Downloads\\MedusaBench) first"), "{s}");
+        assert!(s.contains("Do not extract it over the old folder") && s.contains("start MedusaBench.exe"), "{s}");
+        assert!(!s.contains("replac") && !s.contains("mbench-launcher.exe"), "{s}");
+        // Flat 0.1.0 or developer layout: the tool's own folder is the program folder.
         let s = update_install_sentence(Some(std::path::Path::new(r"D:\Tools\mbench")), None);
-        assert!(s.contains(r"copy everything inside its MedusaBench folder into D:\Tools\mbench, replacing the files"), "{s}");
+        assert!(s.contains(r"delete your old Medusa Bench folder (D:\Tools\mbench) first"), "{s}");
+        let s = update_install_sentence(Some(std::path::Path::new(r"D:\APP")), None);
+        assert!(s.contains(r"(D:\) first"), "{s}");
         let s = update_install_sentence(None, None);
-        assert!(s.contains("the folder that holds mbench-launcher.exe"), "{s}");
+        assert!(s.contains("into a new, empty folder, or delete your old Medusa Bench folder first"), "{s}");
     }
 
     #[test]

@@ -13,7 +13,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # Entry names (folder/file, forward slashes, as make-release.ps1 writes them) that may be a DLL.
-$DllAllow = @('MedusaBench/bundle/ViceHook.dll')
+# Since 0.1.1 the bundle sits under app\ (one-program layout, release-layout.ps1).
+$DllAllow = @('MedusaBench/app/bundle/ViceHook.dll')
 # Names that must never ship, whatever folder they are in (the exclude list).
 $NeverShip = @('mbench_canary.dll')
 

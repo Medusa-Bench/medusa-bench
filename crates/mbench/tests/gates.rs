@@ -943,7 +943,19 @@ fn lock_packages(lock: &str) -> std::collections::BTreeSet<String> {
 /// new registry package).
 /// N6 named edit: `mbench-ui 0.1.0` added (path member, no new registry package).
 /// Install wizard named edit: `mbench-setup 0.1.0` added (path member, no new registry package).
-const LOCK_MEMBERS: [&str; 8] = ["mbench-vicehook 0.1.0", "mbench-runtime 0.1.0", "mbench-pack 0.1.0", "mbench-sweep 0.1.0", "mbench-submit 0.1.0", "mbench-score 0.1.0", "mbench-ui 0.1.0", "mbench-setup 0.1.0"];
+/// 0.1.1 named edit: the members carry the workspace version ([`WS_VERSION`]) instead of a fixed
+/// 0.1.0; the names, the no-source rule and every registry check are unchanged.
+const LOCK_MEMBER_NAMES: [&str; 8] = ["mbench-vicehook", "mbench-runtime", "mbench-pack", "mbench-sweep", "mbench-submit", "mbench-score", "mbench-ui", "mbench-setup"];
+
+/// The workspace version now, and the one the S6 base lock was made at. Path packages (no
+/// `source =`) of the base at [`BASE_WS_VERSION`] are compared at [`WS_VERSION`], so a version
+/// bump of the workspace alone is no lock delta; a registry package is never re-versioned.
+const WS_VERSION: &str = env!("CARGO_PKG_VERSION");
+const BASE_WS_VERSION: &str = "0.1.0";
+
+fn lock_members() -> Vec<String> {
+    LOCK_MEMBER_NAMES.iter().map(|n| format!("{n} {WS_VERSION}")).collect()
+}
 
 /// V1-3 SECV13-7 named gate edit: the exact registry packages V1-3 adds to
 /// the lock (`toml` with default features off, `parse` + `serde`, and its
@@ -998,8 +1010,16 @@ fn v13_lock_violations(base: &str, now: &str) -> Vec<String> {
 
 /// Packages added to / removed from `base` in `now`, except the path members.
 fn s6_lock_delta(base: &str, now: &str) -> Vec<String> {
-    let (a, b) = (lock_packages(base), lock_packages(now));
-    let mut d: Vec<String> = b.difference(&a).filter(|p| !LOCK_MEMBERS.contains(&p.as_str())).map(|p| format!("added {p}")).collect();
+    let a: std::collections::BTreeSet<String> = lock_packages(base)
+        .into_iter()
+        .map(|p| match p.strip_suffix(&format!(" {BASE_WS_VERSION}")) {
+            Some(name) if !p.contains(" source=") => format!("{name} {WS_VERSION}"),
+            _ => p,
+        })
+        .collect();
+    let b = lock_packages(now);
+    let members = lock_members();
+    let mut d: Vec<String> = b.difference(&a).filter(|p| !members.contains(p)).map(|p| format!("added {p}")).collect();
     d.extend(a.difference(&b).map(|p| format!("removed {p}")));
     d
 }
@@ -1019,8 +1039,8 @@ fn s6_9_4_lock_package_set_unchanged() {
     let base = vendored.replace("name = \"lbench", "name = \"mbench");
     assert!(lock_packages(&base).len() > 50, "base Cargo.lock not readable");
     let now = std::fs::read_to_string(workspace().join("Cargo.lock")).unwrap();
-    for member in LOCK_MEMBERS {
-        assert!(lock_packages(&now).contains(member), "{member}");
+    for member in lock_members() {
+        assert!(lock_packages(&now).contains(&member), "{member}");
     }
     let bad = v13_lock_violations(&base, &now);
     assert!(bad.is_empty(), "Cargo.lock package set differs from S6 base + V1-3's named set:\n{}", bad.join("\n"));

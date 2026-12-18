@@ -27,7 +27,7 @@ body:
     attributes:
       label: Component
       options:
-        - Launcher (mbench-launcher)
+        - Launcher (MedusaBench.exe)
         - Host tool / CLI (mbench)
         - Director plugin
         - Scene packs

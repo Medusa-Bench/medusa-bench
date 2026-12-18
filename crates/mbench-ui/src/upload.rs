@@ -32,8 +32,11 @@ const RESULT_PREFIX: &str = "https://medusabench.com/r/";
 pub const FILES: usize = 1;
 /// The longest helper line read (the longest refusal sentence is about 220 bytes).
 pub const MAX_LINE: usize = 512;
-/// More lines than the contract can produce for one file (4) with room to spare.
-pub const MAX_LINES: usize = 8;
+/// The helper's file cap (`UPLOAD_MAX_FILES` in `mbench_fetch.rs`, 6 since 0.1.1).
+pub const HELPER_MAX_FILES: usize = 6;
+/// The longest stdout the contract allows: one `RESULT` line per file plus `CODE`,
+/// `APPROVED` and the last line (the launcher itself sends one file, so four lines).
+pub const MAX_LINES: usize = HELPER_MAX_FILES + 3;
 
 /// After a contract break while approved, the most output still read (and dropped).
 pub const DRAIN_MAX: usize = 1 << 20;
@@ -526,6 +529,10 @@ mod tests {
             p.finish(Finish::Exited, Some(0));
             assert!(matches!(p.end, Some(End::Broken(_))), "{c:?}");
         }
+        // The line cap follows the helper's file cap (one RESULT line per file plus three).
+        let fetch = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mbench/src/bin/mbench_fetch.rs")).unwrap();
+        assert!(fetch.contains(&format!("const UPLOAD_MAX_FILES: usize = {HELPER_MAX_FILES};")), "helper and launcher caps agree");
+        assert_eq!(MAX_LINES, 9);
         // Too many lines: the cap holds even for a stream of refusals.
         let many: Vec<String> = (0..MAX_LINES + 2).map(|_| "x".to_string()).collect();
         let m = Mutex::new(Progress::default());

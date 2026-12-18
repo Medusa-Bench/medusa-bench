@@ -482,7 +482,7 @@ pub fn plain_code(code: &str) -> String {
         "WEATHER_UNVERIFIED" => "weather not verified".into(),
         // smallfix item 10: the catalogue's note codes in short words (does the result count?).
         "DIRECTOR_DRIFT" => "the scene script ran a little slow; the result still counts".into(),
-        "DIRECTOR_STALL" => "the game paused briefly; the result still counts".into(),
+        "DIRECTOR_STALL" | "LONG_FRAMES" => "the game paused briefly; the result still counts".into(),
         "COUNTER_DISAGREE" => "the game's timer and the PC clock disagreed, so this measurement is left out".into(),
         "WINDOW_STALL" => "the game stalled during the measurement".into(),
         "DIRECTOR_REFUSED" => "the scripted run was refused a step".into(),

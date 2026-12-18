@@ -128,7 +128,7 @@ Missing source parameters fall back to `MBENCH_BUNDLE_VICEHOOK`, `MBENCH_BUNDLE_
 | File | Size (bytes) | SHA-256 |
 |---|---:|---|
 | `ViceHook.dll` | 1,039,872 | `8e33f6193ec134f386ffcd88c6d2aa9bb9ae156afe7818697a034bce1580f78c` |
-| `lbench-director.asi` | 178,176 | `25445bf25a6044ad2dd4e2271cefde29bbf09871fc950f0dc2b329b64ec8be30` |
+| `lbench-director.asi` | 178,176 | `bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee` |
 | `PresentMon-2.6.1-x64.exe` | 980,320 | `809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a` |
 
 The script verifies all three sources before creating or writing anything. It refuses on a hash/size
@@ -173,7 +173,7 @@ mbench-fetch presentmon [--out <file>]
 - Output ends with `OK: ...` (exit 0) or `REFUSED <CODE>: ...` (exit 3), for example
   `FETCH_ASSET_UNKNOWN`, `FETCH_OUT_INVALID`, `FETCH_HTTP_FAILED`, `FETCH_TOO_LARGE`,
   `FETCH_SIZE_MISMATCH`, `FETCH_HASH_MISMATCH`, `FETCH_WRITE_FAILED`, `FETCH_ALREADY_DIFFERENT`.
-- `mbench-fetch upload --file <path> ...` is the only command that sends anything: 1 to 4 result
+- `mbench-fetch upload --file <path> ...` is the only command that sends anything: 1 to 6 result
   files from the runs folder, to fixed `https://medusabench.com` paths, after browser approval
   (`UPLOAD_*` refusal codes; output contract in `docs/SITE-API.md`). The launcher and
   `crates/mbench-submit` stay free of network code.

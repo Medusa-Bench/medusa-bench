@@ -10,7 +10,7 @@ These rules apply to every human contributor and every AI coding agent working i
 
 Medusa Bench (program `mbench`) is an open-source, automated PC benchmark for community game runtimes
 on Windows. It is a Rust workspace (`crates/mbench-*`: command line `mbench.exe`, launcher
-`mbench-launcher.exe`, update helper `mbench-fetch.exe`), an in-game C plugin called the Director
+`mbench-launcher.exe` (shipped as `MedusaBench.exe`), update helper `mbench-fetch.exe`), an in-game C plugin called the Director
 (`director/`, loaded by ViceHook), scene packs (`packs/`), runtime profiles, release tooling
 (`tools/release/`) and the community bot/server configuration (`community/`). Older file, schema and
 plugin names may still say `lbench`; those legacy formats are kept on purpose and are still read. The
@@ -94,8 +94,9 @@ Changes to these need a focused review and the re-checks listed:
   workflow creates a **draft**, the maintainer reviews it and clicks Publish.
 - Tag, title, file names and publishing follow "Release naming and publishing rules" in
   `docs/RELEASE-CHECKLIST.md` (in short: tag `vX.Y.Z`, `-rcN` only for test builds; title
-  `Medusa Bench X.Y.Z`; exactly `MedusaBench-X.Y.Z-windows.zip` and `SHA256SUMS`; never a release
-  made by hand).
+  `Medusa Bench X.Y.Z`; exactly `MedusaBench-X.Y.Z-windows.zip` and `SHA256SUMS`). Releases are built
+  from the tagged commit with the release script; until the release job's settings are complete the
+  maintainer runs that script on their own PC.
 - Steps (details in `docs/RELEASE-CHECKLIST.md` and `docs/PUBLIC-REPO-CUTOVER.md`):
   `tools\release\make-release.ps1 -Tag <tag>` builds the portable zip and `SHA256SUMS` with the licence
   texts (`LICENSE`, `THIRD-PARTY-LICENSES.md`, bundled tool and crate licences); after publishing,

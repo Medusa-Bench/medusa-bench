@@ -60,7 +60,7 @@ LBDIRECTOR 1
 <t> GO
 <t> SCENE <scene> <STEP>
 <t> READBACK <scene> <clock|coords|weather> <0|1>
-<t> WINDOW <scene> game_ms=<u> qpc_ms=<u> qpc0_ms=<u>
+<t> WINDOW <scene> game_ms=<u> qpc_ms=<u> qpc0_ms=<u> clamp_ms=<u>
 <t> SELF <scene> steps=<u> total_us=<u> max_us=<u> hist=<8 counts>
 <t> MOTION <scene> ticks=<u> frames=<u> readbacks=<u> dev_max_dm=<u> off_ms=<u> exhausted=<0|1>
 <t> DENSITY <scene> ticks=<u> frames=<u> missed=<u>
@@ -89,6 +89,16 @@ the player's own vehicle. Lower median; `samples=0` with all zero counts when no
 The write cap is 128 KiB (`LOG_CAP` line, then nothing). Lines inside a measure window are
 held in a fixed buffer and written after `MEASURE_CLOSE`; a dropped line ends the log with
 `LOG_CAP`. No nonce, environment value, path or position is ever written.
+
+`clamp_ms` (0.1.1) is the window's long-frame excess: the game timer advances by at most about
+1/15 s per frame, so a window with long frames falls behind the PC clock. The Director reads QPC
+once per fiber step (never the game timer per step); `clamp_ms` is the sum over the window's step
+gaps (each from the later of the previous step and `MEASURE_OPEN`) of the part beyond
+`LB_FRAME_CAP_US` (66,667 us), in whole ms rounded down, saturating at `LB_CLAMP_MAX_MS`. A gap
+at or under the cap adds nothing. When every step is one frame (`MOTION`/`DENSITY` ticks equal
+frames) it is the time the game timer could not count; otherwise only an upper bound, which the
+analyzer does not use. The field is last on the line; a log without it is scored by the old
+timer rule.
 
 ## Stalls and host checks (FIX-8)
 

@@ -234,8 +234,8 @@ impl App {
     /// What the footer summary says for the current start options.
     pub(super) fn footer_summary(&self) -> String {
         let mode = if self.setup.my_settings { "My settings" } else { "Fixed preset" };
-        let test = match self.selected_pack() {
-            Some(p) => self.test_label(p),
+        let test = match self.selected_choice() {
+            Some(c) => c.title().to_string(),
             None => "no test".into(),
         };
         format!("{mode} - {test}")
@@ -353,7 +353,14 @@ pub(super) fn scene_display(raw: &str, index: u32) -> String {
         "flight-low-square" => "Flight 3",
         "drive" => "Drive",
         "drive-highway-fast" => "Fast drive",
+        "drive-city" => "City drive",
         "combat" | "fx-port" | "close-explosions" => "Close explosions",
+        "city-pan-1" => "City 1",
+        "city-pan-3" => "City 2",
+        "city-telephoto" => "City 3",
+        "night-pan-1" => "Night city 1",
+        "night-pan-3" => "Night city 2",
+        "night-city-telephoto" => "Night city 3",
         "vista-static" => "Vista",
         "vista-spin" => "Spin",
         "town-dolly" => "Town",
@@ -382,7 +389,14 @@ pub(super) fn scene_heading_name(raw: &str) -> String {
         "flight-low-square" => "Flight 3".into(),
         "drive" => "Drive".into(),
         "drive-highway-fast" => "Fast drive".into(),
+        "drive-city" => "City drive".into(),
         "combat" | "fx-port" | "close-explosions" => "Close explosions".into(),
+        "city-pan-1" => "City 1".into(),
+        "city-pan-3" => "City 2".into(),
+        "city-telephoto" => "City 3".into(),
+        "night-pan-1" => "Night city 1".into(),
+        "night-pan-3" => "Night city 2".into(),
+        "night-city-telephoto" => "Night city 3".into(),
         "vista-static" => "Vista".into(),
         "vista-spin" => "Spin".into(),
         "town-dolly" => "Town".into(),

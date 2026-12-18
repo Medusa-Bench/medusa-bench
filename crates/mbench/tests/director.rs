@@ -162,3 +162,16 @@ fn vs_director_constants_mirror_header() {
     }
     assert!(h.lines().any(|l| l == format!("#define LB_ARRIVE_RADIUS_M {:.1}f", p::DIRECTOR_ARRIVE_RADIUS_M)), "LB_ARRIVE_RADIUS_M");
 }
+
+/// 0.1.1: the clamp_ms constants of the log mirror and the score crate mirror
+/// director.h exactly (the per-frame cap and the saturation the analyzers refuse above).
+#[test]
+fn clamp_constants_mirror_header() {
+    use mbench_vicehook::director_log as dl;
+    let h = director_h();
+    assert_eq!(h_define(&h, "LB_FRAME_CAP_US"), Some(dl::FRAME_CAP_US));
+    assert_eq!(h_define(&h, "LB_CLAMP_MAX_MS"), Some(dl::CLAMP_MAX_MS));
+    assert_eq!(mbench_score::window::CLAMP_MAX_MS, dl::CLAMP_MAX_MS as i64);
+    // 1/15 s rounded up: the Director never counts more than a frame's real excess over the cap.
+    assert_eq!(dl::FRAME_CAP_US, 1_000_000u64.div_ceil(15));
+}

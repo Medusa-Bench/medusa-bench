@@ -6,12 +6,17 @@
 #       [-BundleDir <dir>] [-ZipName <name>] [-DryRun] [-Force]
 #       [-ManifestOutFile <json>] [-MinVersion <v>] [-Summary <text>] [-LocalCandidate]
 #
-# Assembles the flat release layout described in docs\DEVELOPMENT.md ("Release zip layout"):
+# Assembles the one-program release layout described in docs\DEVELOPMENT.md ("Release zip layout";
+# tools\release\release-layout.ps1 holds the mapping and the layout check):
 #   MedusaBench\                    (top-level folder inside the zip)
-#     mbench.exe, mbench-launcher.exe, mbench-fetch.exe
-#     Start Medusa Bench.cmd
+#     MedusaBench.exe               (the built mbench-launcher.exe under its release name)
+#     README.txt                    (start MedusaBench.exe; where the licences and docs are)
+#     app\                          (everything below, unchanged inside)
+#   MedusaBench\app\
+#     mbench.exe, mbench-fetch.exe
 #     bundle\ViceHook.dll, bundle\lbench-director.asi, bundle\PresentMon-2.6.1-x64.exe
-#     packs\                        (all except packs\test and experimental packs\v02-exp-*)
+#     packs\                        (only what packs\ship-list.txt names: the packs the launcher
+#                                    can start and the pack data licence; tools\release\ship-packs.ps1)
 #     crates\mbench-runtime\profiles\*.json
 #     tools\run-test.ps1
 #     README.md LICENSE NOTICE THIRD-PARTY-LICENSES.md CHANGELOG.md DEPENDENCIES.md docs\METHOD.md
@@ -46,8 +51,9 @@
 # -SkipBuild uses the exes and bundle already present in -TargetDir / -BundleDir and runs no cargo.
 # -DryRun verifies every input (exes, bundle pins, packs, docs) and prints the planned file list
 # without writing the zip or SHA256SUMS.
-# Nothing is uploaded or published; the draft GitHub Release is created only by
-# .github\workflows\release-draft.yml (never by hand; docs\RELEASE-CHECKLIST.md).
+# Nothing is uploaded or published. Releases are built from the tagged commit with this script: by
+# .github\workflows\release-draft.yml, and until that job's settings are complete by the maintainer
+# on their own PC (docs\RELEASE-CHECKLIST.md).
 #
 # Exit codes: 0 ok, 1 refused or failed, 2 usage.
 param(
@@ -193,8 +199,8 @@ if (-not $SkipBuild) {
 }
 
 # --- 3) Verify the three release exes ---------------------------------------------------------
-# The release ships mbench.exe, mbench-launcher.exe and mbench-fetch.exe. Test helpers
-# (mbench-sleeper.exe etc.) are never copied.
+# The release ships mbench.exe, mbench-launcher.exe (as MedusaBench.exe at the top) and
+# mbench-fetch.exe (both under app\). Test helpers (mbench-sleeper.exe etc.) are never copied.
 $exeNames = @('mbench.exe', 'mbench-launcher.exe', 'mbench-fetch.exe')
 foreach ($exe in $exeNames) {
     $p = Join-Path $TargetDir $exe
@@ -208,13 +214,28 @@ foreach ($exe in $exeNames) {
 
 # --- 3a) The compiled build tag equals -Tag ---------------------------------------------------
 # mbench-fetch.exe (update check) and mbench-launcher.exe (About line) compile MBENCH_BUILD_TAG in.
-# Catches -SkipBuild with exes built for another tag or with the build.rs default. A plain
-# substring test: string literals are packed without separators (the fetch exe holds the tag
-# directly followed by the package version), so no boundary can be required after the tag.
+# Catches -SkipBuild with exes built for another tag or with the build.rs default. String
+# literals are packed without separators (the fetch exe holds the tag directly followed by the
+# package version; the launcher holds it inside "(...)"), so the tag counts only when it is
+# followed by the package version or by a character that cannot continue a tag (not a letter,
+# digit, '.', '+' or '-'). A plain substring test let the build.rs default vX.Y.Z-rc1 pass
+# for the release tag vX.Y.Z.
+function Test-HoldsBuildTag([string]$Text, [string]$TagText, [string]$PkgVersion) {
+    $at = $Text.IndexOf($TagText, [System.StringComparison]::Ordinal)
+    while ($at -ge 0) {
+        $next = $at + $TagText.Length
+        if ($next -ge $Text.Length) { return $true }
+        $c = $Text[$next]
+        if (-not ([char]::IsLetterOrDigit($c) -or $c -eq '.' -or $c -eq '+' -or $c -eq '-')) { return $true }
+        if ([string]::CompareOrdinal($Text, $next, $PkgVersion, 0, $PkgVersion.Length) -eq 0) { return $true }
+        $at = $Text.IndexOf($TagText, $at + 1, [System.StringComparison]::Ordinal)
+    }
+    return $false
+}
 $latin1 = [System.Text.Encoding]::GetEncoding(28591)
 foreach ($exe in @('mbench-fetch.exe', 'mbench-launcher.exe')) {
     $text = $latin1.GetString([System.IO.File]::ReadAllBytes((Join-Path $TargetDir $exe)))
-    if (-not $text.Contains($Tag)) {
+    if (-not (Test-HoldsBuildTag $text $Tag $cargoVer)) {
         Refuse "$exe was not built with build tag $Tag (set MBENCH_BUILD_TAG=$Tag and rebuild, or run without -SkipBuild)"
     }
 }
@@ -264,7 +285,7 @@ Write-Host "OK: no user name or profile path in $($exeNames -join ', ')"
 # --- 4) Verify the pinned bundle (same pins as make-bundle.ps1 and pin.rs) --------------------
 $pins = @(
     @{ Name = 'ViceHook.dll'; Size = [int64]1039872; Sha = '8e33f6193ec134f386ffcd88c6d2aa9bb9ae156afe7818697a034bce1580f78c' },
-    @{ Name = 'lbench-director.asi'; Size = [int64]178176; Sha = '25445bf25a6044ad2dd4e2271cefde29bbf09871fc950f0dc2b329b64ec8be30' },
+    @{ Name = 'lbench-director.asi'; Size = [int64]178176; Sha = 'bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee' },
     @{ Name = 'PresentMon-2.6.1-x64.exe'; Size = [int64]980320; Sha = '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a' }
 )
 if (-not (Test-Path -LiteralPath $bundlePath -PathType Container)) {
@@ -350,25 +371,21 @@ foreach ($rel in $staticTools) {
 $packsDir = Join-Path $repo 'packs'
 if (-not (Test-Path -LiteralPath $packsDir -PathType Container)) { Refuse 'packs folder not found' }
 $packRoot = (Resolve-Path -LiteralPath $packsDir).ProviderPath.TrimEnd('\')
-$packFiles = New-Object System.Collections.Generic.List[string]
-foreach ($f in (Get-ChildItem -LiteralPath $packRoot -Recurse -File -Force)) {
-    if (Test-Reparse $f) { Refuse "a packs file is a link: $($f.FullName)" }
-    $rel = $f.FullName.Substring($packRoot.Length + 1).Replace('\', '/')
-    $first = $rel.Split('/')[0]
-    if ($first -eq 'test') { continue }
-    if ($first -like 'v02-exp-*') { continue }
-    $packFiles.Add($rel)
-}
-$packArr = $packFiles.ToArray()
-[Array]::Sort($packArr, [System.StringComparer]::Ordinal)
+# 0.1.1: only the entries packs\ship-list.txt names (ordinal order; a bad list or a link refuses).
+. (Join-Path $PSScriptRoot 'ship-packs.ps1')
+try { $packArr = Get-ShipPackFiles -PacksRoot $packRoot } catch { Refuse $_.Exception.Message }
 foreach ($rel in $packArr) {
     $entries.Add([pscustomobject]@{ Rel = "packs/$rel"; Src = (Join-Path $packRoot ($rel.Replace('/', '\'))) })
 }
 if ($packArr.Count -eq 0) { Refuse 'no pack files found under packs\' }
 
-# Deterministic launcher shortcut, same bytes as the rc1 zip (48 bytes, CRLF).
-$startCmd = "@echo off`r`nstart """" ""%~dp0mbench-launcher.exe""`r`n"
-$entries.Add([pscustomobject]@{ Rel = 'Start Medusa Bench.cmd'; Src = $null; Text = $startCmd })
+# One-program layout (0.1.1): the launcher at the top as MedusaBench.exe, README.txt beside it,
+# everything else under app\ (release-layout.ps1). The flat paths above map one to one.
+. (Join-Path $PSScriptRoot 'release-layout.ps1')
+foreach ($e in $entries) { $e.Rel = Get-ReleaseZipRel $e.Rel }
+$entries.Add([pscustomobject]@{ Rel = $script:ReleaseReadmeName; Src = $null; Text = (Get-ReleaseReadmeText) })
+$layoutError = Test-ReleaseLayout @($entries | ForEach-Object { $_.Rel })
+if ($layoutError) { Refuse "release layout: $layoutError" }
 
 # Sort by relative path (ordinal), keeping exes/docs/packs in a stable order.
 $sorted = @($entries | Sort-Object -Property @{ Expression = { $_.Rel }; Ascending = $true })
@@ -387,7 +404,7 @@ foreach ($e in $list) {
     if ($leaf.Contains(':') -or $leaf.EndsWith('.') -or $leaf.EndsWith(' ')) { Refuse "a file name in the release list ends in a dot or a space or holds a ':': '$($e.Rel)'" }
     $leaf = (($leaf -split ':')[0]).TrimEnd('. ').ToLowerInvariant()
     if ($leaf -eq 'mbench_canary.dll') { Refuse "a test helper DLL is in the release list: $($e.Rel)" }
-    if ($leaf.EndsWith('.dll') -and ($e.Rel -cne 'bundle/ViceHook.dll')) { Refuse "a DLL that is not on the release allow-list is in the release list: $($e.Rel)" }
+    if ($leaf.EndsWith('.dll') -and ($e.Rel -cne 'app/bundle/ViceHook.dll')) { Refuse "a DLL that is not on the release allow-list is in the release list: $($e.Rel)" }
 }
 
 $zipPath = Join-Path $OutputDir $ZipName
@@ -403,7 +420,7 @@ if ($DryRun) {
     exit 0
 }
 
-# --- 6) Stage the flat release folder and zip it ----------------------------------------------
+# --- 6) Zip the release folder ----------------------------------------------
 if (-not (Test-Path -LiteralPath $OutputDir -PathType Container)) {
     try { [void](New-Item -ItemType Directory -Path $OutputDir -ErrorAction Stop) }
     catch { Refuse "could not create OutputDir: $OutputDir" }

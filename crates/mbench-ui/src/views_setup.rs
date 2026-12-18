@@ -318,7 +318,7 @@ impl App {
     }
 
     fn onb_step3_desc(&self) -> &'static str {
-        "Two checked helper files and the frame-time recorder (PresentMon 2.6.1). One click, hash-checked before anything is placed. Installed from the bundle beside the launcher."
+        "Two checked helper files and the frame-time recorder (PresentMon 2.6.1). One click, hash-checked before anything is placed. Installed from the bundle that ships with Medusa Bench."
     }
 
     fn onb_msg<'a>(&'a self, i: usize, busy_idx: usize, busy_text: &'a str, idle: &'a str) -> Option<(String, u32)> {
@@ -691,7 +691,7 @@ impl App {
             if ui.button(kit::id_of("onb-install"), Rc::new(inner_x, iy, 190, 30), label, ButtonKind::Primary, ButtonSize::Sm, !blocked) {
                 self.queue(Act::SetupStep(2));
             }
-            let hint = "Uses the tools bundle beside the launcher.";
+            let hint = "Uses the tools bundle that ships with Medusa Bench.";
             let hw = inner_w - 202;
             if hw > 40 {
                 ui.text_left(Rc::new(inner_x + 202, iy, hw, 30), hint, Font::regular(12), th::FAINT);
@@ -906,7 +906,7 @@ impl App {
             if ui.button(kit::id_of("setup-pm-install"), Rc::new(ix, iy, 118, 30), label, ButtonKind::Primary, ButtonSize::Sm, !busy && self._mutex.is_some()) {
                 self.queue(Act::SetupStep(2));
             }
-            let hint = "Copies or installs the pinned file from the tools bundle beside the launcher.";
+            let hint = "Copies or installs the pinned file from the tools bundle that ships with Medusa Bench.";
             let hw = iw - 130;
             if hw > 60 {
                 ui.text_left(Rc::new(ix + 130, iy, hw, 30), hint, Font::regular(12), th::FAINT);

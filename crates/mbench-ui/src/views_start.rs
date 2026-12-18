@@ -4,7 +4,7 @@
 
 use super::components::*;
 use super::*;
-use crate::args::Pack;
+use crate::args::{self, Choice, Pack};
 use crate::gfx::Font;
 use crate::kit::{self, BadgeKind, ButtonKind, ButtonSize, FieldKind, Ui};
 use crate::profile::{self, Console};
@@ -29,26 +29,12 @@ impl App {
     }
 
     pub(super) fn card_info(&self, pack: Pack) -> (String, String, &'static str) {
-        match pack {
-            Pack::V02 => {
-                let effects = if self.fx { "Flights, driving and close explosions." } else { "Flights and driving." };
-                if self.quick {
-                    (
-                        "Standard benchmark".into(),
-                        format!("{effects} Shortened scenes in one game launch. The score you can share and compare."),
-                        "Standard: about 10 minutes",
-                    )
-                } else {
-                    (
-                        "Extended benchmark".into(),
-                        format!("{effects} The long run with all flights and drives. The score you can share and compare."),
-                        "Extended: about 16 to 20 minutes",
-                    )
-                }
-            }
-            Pack::V02Fx => ("Explosions only".into(), "Close explosions, gunfire and burning cars in one scene. Opt-in, and some builds crash in it.".into(), "A few minutes"),
-            _ => (pack.label().into(), pack.plain().into(), ""),
-        }
+        let choice = match pack {
+            Pack::V02 => self.variant,
+            Pack::V02Fx => Choice::ExplosionsOnly,
+            _ => return (pack.label().into(), pack.plain().into(), ""),
+        };
+        (choice.title().into(), choice.about(self.fx).into(), choice.duration(self.fx))
     }
 
     fn cards_metrics(&self, ui: &Ui, sw: i32) -> (Vec<usize>, i32, i32, i32) {
@@ -100,28 +86,23 @@ impl App {
         s
     }
 
-    /// Standard/Extended only applies to the v0.2 benchmark card; Explosions
-    /// only has one fixed length and ignores `quick`.
+    /// The Standard / Extended / Night / City skyline selector belongs to the v0.2
+    /// benchmark card; Explosions only is one fixed scene.
     fn run_length_applies(&self) -> bool {
         self.selected_pack() == Some(Pack::V02)
     }
 
-    fn run_length_hint(&self) -> &'static str {
-        if !self.run_length_applies() {
-            "This test has one fixed length. Standard and Extended only apply to the full benchmark."
-        } else if self.quick {
-            "Standard: the shortened benchmark (one drive, shorter scenes) in one game launch, with a check that the game renders first. About 10 minutes. Its score compares with other Standard runs."
-        } else {
-            "Extended: the long benchmark with every flight and both drives. About 16 to 20 minutes. Its score compares with other Extended runs."
-        }
+    /// The note shown in place of the selector when the selected card is not the benchmark
+    /// card. Under the selector itself there is no extra line: the card keeps its own title,
+    /// description and time for the chosen variant.
+    fn run_length_note(&self) -> Option<&'static str> {
+        (!self.run_length_applies()).then_some("This test is one fixed scene. Standard, Extended, Night and City skyline belong to the benchmark card.")
     }
 
     fn run_length_h(&self, ui: &Ui, inner_w: i32) -> i32 {
-        let hint_h = wrap_h(ui.cv, self.run_length_hint(), Font::regular(12), inner_w);
-        if self.run_length_applies() {
-            36 + 8 + hint_h
-        } else {
-            hint_h
+        match self.run_length_note() {
+            Some(note) => wrap_h(ui.cv, note, Font::regular(12), inner_w),
+            None => 36,
         }
     }
 
@@ -133,7 +114,12 @@ impl App {
         ];
         // Explosions only has a fixed length; the Include Explosions toggle belongs to the v0.2 benchmark card.
         if self.selected_pack() != Some(Pack::V02Fx) {
-            toggles.push(("opt-fx", "Include Explosions".into(), self.fx, Act::ToggleFx, "Adds the close-explosion part to the benchmark. Untick to skip it; some builds crash in it.", true));
+            let tip = if self.variant.has_explosions_part() {
+                "Adds the explosions part to the benchmark and shows the Explosions only test. Untick to skip it; some builds crash in it."
+            } else {
+                "City skyline has no explosions part. The box still shows or hides the Explosions only test; some builds crash in it."
+            };
+            toggles.push(("opt-fx", "Include Explosions".into(), self.fx, Act::ToggleFx, tip, true));
         }
         toggles
     }
@@ -323,7 +309,7 @@ impl App {
         let notices = self.save_notice_h(ui, sw) + perm_extra + self.warn_card_h(ui, sw) + self.error_card_h(ui, sw) + self.msg_card_h(ui, sw) + self.consent_card_h(ui, sw) + 12;
         let bottom_pad = CONTENT_PAD_BOTTOM;
         let top_pad = CONTENT_PAD_TOP;
-        top_pad + page_h + 10 + self.update_notice_h() + cfg_extra + 20 + 6 + card_h + 14 + 20 + 6 + setup_h + 12 + 20 + 6 + run_h + 12 + opt_h + 14 + act_h + reason_h + 12 + notices + bottom_pad + 8
+        top_pad + page_h + 10 + self.update_notice_h() + cfg_extra + 20 + 6 + card_h + 14 + run_h + 14 + 20 + 6 + setup_h + 12 + 20 + 6 + opt_h + 14 + act_h + reason_h + 12 + notices + bottom_pad + 8
     }
 
     /// The update notice line ("Update available: ...") when the startup check found one.
@@ -404,7 +390,9 @@ impl App {
                 let hot = ui.pointer_in(r);
                 ui.cv.fill_round_rect(r, th::R_CARD as f32, th::SURFACE);
                 let img_r = Rc::new(r.x + 1, r.y + 1, r.w - 2, TEST_IMG_H);
-                if let Some(art) = thumb::pack_art(pack) {
+                // The benchmark card shows the first part of the chosen variant.
+                let art_pack = if pack == Pack::V02 { self.variant.parts(false).first().copied().unwrap_or(pack) } else { pack };
+                if let Some(art) = thumb::pack_art(art_pack) {
                     draw_art_cover(ui, art, img_r);
                 }
                 ui.cv.fill_rect(Rc::new(r.x + 1, r.y + TEST_IMG_H, r.w - 2, 1), th::LINE);
@@ -422,7 +410,7 @@ impl App {
                     let cw2 = badge_w(ui, "Selected");
                     ui.badge(Rc::new(r.x + r.w - 10 - cw2, ty, cw2, 20), "Selected", BadgeKind::Accent);
                     title_w = (bw - cw2 - 6).max(40);
-                } else if pack == Pack::V02 && self.quick {
+                } else if pack == Pack::V02 && self.variant == Choice::Standard {
                     let cw2 = badge_w(ui, "Default");
                     ui.badge(Rc::new(r.x + r.w - 10 - cw2, ty, cw2, 20), "Default", BadgeKind::Neutral);
                     title_w = (bw - cw2 - 6).max(40);
@@ -441,6 +429,22 @@ impl App {
             }
             let rows = if idxs.is_empty() { 1 } else { (idxs.len() as i32 + cols - 1) / cols };
             y += rows * card_h + (rows - 1) * gap + 14;
+            // The benchmark card's choice (Standard, Extended, Night, City skyline), right under the
+            // cards it changes (the card itself describes the chosen variant).
+            let run_h = self.run_length_h(ui, cw);
+            if let Some(note) = self.run_length_note() {
+                ui.text_wrap(Rc::new(c.x, y, cw, run_h), note, Font::regular(12), th::DIM);
+            } else {
+                let seg_w = cw.min(560);
+                let names = args::BENCH_CHOICES.map(|c| c.name());
+                let sel_len = args::BENCH_CHOICES.iter().position(|c| *c == self.variant).unwrap_or(0);
+                if let Some(i) = ui.segmented(kit::id_of("run-length"), Rc::new(c.x, y, seg_w, 36), &names, sel_len, !self.running()) {
+                    if let Some(c) = args::BENCH_CHOICES.get(i) {
+                        self.queue(Act::Variant(*c));
+                    }
+                }
+            }
+            y += run_h + 14;
 
             // 2. Setup.
             label_box(ui, c.x, y, cw, 20, "2. Setup", th::FAINT);
@@ -508,23 +512,9 @@ impl App {
             });
             y += setup_h + 12;
 
-            // 3. Options: run length choice, then the toggles.
+            // 3. Options: the toggles.
             label_box(ui, c.x, y, cw, 20, "3. Options", th::FAINT);
             y += 20 + 6;
-            let run_h = self.run_length_h(ui, cw);
-            let len_hint = self.run_length_hint();
-            let len_hh = wrap_h(ui.cv, len_hint, Font::regular(12), cw);
-            if self.run_length_applies() {
-                let seg_w = cw.min(360);
-                let sel_len = usize::from(!self.quick);
-                if let Some(i) = ui.segmented(kit::id_of("run-length"), Rc::new(c.x, y, seg_w, 36), &["Standard", "Extended"], sel_len, true) {
-                    self.queue(Act::RunLength(i == 0));
-                }
-                ui.text_wrap(Rc::new(c.x, y + 36 + 8, cw, len_hh), len_hint, Font::regular(12), th::DIM);
-            } else {
-                ui.text_wrap(Rc::new(c.x, y, cw, len_hh), len_hint, Font::regular(12), th::DIM);
-            }
-            y += run_h + 12;
 
             let (widths, pos, opt_h) = self.toggle_layout(ui, cw);
             let toggles = self.toggles();

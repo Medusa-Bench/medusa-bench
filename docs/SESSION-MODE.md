@@ -39,6 +39,9 @@ Which real packs chain today:
 | `v02` (flights) then `v02-combat` under `vs-combat` (`--fx --spawn`) | yes | 544 + 72 = 616 of the 1091 records a plan holds |
 | `v02-drive`, `v02-drive-city`, `v02-drive-fast` with each other | no | each owns the plan's single seated-vehicle scene |
 | `v02`, then `v02-drive`, then `v02-combat` under `vs-full` (`--fx --spawn`, also `--quick`) | yes (OL1) | 544 + 55 + 72 = 671 records (quick 583); one reset after the drive |
+| `v02`, then `v02-drive`, then `v02-explosions` under `vs-full` (`--fx --spawn`) | yes (OL1, the launcher's Standard) | 544 + 55 + 71 = 670 records; one reset after the drive |
+| `v02-sky-day-core` then `v02-sky-night-core` under `vs-full` | yes (416 records) | the launcher still runs City skyline one launch per pack, as the packs were recorded |
+| `v02-night-flight`, `v02-night-highway-drive`, `v02-night-city-drive` | no | two drives; the launcher runs Night one launch per pack |
 | drive pack + `v02` or `v02-combat` under their own steps | no | the drives need `vs-drive`; flights need `v01`, combat `vs-combat`: use `vs-full` |
 | two drives in one launch (e.g. `v02-drive` + `v02-drive-fast`) | no | each owns the plan's one seated-vehicle scene |
 | `v02-combat` before another pack | no | the fx scene must be last |
@@ -79,7 +82,8 @@ through the normal exit or the unseat, the vehicle deleted and confirmed gone, t
 weather restored, invincibility undone; a leftover vehicle or a failed unseat ends the launch, as before), then the
 combat scene logs `SCENE <s> RESET`, pins its own clock and weather, streams and settles as every scene does, and its
 window waits until the player's z speed stays under 0.2 m/s for 1 s (at most 10 s). Fires and explosions only
-exist in the last scene; per-plan budgets are never reset. The launcher runs the Standard benchmark (about 10
-minutes) this way whenever its parts can chain (flights, one drive, and explosions when included), and falls back to
-one launch per part for the Extended benchmark (about 30 minutes, two drives). Explosions only (about 15 minutes) is
-one fixed-length pack and one launch.
+exist in the last scene; per-plan budgets are never reset. Since 0.1.1 the launcher runs the Standard benchmark
+(about 15 minutes, never shortened: `v02`, `v02-drive` and, when included, `v02-explosions`) this way, and one launch
+per part for Extended (about 30 minutes: three drives), Night (about 22 minutes: two night drives) and City skyline
+(about 20 minutes). Explosions only (`v02-explosions`, about 5 minutes) is one pack and one launch. Only the optional
+unmeasured warm-up launch passes `--quick`.

@@ -237,7 +237,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "mbench"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "mbench-core",
@@ -261,11 +261,11 @@ dependencies = [
 
 [[package]]
 name = "mbench-canary"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "mbench-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "regex",
  "serde",
@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-detect"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mbench-core",
  "mbench-runtime",
@@ -289,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-lab"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "mbench-core",
@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-logs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "mbench-core",
@@ -319,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-pack"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom",
  "mbench-detect",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-presentmon"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mbench-core",
  "mbench-detect",
@@ -348,7 +348,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-report"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "mbench-core",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-runtime"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-score"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mbench-detect",
  "mbench-testkit",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-setup"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "getrandom",
@@ -398,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-stats"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mbench-core",
  "serde",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-submit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "mbench-core",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-sweep"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom",
  "mbench-core",
@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-testkit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mbench-detect",
  "serde_json",
@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-testkit-helpers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mbench-testkit",
  "serde_json",
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mbench-detect",
  "mbench-runtime",
@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "mbench-vicehook"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mbench-core",
  "mbench-detect",

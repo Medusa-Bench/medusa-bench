@@ -12,7 +12,7 @@
 //! store (`<store_dir>\updates\`), verifying exact size and SHA-256 first. It
 //! never executes anything and never replaces any program file.
 //!
-//! `mbench-fetch upload --file <path> [--file <path> ...]` shares one to four
+//! `mbench-fetch upload --file <path> [--file <path> ...]` shares one to six
 //! result files (`.lbshare`) from the user's runs folder on
 //! `https://medusabench.com` after the person approves it in the browser (see
 //! the upload section below for the exact stdout contract). It is the only
@@ -130,7 +130,7 @@ const USER_AGENT: &str = "mbench-fetch/0.1";
 const SIZE_SLACK: u64 = 4 * 1024;
 const READ_CHUNK: usize = 16 * 1024;
 /// This build's compile-time tag (set by `crates/mbench/build.rs` from
-/// `MBENCH_BUILD_TAG`, default `v0.1.0-rc1`).
+/// `MBENCH_BUILD_TAG`, default `v0.1.1-rc1`).
 const BUILD_TAG: &str = env!("MBENCH_BUILD_TAG");
 const BUILD_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UPDATE_SCHEMA: &str = "mbench-update/1";
@@ -165,7 +165,7 @@ Update commands:
                    checking its exact size and SHA-256. It is never run or extracted.
 
 Upload command:
-  upload           Share 1 to 4 result files (.lbshare in your runs folder) on medusabench.com.
+  upload           Share 1 to 6 result files (.lbshare in your runs folder) on medusabench.com.
                    Prints an approval code; nothing is sent until you approve it in the browser.
                    MBENCH_NO_UPLOAD=1 turns uploading off.
 
@@ -1252,7 +1252,7 @@ fn format_download_lines(r: &UpdateDownloadResult) -> Vec<String> {
     } else {
         lines.push(format!("saved: {}", r.path.display()));
     }
-    lines.push(format!("OK: Update {} is saved as a zip. Close Medusa Bench, extract the zip over the folder, then start the launcher again.", r.latest));
+    lines.push(format!("OK: Update {} is saved as a zip. Close Medusa Bench, extract the zip into a new, empty folder (or delete the old folder first; do not extract it over the old one), then start MedusaBench.exe from it.", r.latest));
     lines
 }
 
@@ -1299,6 +1299,16 @@ fn fetch_update_zip_live(url: &str, size: u64, build_tag: &str) -> Result<Vec<u8
 //       Always the last line. RESULT lines printed before a REFUSED line are
 //       published on the site.
 //
+// Launcher watch (L5): when stdin is a pipe (the launcher holds its other end
+// and never writes to it), the end of that pipe means the launcher is gone.
+// Before approval the helper then exits at once (exit 4, no last line, nothing
+// sent). From the moment it accepts the approval it ignores the launcher: it
+// sends every file, saves each delete token before printing that file's RESULT
+// line, and a broken stdout never stops it. Whatever happens, it ends itself
+// [`UPLOAD_HARD_DEADLINE`] after it started (exit 5, no last line); a send
+// that is under way at that moment is finished and its token saved first, for
+// at most [`UPLOAD_CRITICAL_GRACE`] more, and no new send starts.
+//
 // Nothing else is printed, and nothing at all goes to stderr. The session
 // ticket lives in memory only (never printed, logged, written or taken from
 // the command line). The delete token of a new result is written to
@@ -1310,15 +1320,39 @@ const SITE_HOST: &str = "medusabench.com";
 const SITE_ORIGIN: &str = "https://medusabench.com";
 const SESSIONS_PATH: &str = "/api/v1/upload-sessions";
 const RESULTS_PATH: &str = "/api/v1/results";
-const UPLOAD_MAX_FILES: usize = 4;
+/// 0.1.1: six, enough for every part of the longest launcher choice (Extended with
+/// explosions has five); the site's upload session lists as many (`SESSION_MAX_PAYLOADS`).
+const UPLOAD_MAX_FILES: usize = 6;
 /// The site's body cap for one result file.
 const SHARE_MAX_BYTES: u64 = 65_536;
 /// Answer caps: session creation and polling, and one upload answer.
 const SESSION_ANSWER_MAX: u64 = 4 * 1024;
 const RESULT_ANSWER_MAX: u64 = 32 * 1024;
 const POLL_SECS: u64 = 3;
-/// Consecutive failed polls (network, 429, 5xx) before giving up.
+/// Consecutive failed polls (network, 5xx) before giving up.
 const POLL_FAILURES_MAX: u32 = 3;
+/// L4: after a 429 on a poll, the next poll waits this long instead of
+/// [`POLL_SECS`] (the site allows 60 polls per minute per address and code;
+/// a 429 is never counted as a failure, the code's lifetime still bounds it).
+const POLL_LIMITED_SECS: u64 = 20;
+/// L5: the helper's own bound for a whole upload, from its start. One request
+/// is bounded by the WinHTTP timeouts below (15 s resolve + 15 s connect + 15 s
+/// send + 30 s per receive: under 3 minutes with the answer read). Worst case:
+/// the session request, up to 15 minutes until the approval (the longest code
+/// lifetime; the site refuses sends after it), then up to 6 sends
+/// ([`UPLOAD_MAX_FILES`]): 165 + 900 + 6 x 165 s, about 34 minutes. 35 minutes
+/// is past every legitimate upload, and an orphaned helper can never stay longer. (The launcher already stops a helper that is not
+/// approved after 20 minutes.)
+const UPLOAD_HARD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(35 * 60);
+/// I-2: how long the hard deadline waits for a send-and-save step that is under
+/// way (one POST is bounded by the request timeouts, 165 s at worst, then the
+/// token write and the RESULT line). The helper's lifetime is therefore at most
+/// [`UPLOAD_HARD_DEADLINE`] + this (38 minutes).
+const UPLOAD_CRITICAL_GRACE: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+/// Exit codes outside the stdout contract (no last line is printed): the
+/// launcher went away before approval; the hard deadline passed.
+const EXIT_LAUNCHER_GONE: i32 = 4;
+const EXIT_DEADLINE: i32 = 5;
 const UPLOAD_TOKENS_DIR: &str = "upload-tokens";
 const UPLOAD_TOKEN_SCHEMA: &str = "mbench-upload-token/1";
 
@@ -1351,7 +1385,7 @@ fn parse_upload_cli(args: &[String]) -> Result<Parsed, Refusal> {
         return usage("Give at least one --file <result.lbshare>.");
     }
     if files.len() > UPLOAD_MAX_FILES {
-        return usage("At most 4 files can be shared at once.");
+        return usage("At most 6 files can be shared at once.");
     }
     Ok(Parsed::Upload { files })
 }
@@ -1596,13 +1630,18 @@ fn post_refusal(status: u32, body: &[u8]) -> Refusal {
     }
 }
 
-/// Wait until the session is approved, polling at most until it expires.
+/// Wait until the session is approved, polling at most until it expires
+/// (counted in waited seconds, so a slower poll after a 429 does not extend it).
 fn wait_for_approval(transport: &mut dyn Transport, s: &Session) -> Result<(), Refusal> {
-    let polls = s.expires_in / POLL_SECS + 1;
+    let budget = s.expires_in + POLL_SECS;
+    let mut waited = 0u64;
+    let mut next = POLL_SECS;
     let mut failures = 0u32;
     let path = format!("{SESSIONS_PATH}/{}", s.code);
-    for _ in 0..polls {
-        transport.wait(POLL_SECS);
+    while waited < budget {
+        transport.wait(next);
+        waited += next;
+        next = POLL_SECS;
         let req = ApiRequest { method: Method::Get, path: path.clone(), ticket: Some(&s.ticket), body: None, cap: SESSION_ANSWER_MAX };
         let res = match transport.send(&req) {
             Ok(r) => r,
@@ -1619,7 +1658,12 @@ fn wait_for_approval(transport: &mut dyn Transport, s: &Session) -> Result<(), R
             200 => failures = 0,
             300..=399 => return Err(post_refusal(res.status, &[])),
             404 => return refuse("UPLOAD_SESSION_LOST", "The site no longer knows this approval. Share again to get a new code."),
-            429 | 500..=599 => {
+            // Rate limited: back off politely; not a failure (the lifetime bounds it).
+            429 => {
+                next = POLL_LIMITED_SECS;
+                continue;
+            }
+            500..=599 => {
                 failures += 1;
                 if failures >= POLL_FAILURES_MAX {
                     return refuse("UPLOAD_NETWORK", "The site did not answer while waiting for approval. Share again later.");
@@ -1642,6 +1686,8 @@ fn wait_for_approval(transport: &mut dyn Transport, s: &Session) -> Result<(), R
 
 /// The whole upload: check and read the files, create a session listing their
 /// SHA-256, print the code, wait for approval, then send each file once.
+/// `commit` is asked once, when the site reports the approval and before
+/// anything is sent: `false` (the launcher is already gone) sends nothing.
 /// Returns how many results are on the site.
 #[allow(clippy::too_many_arguments)]
 fn run_upload(
@@ -1653,12 +1699,13 @@ fn run_upload(
     transport: &mut dyn Transport,
     store: &mut dyn TokenStore,
     emit: &mut dyn FnMut(&str),
+    commit: &mut dyn FnMut() -> bool,
 ) -> Result<usize, Refusal> {
     if opted_out {
         return refuse("UPLOAD_DISABLED", "Uploading is turned off on this PC (MBENCH_NO_UPLOAD). Nothing was read or sent.");
     }
     if files.is_empty() || files.len() > UPLOAD_MAX_FILES {
-        return usage("Give 1 to 4 result files.");
+        return usage("Give 1 to 6 result files.");
     }
     let roots = upload_runs_roots(env, drive_ok);
     if roots.is_empty() {
@@ -1687,11 +1734,20 @@ fn run_upload(
     let session = parse_session(res.body, payloads.len())?;
     emit(&format!("CODE {} {}", session.code, session.expires_in));
     wait_for_approval(transport, &session)?;
+    if !commit() {
+        return refuse("UPLOAD_SESSION_LOST", "The launcher closed before the upload was approved. Nothing was sent.");
+    }
     emit("APPROVED");
 
     let mut done = 0usize;
     for (i, p) in payloads.iter().enumerate() {
         let n = i + 1;
+        // I-2: from here (a POST may reach the site) until this file's token is saved and its
+        // RESULT line written, the hard deadline waits (bounded by UPLOAD_CRITICAL_GRACE). Once
+        // the deadline has passed, no new send starts.
+        let Some(_critical) = CriticalPart::enter() else {
+            std::process::exit(EXIT_DEADLINE);
+        };
         let req = ApiRequest { method: Method::Post, path: RESULTS_PATH.to_string(), ticket: Some(&session.ticket), body: Some(&p.bytes), cap: RESULT_ANSWER_MAX };
         // Never retried: a failed send may still have been stored.
         let mut res = transport.send(&req).map_err(|e| net_refusal(e, &format!("The connection failed while sending result {n}; check the site before sharing it again.")))?;
@@ -1851,6 +1907,155 @@ impl Transport for LiveTransport {
     }
     fn wait(&mut self, secs: u64) {
         std::thread::sleep(std::time::Duration::from_secs(secs));
+    }
+}
+
+// L5: the upload helper's launcher watch and hard deadline (see the contract above).
+const PHASE_WAITING: u8 = 0;
+const PHASE_SENDING: u8 = 1;
+const PHASE_LAUNCHER_GONE: u8 = 2;
+
+/// Whether stdin is a pipe: the launcher starts the helper with one and keeps
+/// its writing end open while it runs. A console, NUL or a file is not watched.
+fn stdin_is_pipe() -> bool {
+    use windows::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_PIPE};
+    use windows::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE};
+    // SAFETY: plain queries on this process's own standard handle.
+    match unsafe { GetStdHandle(STD_INPUT_HANDLE) } {
+        Ok(h) if !h.is_invalid() && !h.0.is_null() => (unsafe { GetFileType(h) }) == FILE_TYPE_PIPE,
+        _ => false,
+    }
+}
+
+/// Block until the writing end of `r` is gone (end of file or a broken pipe).
+/// Anything read is discarded: the launcher never sends anything.
+fn wait_for_pipe_end(mut r: impl Read) {
+    let mut buf = [0u8; 64];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) => return,
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return,
+        }
+    }
+}
+
+/// I-2: the send-and-save steps under way (low bits) and the "deadline passed"
+/// bit. Set only by [`CriticalPart`] and [`deadline_reached`].
+static UPLOAD_CRITICAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+const CRITICAL_DEADLINE_BIT: u32 = 1 << 31;
+
+/// One send-and-save step: from the moment a POST may reach the site until its
+/// delete token is saved and its RESULT line written. While one is held, the
+/// hard deadline waits (at most its grace); after the deadline no new one starts.
+struct CriticalPart;
+
+impl CriticalPart {
+    /// `None` once the hard deadline has passed (no new send may start).
+    // `fetch_update` keeps older toolchains building (its newer name is not available there).
+    #[allow(deprecated)]
+    fn enter() -> Option<CriticalPart> {
+        use std::sync::atomic::Ordering;
+        UPLOAD_CRITICAL.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| (v & CRITICAL_DEADLINE_BIT == 0).then_some(v + 1)).ok().map(|_| CriticalPart)
+    }
+}
+
+impl Drop for CriticalPart {
+    fn drop(&mut self) {
+        UPLOAD_CRITICAL.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The hard deadline: block new sends, wait until no send-and-save step is
+/// under way or `grace` has passed, then exit [`EXIT_DEADLINE`].
+fn deadline_reached(grace: std::time::Duration) -> ! {
+    use std::sync::atomic::Ordering;
+    UPLOAD_CRITICAL.fetch_or(CRITICAL_DEADLINE_BIT, Ordering::SeqCst);
+    let start = std::time::Instant::now();
+    while UPLOAD_CRITICAL.load(Ordering::SeqCst) & !CRITICAL_DEADLINE_BIT != 0 && start.elapsed() < grace {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::process::exit(EXIT_DEADLINE);
+}
+
+/// Start the hard-deadline thread and, with `watch_launcher`, the launcher
+/// watch on stdin. Returns the shared phase: [`PHASE_WAITING`] until the
+/// approval is accepted with [`accept_approval`]. At `deadline` the helper
+/// ends ([`deadline_reached`]: a send-and-save step under way is finished
+/// first, for at most `grace`).
+fn start_upload_guard(deadline: std::time::Duration, grace: std::time::Duration, watch_launcher: bool) -> Result<std::sync::Arc<std::sync::atomic::AtomicU8>, Refusal> {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    let not_started = || Refusal { code: "UPLOAD_NETWORK", text: "The upload could not be started on this PC. Nothing was sent.".into() };
+    let phase = std::sync::Arc::new(AtomicU8::new(PHASE_WAITING));
+    std::thread::Builder::new()
+        .spawn(move || {
+            std::thread::sleep(deadline);
+            deadline_reached(grace);
+        })
+        .map_err(|_| not_started())?;
+    if watch_launcher {
+        let p = std::sync::Arc::clone(&phase);
+        std::thread::Builder::new()
+            .spawn(move || {
+                wait_for_pipe_end(std::io::stdin());
+                // Before the approval was accepted: stop now, nothing was sent.
+                // After it: keep going until every token is saved.
+                if p.compare_exchange(PHASE_WAITING, PHASE_LAUNCHER_GONE, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                    std::process::exit(EXIT_LAUNCHER_GONE);
+                }
+            })
+            .map_err(|_| not_started())?;
+    }
+    Ok(phase)
+}
+
+/// Accept the approval: from now on the helper finishes even without the
+/// launcher. `false` when the launcher left first (the watch is exiting).
+fn accept_approval(phase: &std::sync::atomic::AtomicU8) -> bool {
+    use std::sync::atomic::Ordering;
+    phase.compare_exchange(PHASE_WAITING, PHASE_SENDING, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+}
+
+/// One stdout line that never panics or stops the helper: once the launcher is
+/// gone the pipe is broken, and the remaining sends and token saves must still
+/// happen. Write errors are ignored.
+fn out_line(line: &str) {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    let _ = writeln!(o, "{line}");
+    let _ = o.flush();
+}
+
+/// The upload command after its guard is running: the upload, then its last
+/// line. Returns the exit code (0 or 3).
+#[allow(clippy::too_many_arguments)]
+fn upload_and_report(
+    files: &[String],
+    env: &HostEnv,
+    drive_ok: &mut dyn FnMut(char) -> bool,
+    opted_out: bool,
+    privacy_ok: &dyn Fn(&[u8]) -> bool,
+    transport: &mut dyn Transport,
+    store: &mut dyn TokenStore,
+    phase: &std::sync::atomic::AtomicU8,
+) -> u8 {
+    let mut commit = || {
+        if accept_approval(phase) {
+            return true;
+        }
+        // The launcher watch already decided to stop; never send after that.
+        std::process::exit(EXIT_LAUNCHER_GONE);
+    };
+    match run_upload(files, env, drive_ok, opted_out, privacy_ok, transport, store, &mut |l: &str| out_line(l), &mut commit) {
+        Ok(n) => {
+            out_line(&format!("OK: {n} result{} shared on medusabench.com.", if n == 1 { " is" } else { "s are" }));
+            0
+        }
+        Err(r) => {
+            out_line(&format!("REFUSED {}: {}", r.code, r.text));
+            3
+        }
     }
 }
 
@@ -2014,26 +2219,21 @@ fn main() -> ExitCode {
             }
         }
         Parsed::Upload { files } => {
+            // First, so a launcher that is already gone ends the helper at once.
+            let phase = match start_upload_guard(UPLOAD_HARD_DEADLINE, UPLOAD_CRITICAL_GRACE, stdin_is_pipe()) {
+                Ok(p) => p,
+                Err(r) => {
+                    out_line(&format!("REFUSED {}: {}", r.code, r.text));
+                    return ExitCode::from(3);
+                }
+            };
             let env = sys::host_env();
             let mut drive_ok = sys::drive_is_fixed;
             let opted_out = upload_opted_out(std::env::var_os("MBENCH_NO_UPLOAD"));
             let needles = sys::host_needles(&env);
             let privacy_ok = |b: &[u8]| needles.self_test(b).is_empty();
             let mut store = FileTokenStore { local_appdata: env.local_appdata.clone() };
-            let mut emit = |line: &str| {
-                println!("{line}");
-                let _ = std::io::Write::flush(&mut std::io::stdout());
-            };
-            match run_upload(&files, &env, &mut drive_ok, opted_out, &privacy_ok, &mut LiveTransport, &mut store, &mut emit) {
-                Ok(n) => {
-                    println!("OK: {n} result{} shared on medusabench.com.", if n == 1 { " is" } else { "s are" });
-                    ExitCode::SUCCESS
-                }
-                Err(r) => {
-                    println!("REFUSED {}: {}", r.code, r.text);
-                    ExitCode::from(3)
-                }
-            }
+            ExitCode::from(upload_and_report(&files, &env, &mut drive_ok, opted_out, &privacy_ok, &mut LiveTransport, &mut store, &phase))
         }
         Parsed::Fetch { .. } => {
             let env = sys::host_env();
@@ -2706,11 +2906,12 @@ mod tests {
         replies: std::collections::VecDeque<Result<ApiResponse, Refusal>>,
         sent: Vec<Sent>,
         waits: u32,
+        wait_secs: Vec<u64>,
     }
 
     impl Fake {
         fn new(replies: Vec<(u32, String)>) -> Self {
-            Fake { replies: replies.into_iter().map(|(status, b)| Ok(ApiResponse { status, body: b.into_bytes() })).collect(), sent: Vec::new(), waits: 0 }
+            Fake { replies: replies.into_iter().map(|(status, b)| Ok(ApiResponse { status, body: b.into_bytes() })).collect(), sent: Vec::new(), waits: 0, wait_secs: Vec::new() }
         }
         fn posts_to(&self, path: &str) -> usize {
             self.sent.iter().filter(|s| s.0 == Method::Post && s.1 == path).count()
@@ -2723,8 +2924,9 @@ mod tests {
             self.sent.push((req.method, req.path.clone(), req.ticket.map(|t| t.as_str().to_string()), req.body.map(<[u8]>::to_vec)));
             self.replies.pop_front().unwrap_or_else(|| panic!("unexpected request {} {}", req.path, self.sent.len()))
         }
-        fn wait(&mut self, _secs: u64) {
+        fn wait(&mut self, secs: u64) {
             self.waits += 1;
+            self.wait_secs.push(secs);
         }
     }
 
@@ -2783,7 +2985,7 @@ mod tests {
         let mut lines: Vec<String> = Vec::new();
         let mut fixed = |_| true;
         let privacy_ok = |_: &[u8]| privacy;
-        let res = run_upload(&files, &fx.env, &mut fixed, opted_out, &privacy_ok, fake, store, &mut |l: &str| lines.push(l.to_string()));
+        let res = run_upload(&files, &fx.env, &mut fixed, opted_out, &privacy_ok, fake, store, &mut |l: &str| lines.push(l.to_string()), &mut || true);
         // The ticket and the delete token never reach any output line or refusal.
         let mut all = lines.clone();
         if let Err(r) = &res {
@@ -2801,7 +3003,7 @@ mod tests {
     }
 
     #[test]
-    fn upload_cli_takes_one_to_four_files_and_nothing_else() {
+    fn upload_cli_takes_one_to_six_files_and_nothing_else() {
         match parse_cli(&sargs(&["upload", "--file", "C:\\a.lbshare", "--file=C:\\b.lbshare"])).unwrap() {
             Parsed::Upload { files } => assert_eq!(files, vec!["C:\\a.lbshare".to_string(), "C:\\b.lbshare".to_string()]),
             _ => panic!("expected upload"),
@@ -2811,14 +3013,16 @@ mod tests {
             vec!["upload", "--file"],
             vec!["upload", "--file", ""],
             vec!["upload", "--file", "C:\\a.lbshare", "--file", "c:\\A.lbshare"],
-            vec!["upload", "--file", "1", "--file", "2", "--file", "3", "--file", "4", "--file", "5"],
+            vec!["upload", "--file", "1", "--file", "2", "--file", "3", "--file", "4", "--file", "5", "--file", "6", "--file", "7"],
             vec!["upload", "--file", "C:\\a.lbshare", "--ticket", "x"],
             vec!["upload", "--url", "https://example.invalid/"],
             vec!["upload", "C:\\a.lbshare"],
         ] {
             assert_eq!(parse_cli(&sargs(&bad)).err().unwrap().code, "FETCH_USAGE", "{bad:?}");
         }
-        assert!(HELP.contains("upload --file"));
+        assert!(HELP.contains("upload --file") && HELP.contains("Share 1 to 6 result files"));
+        let six = sargs(&["upload", "--file", "1", "--file", "2", "--file", "3", "--file", "4", "--file", "5", "--file", "6"]);
+        assert!(matches!(parse_cli(&six).unwrap(), Parsed::Upload { files } if files.len() == UPLOAD_MAX_FILES), "six files are one share");
         assert!(upload_opted_out(Some("1".into())));
         assert!(upload_opted_out(Some("yes".into())));
         assert!(!upload_opted_out(Some("0".into())));
@@ -3086,5 +3290,397 @@ mod tests {
         let m = parse_manifest(&bytes).expect("valid mbench-update/1 manifest");
         let (available, _manual) = update_available(&m, BUILD_TAG, BUILD_VERSION).unwrap();
         assert!(m.published || !available, "an unpublished manifest must not advertise a download");
+    }
+
+    // ------------------------------------------------ L4/L5: polling back-off, launcher watch
+
+    #[test]
+    fn upload_poll_backs_off_after_a_429_and_never_counts_it_as_a_failure() {
+        let fx = upload_fixture();
+        let f = tk::put(&fx.runs, "a.lbshare", share_bytes([60.0, 90.0, 45.0]));
+        let rate = || (429, r#"{"error":"rate_limited"}"#.to_string());
+        // Five 429 in a row (the 0.1.0 helper gave up after three): it waits longer and goes on.
+        let mut replies = vec![session_answer(1)];
+        replies.extend(std::iter::repeat_with(rate).take(5));
+        replies.extend([poll_answer("pending"), poll_answer("approved"), created_answer(FAKE_ID)]);
+        let mut fake = Fake::new(replies);
+        let o = upload_with(&fx, std::slice::from_ref(&f), false, true, &mut fake, &mut MemStore::default());
+        assert_eq!(o.res.as_ref().ok(), Some(&1), "{:?}", o.res.as_ref().err());
+        let l = POLL_LIMITED_SECS;
+        assert_eq!(fake.wait_secs, vec![POLL_SECS, l, l, l, l, l, POLL_SECS]);
+        // Always limited: polling still stops at the code's lifetime, and nothing is sent.
+        let mut replies = vec![session_answer(1)];
+        replies.extend(std::iter::repeat_with(rate).take(200));
+        let mut fake = Fake::new(replies);
+        let o = upload_with(&fx, std::slice::from_ref(&f), false, true, &mut fake, &mut MemStore::default());
+        assert_eq!(code_of(&o), "UPLOAD_TIMEOUT");
+        assert!(fake.wait_secs.iter().sum::<u64>() <= 600 + POLL_SECS + POLL_LIMITED_SECS);
+        assert!(fake.wait_secs.len() < 40, "polls while limited must be spaced out");
+        assert_eq!(fake.posts_to(RESULTS_PATH), 0);
+        // Server errors still count: three in a row end the wait.
+        let mut replies = vec![session_answer(1)];
+        replies.extend(std::iter::repeat_with(|| (503, String::new())).take(3));
+        let mut fake = Fake::new(replies);
+        let o = upload_with(&fx, std::slice::from_ref(&f), false, true, &mut fake, &mut MemStore::default());
+        assert_eq!(code_of(&o), "UPLOAD_NETWORK");
+    }
+
+    #[test]
+    fn upload_sends_nothing_when_the_approval_is_not_accepted() {
+        let fx = upload_fixture();
+        let f = tk::put(&fx.runs, "a.lbshare", share_bytes([60.0, 90.0, 45.0]));
+        let mut fake = Fake::new(vec![session_answer(1), poll_answer("pending"), poll_answer("approved"), created_answer(FAKE_ID)]);
+        let mut store = MemStore::default();
+        let mut lines: Vec<String> = Vec::new();
+        let mut asked = 0;
+        let files = vec![f.to_string_lossy().into_owned()];
+        let res = run_upload(&files, &fx.env, &mut |_| true, false, &|_: &[u8]| true, &mut fake, &mut store, &mut |l: &str| lines.push(l.to_string()), &mut || {
+            asked += 1;
+            false
+        });
+        assert_eq!(res.unwrap_err().code, "UPLOAD_SESSION_LOST");
+        assert_eq!(asked, 1, "asked once, when the approval arrives");
+        assert_eq!(lines, vec![format!("CODE {FAKE_CODE} 600")]);
+        assert_eq!(fake.posts_to(RESULTS_PATH), 0);
+        assert!(store.saved.is_empty());
+        // The guard's phase: accepted once, and never after the launcher left.
+        let phase = std::sync::atomic::AtomicU8::new(PHASE_WAITING);
+        assert!(accept_approval(&phase));
+        assert!(!accept_approval(&phase));
+        let gone = std::sync::atomic::AtomicU8::new(PHASE_LAUNCHER_GONE);
+        assert!(!accept_approval(&gone));
+    }
+
+    #[test]
+    fn upload_saves_each_delete_token_before_printing_its_result_line() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        struct LogStore(Rc<RefCell<Vec<String>>>);
+        impl TokenStore for LogStore {
+            fn prepare(&mut self) -> Result<(), Refusal> {
+                Ok(())
+            }
+            fn save(&mut self, upload_id: &str, _t: &Secret, _u: &str, _s: &str) -> Result<(), Refusal> {
+                self.0.borrow_mut().push(format!("saved {upload_id}"));
+                Ok(())
+            }
+        }
+        let fx = upload_fixture();
+        let fa = tk::put(&fx.runs, "a.lbshare", share_bytes([60.0, 90.0, 45.0]));
+        let fb = tk::put(&fx.runs, "b.lbshare", share_bytes([61.0, 91.0, 46.0]));
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut store = LogStore(Rc::clone(&log));
+        let mut fake = Fake::new(vec![session_answer(2), poll_answer("approved"), created_answer(FAKE_ID), created_answer(FAKE_ID2)]);
+        let files = vec![fa.to_string_lossy().into_owned(), fb.to_string_lossy().into_owned()];
+        let res = run_upload(&files, &fx.env, &mut |_| true, false, &|_: &[u8]| true, &mut fake, &mut store, &mut |l: &str| log.borrow_mut().push(l.to_string()), &mut || true);
+        assert_eq!(res.unwrap(), 2);
+        let want = vec![
+            format!("CODE {FAKE_CODE} 600"),
+            "APPROVED".to_string(),
+            format!("saved {FAKE_ID}"),
+            format!("RESULT 1 new https://medusabench.com/r/{FAKE_ID}"),
+            format!("saved {FAKE_ID2}"),
+            format!("RESULT 2 new https://medusabench.com/r/{FAKE_ID2}"),
+        ];
+        assert_eq!(*log.borrow(), want);
+    }
+
+    #[test]
+    fn upload_hard_deadline_covers_the_longest_legitimate_upload() {
+        // One request at worst: 15 s resolve + 15 s connect + 15 s send + 30 s first answer + up to
+        // three 30 s reads. The session request, then at most the code's lifetime (900 s) until the
+        // approval, then up to UPLOAD_MAX_FILES (6) sends, each started on time: 2055 s.
+        let request = 15 + 15 + 15 + 30 + 3 * 30;
+        let worst = request + 900 + UPLOAD_MAX_FILES as u64 * request;
+        assert!(UPLOAD_HARD_DEADLINE.as_secs() >= worst, "the deadline could end a legitimate upload ({worst} s)");
+        assert!(UPLOAD_HARD_DEADLINE.as_secs() <= 60 * 60, "an orphaned helper must not linger");
+        // I-2: the grace covers one whole send and its token write, and the total stays bounded.
+        assert!(UPLOAD_CRITICAL_GRACE.as_secs() >= request + 10, "the grace could cut a send under way");
+        assert!((UPLOAD_HARD_DEADLINE + UPLOAD_CRITICAL_GRACE).as_secs() <= 40 * 60, "an orphaned helper must not linger");
+        assert!(![0, 3].contains(&EXIT_LAUNCHER_GONE) && ![0, 3].contains(&EXIT_DEADLINE) && EXIT_LAUNCHER_GONE != EXIT_DEADLINE);
+    }
+
+    // A real process tree: this test binary runs again as a stand-in launcher, which starts it once
+    // more as the upload helper (the real guard, stdout writer, run_upload and token store, with the
+    // fake site inside the helper), then dies at a chosen point. No network is used.
+
+    const CHILD_TEST: &str = "tests::upload_child_role";
+    const ROLE_VAR: &str = "MBENCH_FETCH_TEST_ROLE";
+    const CREATE_NO_WINDOW_FLAG: u32 = 0x0800_0000;
+
+    fn role_var(k: &str) -> String {
+        std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"))
+    }
+
+    fn wait_for_file(p: &Path, limit: std::time::Duration) -> bool {
+        let t = std::time::Instant::now();
+        while !p.exists() {
+            if t.elapsed() > limit {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        true
+    }
+
+    /// The fake site of [`Fake`] with real, short waits and per-request delays; every request
+    /// is logged (one file each in `log`) before it is answered.
+    struct TimedFake {
+        inner: Fake,
+        session_delay: std::time::Duration,
+        post_delay: std::time::Duration,
+        log: PathBuf,
+    }
+
+    impl Transport for TimedFake {
+        fn send(&mut self, req: &ApiRequest) -> Result<ApiResponse, Refusal> {
+            tk::put(&self.log, &format!("req-{:03}.txt", self.inner.sent.len()), format!("{:?} {}", req.method, req.path));
+            let d = if req.path == SESSIONS_PATH { self.session_delay } else if req.path == RESULTS_PATH { self.post_delay } else { std::time::Duration::ZERO };
+            std::thread::sleep(d);
+            self.inner.send(req)
+        }
+        fn wait(&mut self, _secs: u64) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    fn role_helper() -> ! {
+        let work = PathBuf::from(role_var("MBENCH_FETCH_TEST_WORK"));
+        let n: Vec<u64> = role_var("MBENCH_FETCH_TEST_SCRIPT").split(',').map(|s| s.parse().unwrap()).collect();
+        let (session_ms, pending, post_ms, deadline_ms) = (n[0], n[1] as usize, n[2], n[3]);
+        let grace = n.get(4).map_or(UPLOAD_CRITICAL_GRACE, |&ms| std::time::Duration::from_millis(ms));
+        // As main(): the guard first, watching stdin only when it is a pipe.
+        let phase = start_upload_guard(std::time::Duration::from_millis(deadline_ms), grace, stdin_is_pipe()).unwrap();
+        tk::put(&work, "helper-started", b"1");
+        let files: Vec<String> = role_var("MBENCH_FETCH_TEST_FILES").split('|').map(str::to_string).collect();
+        let la = PathBuf::from(role_var("MBENCH_FETCH_TEST_LA"));
+        let mut replies = vec![session_answer(files.len())];
+        replies.extend(std::iter::repeat_with(|| poll_answer("pending")).take(pending));
+        replies.extend([poll_answer("approved"), created_answer(FAKE_ID), created_answer(FAKE_ID2)]);
+        let mut site = TimedFake { inner: Fake::new(replies), session_delay: std::time::Duration::from_millis(session_ms), post_delay: std::time::Duration::from_millis(post_ms), log: work.join("requests") };
+        let mut store = FileTokenStore { local_appdata: Some(la.clone()) };
+        let code = upload_and_report(&files, &env_with(&la), &mut |_| true, false, &|_: &[u8]| true, &mut site, &mut store, &phase);
+        std::process::exit(code as i32);
+    }
+
+    fn die_now() -> ! {
+        use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: ends this process, as a crash or Task Manager would.
+        let _ = unsafe { TerminateProcess(GetCurrentProcess(), 9) };
+        std::process::abort();
+    }
+
+    /// The stand-in launcher: starts the helper as the launcher does (stdin a pipe held open,
+    /// stdout piped, stderr discarded, a small environment, no window, a job without
+    /// kill-on-close), or with the 0.1.0 settings (`MBENCH_FETCH_TEST_OLD_SPAWN`: stdin NUL,
+    /// kill-on-close job), then dies at `MBENCH_FETCH_TEST_DIE`.
+    fn role_launcher() -> ! {
+        use std::io::BufRead;
+        use std::os::windows::io::AsRawHandle;
+        use std::os::windows::process::CommandExt;
+        use std::process::Stdio;
+        let work = PathBuf::from(role_var("MBENCH_FETCH_TEST_WORK"));
+        let die = role_var("MBENCH_FETCH_TEST_DIE");
+        let old = std::env::var_os("MBENCH_FETCH_TEST_OLD_SPAWN").is_some();
+        let mut cmd = tk::self_test_command(CHILD_TEST);
+        cmd.env_clear().stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW_FLAG);
+        cmd.stdin(if old { Stdio::null() } else { Stdio::piped() });
+        for (k, v) in std::env::vars_os() {
+            let ks = k.to_string_lossy().to_ascii_uppercase();
+            if ["SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP"].contains(&ks.as_str()) || (ks.starts_with("MBENCH_FETCH_TEST_") && ks != ROLE_VAR) {
+                cmd.env(k, v);
+            }
+        }
+        cmd.env(ROLE_VAR, "helper");
+        let mut child = cmd.spawn().unwrap();
+        let job = mbench_sweep::spawn::HelperJob::new(old).unwrap();
+        assert!(job.assign(windows::Win32::Foundation::HANDLE(child.as_raw_handle())));
+        let _held_stdin = child.stdin.take();
+        tk::put(&work, "helper.pid", child.id().to_string());
+        assert!(wait_for_file(&work.join("opened"), std::time::Duration::from_secs(30)));
+        if die == "before_code" {
+            assert!(wait_for_file(&work.join("helper-started"), std::time::Duration::from_secs(30)));
+            die_now();
+        }
+        let want = match die.as_str() {
+            "after_code" => Some("CODE "),
+            "after_approved" => Some("APPROVED"),
+            "between_posts" => Some("RESULT 1 "),
+            _ => None,
+        };
+        let mut lines = Vec::new();
+        for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines() {
+            let Ok(l) = line else { break };
+            if want.is_some_and(|w| l.starts_with(w)) {
+                die_now();
+            }
+            lines.push(l);
+        }
+        let code = child.wait().unwrap().code().unwrap_or(-1);
+        tk::put(&work, "lines.txt", lines.join("\n"));
+        tk::put(&work, "helper.exit", code.to_string());
+        std::process::exit(0);
+    }
+
+    /// Entry point of the child roles; a no-op in a normal test run.
+    #[test]
+    fn upload_child_role() {
+        match std::env::var(ROLE_VAR).as_deref() {
+            Ok("launcher") => role_launcher(),
+            Ok("helper") => role_helper(),
+            _ => {}
+        }
+    }
+
+    struct Chain {
+        /// The helper's exit code.
+        exit: u32,
+        /// How long the helper lived on after the launcher died.
+        after_launcher: std::time::Duration,
+        /// Upload ids with a saved delete token.
+        tokens: Vec<String>,
+        requests: String,
+        work: PathBuf,
+        /// Keeps the temporary folders until the caller is done.
+        _fx: UploadFixture,
+    }
+
+    /// Run one launcher/helper chain: `files` result files, the launcher dying at `die`,
+    /// the site script `session_ms,pending_polls,post_ms,deadline_ms[,grace_ms]`.
+    fn run_chain(die: &str, old_spawn: bool, files: usize, script: &str) -> Chain {
+        use std::os::windows::process::CommandExt;
+        use std::process::Stdio;
+        use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+        use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE};
+        let fx = upload_fixture();
+        let la = fx.env.local_appdata.clone().unwrap();
+        let paths: Vec<String> = (0..files).map(|i| tk::put(&fx.runs, &format!("r{i}.lbshare"), share_bytes([60.0 + i as f64, 90.0, 45.0])).to_string_lossy().into_owned()).collect();
+        let work = tk::mkdir(fx._t.path(), "work");
+        let mut cmd = tk::self_test_command(CHILD_TEST);
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW_FLAG);
+        cmd.env(ROLE_VAR, "launcher").env("MBENCH_FETCH_TEST_DIE", die).env("MBENCH_FETCH_TEST_WORK", &work).env("MBENCH_FETCH_TEST_LA", &la).env("MBENCH_FETCH_TEST_FILES", paths.join("|")).env("MBENCH_FETCH_TEST_SCRIPT", script);
+        if old_spawn {
+            cmd.env("MBENCH_FETCH_TEST_OLD_SPAWN", "1");
+        } else {
+            cmd.env_remove("MBENCH_FETCH_TEST_OLD_SPAWN");
+        }
+        let mut launcher = cmd.spawn().unwrap();
+        assert!(wait_for_file(&work.join("helper.pid"), std::time::Duration::from_secs(60)), "{die}: the launcher did not start the helper");
+        let t = std::time::Instant::now();
+        let pid: u32 = loop {
+            // The file may exist a moment before its content is written.
+            if let Some(p) = std::fs::read_to_string(work.join("helper.pid")).ok().and_then(|s| s.trim().parse().ok()) {
+                break p;
+            }
+            assert!(t.elapsed() < std::time::Duration::from_secs(10));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        // SAFETY: a query/wait handle on the helper, closed below.
+        let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.unwrap();
+        tk::put(&work, "opened", b"1");
+        let t = std::time::Instant::now();
+        loop {
+            if launcher.try_wait().unwrap().is_some() {
+                break;
+            }
+            assert!(t.elapsed() < std::time::Duration::from_secs(90), "{die}: the launcher never ended");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let launcher_gone = std::time::Instant::now();
+        // SAFETY: valid handle; bounded wait.
+        let waited = unsafe { WaitForSingleObject(h, 90_000) };
+        let after_launcher = launcher_gone.elapsed();
+        let mut exit = 0u32;
+        // SAFETY: valid handle, out-pointer to a local.
+        unsafe { GetExitCodeProcess(h, &mut exit) }.unwrap();
+        // SAFETY: the handle opened above.
+        let _ = unsafe { CloseHandle(h) };
+        assert_eq!(waited, WAIT_OBJECT_0, "{die}: the helper was still running 90 s after the launcher");
+        let dir = la.join("mbench").join(UPLOAD_TOKENS_DIR);
+        let mut tokens: Vec<String> = std::fs::read_dir(&dir).map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().trim_end_matches(".json").to_string()).collect()).unwrap_or_default();
+        tokens.sort();
+        for id in &tokens {
+            let v: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(format!("{id}.json"))).unwrap()).unwrap();
+            assert_eq!(v["delete_token"], FAKE_DELETE, "{die}: a whole token file");
+        }
+        let mut logged: Vec<PathBuf> = std::fs::read_dir(work.join("requests")).map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).collect()).unwrap_or_default();
+        logged.sort();
+        let requests = logged.iter().map(|p| std::fs::read_to_string(p).unwrap_or_default() + "\n").collect::<String>();
+        Chain { exit, after_launcher, tokens, requests, work, _fx: fx }
+    }
+
+    #[test]
+    fn upload_helper_outlives_a_dead_launcher_only_after_approval() {
+        let both = {
+            let mut v = vec![FAKE_ID.to_string(), FAKE_ID2.to_string()];
+            v.sort();
+            v
+        };
+        let quick = std::time::Duration::from_secs(5);
+        let posted = |c: &Chain| c.requests.lines().filter(|l| *l == format!("Post {RESULTS_PATH}")).count();
+
+        // Launcher dies before CODE (the helper is still creating the session, 8 s): gone at once, nothing sent.
+        let c = run_chain("before_code", false, 1, "8000,5,0,120000");
+        assert_eq!(c.exit, EXIT_LAUNCHER_GONE as u32, "before CODE");
+        assert!(c.after_launcher < quick, "before CODE: the helper lingered {:?}", c.after_launcher);
+        assert!(c.tokens.is_empty() && posted(&c) == 0, "before CODE: {:?} / {}", c.tokens, c.requests);
+
+        // Launcher dies after CODE (approval would come 10 s later): gone at once, nothing sent.
+        let c = run_chain("after_code", false, 1, "0,100,0,120000");
+        assert_eq!(c.exit, EXIT_LAUNCHER_GONE as u32, "after CODE");
+        assert!(c.after_launcher < quick, "after CODE: the helper lingered {:?}", c.after_launcher);
+        assert!(c.tokens.is_empty() && posted(&c) == 0, "after CODE: {:?} / {}", c.tokens, c.requests);
+
+        // Launcher dies right after APPROVED (each send takes 1.5 s): both sends happen, both tokens are saved.
+        let c = run_chain("after_approved", false, 2, "0,2,1500,120000");
+        assert_eq!(c.exit, 0, "after APPROVED: a broken stdout must not stop the helper");
+        assert_eq!(c.tokens, both, "after APPROVED");
+        assert_eq!(posted(&c), 2);
+
+        // Launcher dies between the two sends: the second still happens and both tokens are saved.
+        let c = run_chain("between_posts", false, 2, "0,2,1500,120000");
+        assert_eq!(c.exit, 0, "between sends");
+        assert_eq!(c.tokens, both, "between sends");
+        assert_eq!(posted(&c), 2);
+
+        // A send that never answers: the hard deadline (4 s here) waits only its grace (2 s here)
+        // for the send under way, then still ends the orphaned helper.
+        let c = run_chain("after_approved", false, 1, "0,1,600000,4000,2000");
+        assert_eq!(c.exit, EXIT_DEADLINE as u32, "deadline");
+        assert!(c.after_launcher < std::time::Duration::from_secs(10), "deadline: the helper lingered {:?}", c.after_launcher);
+        assert!(c.tokens.is_empty(), "deadline: {:?}", c.tokens);
+
+        // I-2: the deadline (2 s) fires while the first send (4 s) is under way: it waits, the
+        // first token is saved whole, the second send never starts, and the helper exits 5
+        // right after (well inside the 60 s grace).
+        let c = run_chain("after_approved", false, 2, "0,1,4000,2000,60000");
+        assert_eq!(c.exit, EXIT_DEADLINE as u32, "deadline during a send");
+        assert_eq!(c.tokens, vec![FAKE_ID.to_string()], "deadline during a send: the token of the send under way is saved");
+        assert_eq!(posted(&c), 1, "deadline during a send: no new send after the deadline");
+        assert!(c.after_launcher < std::time::Duration::from_secs(20), "deadline during a send: the helper lingered {:?}", c.after_launcher);
+
+        // The failure L5 describes, with the 0.1.0 launcher settings (stdin NUL, kill-on-close job):
+        // the launcher's death after APPROVED kills the helper and the tokens are lost.
+        let c = run_chain("after_approved", true, 2, "0,2,1500,120000");
+        assert!(c.tokens.is_empty(), "0.1.0 settings: the helper should have died with the launcher: {:?}", c.tokens);
+        assert!(c.after_launcher < quick);
+
+        // The normal flow with the new settings: the same lines and exit code as before, tokens saved.
+        let c = run_chain("never", false, 2, "0,2,0,120000");
+        let lines = std::fs::read_to_string(c.work.join("lines.txt")).unwrap();
+        let contract: Vec<&str> = lines.lines().filter(|l| ["CODE ", "APPROVED", "RESULT ", "OK:", "REFUSED "].iter().any(|p| l.starts_with(p))).collect();
+        assert_eq!(
+            contract,
+            vec![
+                format!("CODE {FAKE_CODE} 600"),
+                "APPROVED".to_string(),
+                format!("RESULT 1 new https://medusabench.com/r/{FAKE_ID}"),
+                format!("RESULT 2 new https://medusabench.com/r/{FAKE_ID2}"),
+                "OK: 2 results are shared on medusabench.com.".to_string(),
+            ]
+        );
+        assert_eq!(std::fs::read_to_string(c.work.join("helper.exit")).unwrap(), "0");
+        assert_eq!(c.exit, 0);
+        assert_eq!(c.tokens, both);
     }
 }

@@ -4795,6 +4795,78 @@ static void test_ol1_chain(const char *log_out)
           "OL1: HOST_LOST in the drive scene: stop, unseat, delete; scene 1 never starts");
 }
 
+/* ---------------------------------------------------------------- 0.1.1 clamp_ms */
+
+/* 1 when the `prefix` WINDOW line ends in " qpc0_ms=<u> clamp_ms=<u>\n". */
+static int window_ends_with_clamp(const char *prefix)
+{
+    const char *p = strstr(M.log, prefix), *e, *q, *c;
+    if (p == NULL || (e = strchr(p, '\n')) == NULL) {
+        return 0;
+    }
+    q = strstr(p, " qpc0_ms=");
+    c = strstr(p, " clamp_ms=");
+    if (q == NULL || c == NULL || q > c || c > e) {
+        return 0;
+    }
+    for (c += 10; c < e; c++) {
+        if (*c < '0' || *c > '9') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* A smoke run with the given step gaps (us) right after 10 steps of scene 0's
+ * window, run to the end; 1 when it completed. */
+static int clamp_run(const uint64_t *gaps, int n)
+{
+    int i, ok = smoke_at(" SCENE 0 MEASURE_OPEN\n");
+    steps(10);
+    for (i = 0; i < n; i++) {
+        stall_us(gaps[i]);
+        steps(1);
+    }
+    ok = ok && running();
+    run_to_end(400000);
+    return ok && completed();
+}
+
+static void test_clamp(void)
+{
+    const uint64_t cap = LB_FRAME_CAP_US, max = (uint64_t)LB_CLAMP_MAX_MS * 1000u;
+    uint64_t c = 0, six[6] = {435000u, 435000u, 435000u, 435000u, 435000u, 435000u}, edge[3] = {66667u, 66668u, 67665u};
+    uint64_t gap = 2083u;
+    int i;
+    /* The accumulation edges (one clamp_add each; window open at 1 s). */
+    CHECK(lb_director_test_clamp(1000000u, 0, 1000000u, 1000000u + cap) == 0, "clamp: a gap at the cap adds nothing");
+    CHECK(lb_director_test_clamp(1000000u, 0, 1000000u, 1000000u + cap + 1u) == 1, "clamp: a gap 1 us over the cap adds 1 us");
+    CHECK(lb_director_test_clamp(1000000u, 0, 1000000u, 1000000u + gap) == 0, "clamp: a short frame adds nothing");
+    CHECK(lb_director_test_clamp(1000000u, 7u, 1000000u, 1000000u) == 7u && lb_director_test_clamp(1000000u, 7u, 1000000u, 999999u) == 7u, "clamp: no time or a backwards QPC adds nothing");
+    CHECK(lb_director_test_clamp(1000000u, 0, 600000u, 1000000u + 100000u) == 100000u - cap, "clamp: the first gap counts from MEASURE_OPEN, not the step before it");
+    CHECK(lb_director_test_clamp(1000000u, 0, 0, 1000000u + cap) == 0, "clamp: a long gap that is mostly before MEASURE_OPEN adds nothing");
+    CHECK(lb_director_test_clamp(1000000u, 0, 1000000u, 1000000u + (uint64_t)LB_LOST_WINDOW_MS * 1000u) == (uint64_t)LB_LOST_WINDOW_MS * 1000u - cap, "clamp: the longest in-window gap adds its excess");
+    /* Many long frames: exact below the saturation, then saturated (never wraps). */
+    for (i = 0; i < 1000; i++) {
+        c = lb_director_test_clamp(1000000u, c, 1000000u, 1000000u + 435000u);
+    }
+    CHECK(c == 1000u * (435000u - cap), "clamp: 1000 frames of 435 ms add 1000 x 368333 us");
+    for (i = 0; i < 1000; i++) {
+        c = lb_director_test_clamp(1000000u, c, 1000000u, 1000000u + 435000u);
+    }
+    CHECK(c == max, "clamp: 2000 frames of 435 ms saturate at LB_CLAMP_MAX_MS");
+    CHECK(lb_director_test_clamp(1000000u, max, 1000000u, 1000000u + 435000u) == max && lb_director_test_clamp(1000000u, max - 10u, 1000000u, 1000000u + 435000u) == max,
+          "clamp: at or just under the saturation it stays at LB_CLAMP_MAX_MS");
+    CHECK(lb_director_test_clamp(1000000u, 0, 1000000u, UINT64_MAX) == max, "clamp: an absurd gap saturates (no overflow)");
+    /* Full runs (mock steps are 2083 us; the mock game timer follows QPC). */
+    CHECK(clamp_run(NULL, 0) && log_kv(" WINDOW 0 ", "clamp_ms") == 0 && log_kv(" WINDOW 1 ", "clamp_ms") == 0, "clamp: short frames only -> clamp_ms=0 in both windows");
+    CHECK(window_ends_with_clamp(" WINDOW 0 ") && window_ends_with_clamp(" WINDOW 1 "), "clamp: WINDOW ends in qpc0_ms then clamp_ms");
+    CHECK(clamp_run(six, 6) && log_kv(" WINDOW 0 ", "clamp_ms") == (long long)(6u * (435000u - cap) / 1000u) && log_kv(" WINDOW 1 ", "clamp_ms") == 0,
+          "clamp: six 435 ms frames in window 0 -> clamp_ms=2209, window 1 untouched");
+    CHECK(log_kv(" WINDOW 0 ", "clamp_ms") < log_kv(" WINDOW 0 ", "qpc_ms") && log_kv(" WINDOW 0 ", "qpc_ms") >= 60000, "clamp: clamp_ms stays under the window's qpc_ms");
+    CHECK(clamp_run(edge, 3) && log_kv(" WINDOW 0 ", "clamp_ms") == 0, "clamp: gaps of 66667, 66668 and 67665 us -> 999 us in all, clamp_ms=0 (rounded down)");
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 7) {
@@ -4819,6 +4891,7 @@ int main(int argc, char **argv)
     test_family_stem();
     test_log_cap();
     test_fix8(argc > 8 ? argv[8] : NULL);
+    test_clamp();
     test_v15b1();
     test_vs(argv[1]);
     test_v15b1_synthetic_proof();

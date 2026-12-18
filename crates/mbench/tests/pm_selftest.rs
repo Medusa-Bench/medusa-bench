@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! S5b binary tests for `mbench pm check` and `mbench pm self-test` against
 //! the real pinned exe (skipped when `MBENCH_PRESENTMON` is unset): S5-6,
-//! S5-10, SEC5-5 (CTRL_BREAK leaves no `lbench-` session), S5-25b. The child's
+//! S5-10, SEC5-5 (CTRL_BREAK leaves no `mbench-` session), S5-25b. The child's
 //! `%LOCALAPPDATA%` is a protected stand-in, so nothing is created in the
 //! user's real local app data. The only attach target is mbench itself.
 
@@ -33,7 +33,8 @@ fn json(o: &Output) -> serde_json::Value {
 }
 
 fn ours(pid: u32) -> Vec<String> {
-    let p = format!("lbench-{pid}-");
+    // The prefix the product creates (`mbench-`; `lbench-` is only the legacy listing prefix).
+    let p = format!("{}{pid}-", etw::SESSION_PREFIX);
     etw::list_mbench().unwrap_or_default().into_iter().filter(|n| n.starts_with(&p)).collect()
 }
 
@@ -59,7 +60,7 @@ fn s5_6_pm_check_real() {
 }
 
 /// S5-10: the real self-test exits 0 within 20 s, saw its session, leaves no
-/// `lbench-<pid>-` session and no staging folder in the pm out dir stand-in.
+/// `mbench-<pid>-` session and no staging folder in the pm out dir stand-in.
 #[test]
 fn s5_10_self_test_real() {
     let Some(pm) = real_exe() else { return eprintln!("skipped: MBENCH_PRESENTMON unset") };
@@ -81,7 +82,7 @@ fn s5_10_self_test_real() {
 
 /// SEC5-5: `pm self-test` in its own process group gets CTRL_BREAK once its
 /// session is running; the handler terminates the job and stops the session,
-/// so afterwards no `lbench-<pid>-` session exists.
+/// so afterwards no `mbench-<pid>-` session exists.
 #[test]
 fn sec5_5_ctrl_break_cleans_session() {
     use windows::Win32::System::Console::{GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT};

@@ -32,7 +32,7 @@ $pure = @('Get-VhElevationDecision', 'Get-VhStartupDecision', 'Format-VhGateValu
     'Get-RuntimeExeDecision', 'Get-RuntimeModsVerdict', 'Get-RuntimeStagedDecision', 'Get-NormPath', 'Test-PathUnderOrEqual', 'Test-PathOverlap',
     'Get-RunnerCacheDecision', 'Get-RunnerCacheAclWarning', 'Get-GoFocusOwnerDecision', 'Get-GoFocusGateDecision',
     'Get-FirstStartArgsDecision', 'Get-FirstStartWaitDecision', 'Get-FirstStartPrepDecision',
-    'Get-OptiPresetDecision', 'Get-LoaderAttrState', 'Get-RuntimeLoaderRootDecision')
+    'Get-OptiPresetDecision', 'Get-LoaderAttrState', 'Get-RuntimeLoaderRootDecision', 'Get-MbenchExeDecision')
 $gatherers = @('Get-FirstStartCacheCount', 'Get-VhPathAttrs', 'Get-VhBinDirAttrs', 'Read-SharedText', 'Copy-LogFileShared', 'Copy-LogFolderShared')
 $p0Fns = @('Get-LaunchProfileDecision', 'Get-LaunchProfileFromJson', 'Get-LaunchDefaultProfile', 'Get-LaunchArgsFromTemplate')
 # S-RUN: the pins parser (deterministic; uses ConvertFrom-Json, so outside the pure list) and the pins gatherer.
@@ -100,6 +100,25 @@ foreach ($c in $su) {
 }
 $got = Get-VhStartupDecision -MarkerPresent $false -VhState 'INSTALLED' -TempViceHookPresent $false -LarpRunning $false -OtherFoldersEmpty $true -PlanOnly $true
 Test-Row -Table 'startup' -Row '3 (expects PROCEED)' -Got $got -Want 'PROCEED' -HarnessNegative
+
+# --- I-1 (0.1.1 security check): Get-MbenchExeDecision, the three-shape rule for the mbench.exe this script runs ----
+foreach ($c in @(
+    @{ r = 'no Cargo.toml (release app folder or flat 0.1.0)'; t = $null; want = 'BESIDE' }
+    @{ r = 'empty Cargo.toml'; t = ''; want = 'BESIDE' }
+    @{ r = 'package only'; t = "[package]`nname = `"x`"`n"; want = 'BESIDE' }
+    @{ r = 'commented header'; t = "# [workspace]`n"; want = 'BESIDE' }
+    @{ r = 'workspace.dependencies only'; t = "[workspace.dependencies]`n"; want = 'BESIDE' }
+    @{ r = 'header inside a value'; t = "x = `"[workspace]`"`n"; want = 'BESIDE' }
+    @{ r = 'upper case header'; t = "[WORKSPACE]`n"; want = 'BESIDE' }
+    @{ r = 'workspace header'; t = "[workspace]`nmembers = []`n"; want = 'CHECKOUT' }
+    @{ r = 'indented header with comment'; t = "  [workspace]   # members`n"; want = 'CHECKOUT' }
+    @{ r = 'CRLF after a package'; t = "[package]`r`nname = `"x`"`r`n`r`n[workspace]`r`n"; want = 'CHECKOUT' }
+)) { Test-Row -Table 'I-1 mbench exe' -Row $c.r -Got (Get-MbenchExeDecision -CargoTomlText $c.t) -Want $c.want }
+$wsCargo = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\Cargo.toml'))
+Test-Row -Table 'I-1 mbench exe' -Row 'this checkout is a checkout' -Got (Get-MbenchExeDecision -CargoTomlText $wsCargo) -Want 'CHECKOUT'
+Test-Row -Table 'I-1 mbench exe' -Row 'no Cargo.toml (expects CHECKOUT)' -Got (Get-MbenchExeDecision -CargoTomlText $null) -Want 'CHECKOUT' -HarnessNegative
+$mbAssign = @($ast.EndBlock.Statements | Where-Object { $_ -isnot [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Extent.Text -match '^\$mbench(Rel)? = ' })
+Test-Row -Table 'I-1 mbench exe' -Row 'static: $mbench comes only from the decision (beside tools\ or the checkout build), no target\release fallback' -Got ([string](($mbAssign.Count -eq 2) -and $mbAssign[0].Extent.Text.Contains("(Get-MbenchExeDecision -CargoTomlText `$mbenchManifestText) -ceq 'CHECKOUT'") -and $mbAssign[1].Extent.Text.Contains('Join-Path $PSScriptRoot $mbenchRel') -and (([regex]::Matches($text0, '''\.\.\\target\\release\\mbench\.exe''')).Count -eq 1))) -Want 'True'
 
 # --- R1-4: Get-VhElevationDecision -----------------------------------------------------------------
 Test-Row -Table 'elevation' -Row 'canned elevated' -Got (Get-VhElevationDecision -IsAdmin $true) -Want 'REFUSE'
@@ -608,7 +627,8 @@ $sgenericNames = @('Get-VhLaunchFactsDecision', 'Set-VhLaunchFacts', 'Get-VhWipe
 $firstStartNames = @('Get-FirstStartArgsDecision', 'Get-FirstStartWaitDecision', 'Get-FirstStartPrepDecision', 'Get-FirstStartCacheCount')   # first start (sgv2c F2 prep wait included): new functions, their own rows
 $soptiNames = @('Get-OptiPresetDecision', 'Get-LoaderAttrState', 'Get-RuntimeLoaderRootDecision')   # S-OPTI (O2, O3): new functions, their own rows
 $g9Names = @('Get-VhArmGate')   # g9 defect B: the recorded-tier baseline rule changed; its own rows (S-TESTER arm gate baseline table)
-$notOwned = @($top.Keys | Where-Object { ($soptiNames -cnotcontains $_) -and ($g9Names -cnotcontains $_) -and ($sgenericNames -cnotcontains $_) -and ($firstStartNames -cnotcontains $_) -and ($stesterNames -cnotcontains $_) -and ($rtNames -cnotcontains $_) -and ($_ -cne 'Get-VhPlannedEnv') -and ($_ -cne 'Get-OverheadArgsDecision') -and ($fix5Names -cnotcontains $_) -and ($vsNames -cnotcontains $_) -and ($presetNames -cnotcontains $_) -and ($p0Fns -cnotcontains $_) } | Sort-Object)
+$i1Names = @('Get-MbenchExeDecision')   # I-1 (0.1.1 security check): which mbench.exe the script runs; its own rows
+$notOwned = @($top.Keys | Where-Object { ($soptiNames -cnotcontains $_) -and ($g9Names -cnotcontains $_) -and ($i1Names -cnotcontains $_) -and ($sgenericNames -cnotcontains $_) -and ($firstStartNames -cnotcontains $_) -and ($stesterNames -cnotcontains $_) -and ($rtNames -cnotcontains $_) -and ($_ -cne 'Get-VhPlannedEnv') -and ($_ -cne 'Get-OverheadArgsDecision') -and ($fix5Names -cnotcontains $_) -and ($vsNames -cnotcontains $_) -and ($presetNames -cnotcontains $_) -and ($p0Fns -cnotcontains $_) } | Sort-Object)
 $notOwnedText = ($notOwned | ForEach-Object { $_ + "`n" + $top[$_].Extent.Text }) -join "`n"
 Test-Row -Table 'static' -Row 'the 38 other functions AST-identical except P0 process-name parameterization' -Got ([string]$notOwned.Count + ' ' + (Get-TextSha $notOwnedText)) -Want '38 ed391660bb62920497bea7dc0d386c9a27c047cd6a4463515dd4b82b54b4d60a'
 
@@ -1129,6 +1149,7 @@ $moEnd = @(
     @{ r = 'MOTION line'; t = "128002 MOTION 0 ticks=1 frames=1 readbacks=0 dev_max_dm=0 off_ms=0 exhausted=1`n"; want = 'NONE' }
     @{ r = 'SKIP CAMERA_NOT_RENDERING'; t = "15001 SKIP 0 CAMERA_NOT_RENDERING`n"; want = 'NONE' }
     @{ r = 'WINDOW with qpc0_ms'; t = "128001 WINDOW 0 game_ms=60000 qpc_ms=60001 qpc0_ms=123456789012`n"; want = 'NONE' }
+    @{ r = 'WINDOW with qpc0_ms and clamp_ms (0.1.1)'; t = "128001 WINDOW 0 game_ms=57808 qpc_ms=60018 qpc0_ms=123456789012 clamp_ms=2209`n"; want = 'NONE' }
     @{ r = 'REFUSE ARG_DOMAIN (SECMO-1)'; t = ($moLog + "70000 REFUSE ARG_DOMAIN`n"); want = 'END' }
     @{ r = 'REFUSE PATH_SHAPE (SECMO-3)'; t = "57 REFUSE PATH_SHAPE`n"; want = 'END' }
     @{ r = 'REFUSE INTERNAL (SECMO-17)'; t = "9000 REFUSE INTERNAL`n"; want = 'END' }
@@ -1936,6 +1957,6 @@ Test-Row -Table 'S-OPTI static' -Row 'the copy gate flag is set only after the p
 # --- S-OPTI end ---------------------------------------------------------------------------------------------
 
 Write-Host ("probes: {0} pass, {1} fail; harness-negative rows caught {2}, missed {3}" -f $script:pass, $script:fail, $script:negCaught, $script:negMissed)
-if ($script:fail -eq 0 -and $script:negMissed -eq 0 -and $script:negCaught -eq 3) { Write-Host 'PROBES OK'; exit 0 }
+if ($script:fail -eq 0 -and $script:negMissed -eq 0 -and $script:negCaught -eq 4) { Write-Host 'PROBES OK'; exit 0 }
 Write-Host 'PROBES FAILED'
 exit 1

@@ -2,7 +2,7 @@
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
-`tools\release\make-release.ps1` copies these files into the zip's `licenses\` folder, beside
+`tools\release\make-release.ps1` copies these files into the zip's `app\licenses\` folder, beside
 `director\LICENSE` (as `licenses\Director-LICENSE.txt`). It refuses to build the zip if a file is
 missing or does not hold its expected copyright line.
 

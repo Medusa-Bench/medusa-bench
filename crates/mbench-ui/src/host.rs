@@ -2,7 +2,9 @@
 //! The launcher's host and profile context. Every path, state folder, runs
 //! folder, repo root and tool exe the launcher reads or writes comes from
 //! here. Production fills it from the same OS calls as before (`host_env`,
-//! `state_dir`, `load_or_default`, `repo_root`, the exe beside the launcher);
+//! `state_dir`, `load_or_default`, `repo_root`, the runner found by
+//! `args::mbench_exe_for` from the same app root: `app\mbench.exe`, the exe
+//! beside the launcher in a flat folder, or a checkout's build; never a parent folder);
 //! tests build it from `mbench_testkit::FakeProfile`, so a launcher test never
 //! reads the real profile, config, runs folder, repo root or dev paths.
 
@@ -22,7 +24,8 @@ pub struct Host {
     pub config: Config,
     /// The app/checkout root holding `packs\` and `tools\run-test.ps1`.
     pub repo_root: PathBuf,
-    /// The `mbench.exe` this launcher starts (and its helper beside it).
+    /// The `mbench.exe` this launcher starts (and its helper beside it):
+    /// `app\mbench.exe` in the release, else the file beside the launcher.
     pub mbench_exe: Option<PathBuf>,
 }
 
@@ -33,7 +36,7 @@ impl Host {
         let state_dir = mbench_detect::out::state_dir();
         let config = mbench_detect::config::load_or_default();
         let repo_root = mbench_sweep::paths::repo_root();
-        let mbench_exe = crate::args::mbench_exe_for(&repo_root);
+        let mbench_exe = crate::args::mbench_exe_for();
         Host { env, state_dir, config, repo_root, mbench_exe }
     }
 

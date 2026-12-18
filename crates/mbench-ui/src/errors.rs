@@ -106,7 +106,7 @@ pub fn lookup(code: &str) -> Entry {
         "RUN_EXE_NOT_FOUND" => e("That runner was not found", "The runner picked in Run with is not one the tool detects on this PC.", "Pick another runner, or use the first-time setup.", false),
         "RUN_EXE_NOT_ALLOWED" => e("That runner is not checked", "The runner's program is not one this build knows, so it is not started.", "Pick a runner marked supported, or ask the maintainers to add it.", false),
         "RUN_EXE_UNUSABLE" => e("That runner cannot be used for a run", "The tool refused the runner picked in Run with: it may have no portable data folder beside it, be inside your game install, be a build this version does not know, or not say where the game is.", "Pick a different runner, or make a benchmark copy in the first-time setup.", false),
-        "APP_FILES_MISSING" => e("The benchmark files are missing", "The launcher could not find the benchmark's packs and tools beside the program, so nothing was started.", "Extract the full Medusa Bench folder again and start the launcher from it.", false),
+        "APP_FILES_MISSING" => e("The benchmark files are missing", "The launcher could not find the benchmark's packs and tools in its app folder, so nothing was started.", "Extract the whole Medusa Bench zip again into a new, empty folder, keep the app folder beside MedusaBench.exe, and start MedusaBench.exe from there.", false),
         "PACK_RUN_PACKAGE" | "PACK_MISSING" => e("The test copy was not found", "The tool could not find a valid test copy of the game.", "Check that the test copy of the game is installed, then try again.", false),
         "WORLD_NOT_REACHED" => e("The game did not reach the world", "The game started but never got in-world within the time limit.", "Close the game, press Recover, then try again. Do not touch the game while it loads.", true),
         "LAUNCH_TIMEOUT" => e("The game took too long to start", "The game did not start within the time limit.", "Close the game, press Recover, then try again.", true),
@@ -127,7 +127,7 @@ pub fn lookup(code: &str) -> Entry {
         "CLOUD_SYNC_PATH" => e("That folder is in a cloud sync", "OneDrive or another cloud sync manages that folder, so it cannot be used as the benchmark copy or picked as a search folder.", "Move it to a folder on a local drive, then choose it again.", false),
         "SAVES_BACKUP_CORRUPT" | "SAVES_BACKUP_AMBIGUOUS" => e("The saved copy of your saves needs a look", "The copy of the test copy's saves taken before a run does not check out, or there is more than one, so nothing was put back automatically.", "Look in the saves-backup folder of the runs folder; each copy has a manifest. Report the code if unsure.", false),
         "SAVES_IO" => e("The test copy's saves could not be copied", "Reading or writing the test copy's saves or their copy failed, so the run did not go on.", "Close the game and anything using the test copy, press Recover, then try again.", true),
-        "NO_MBENCH" => e("mbench.exe is missing", "The benchmark tool that runs a test (mbench.exe) was not found next to the launcher.", "Extract the whole release folder again and keep mbench.exe beside the launcher.", false),
+        "NO_MBENCH" => e("mbench.exe is missing", "The benchmark tool that runs a test (mbench.exe) was not found in the app folder next to the launcher.", "Extract the whole Medusa Bench zip again into a new, empty folder, keep the app folder beside MedusaBench.exe, and start MedusaBench.exe from there.", false),
         "SWEEP_PATH_REFUSED" => e("The benchmark copy or setup is missing or damaged", "The benchmark copy or the setup folder it uses is missing, damaged or not allowed, so nothing was started.", "Run the first-time setup again from the Setup page, then try again.", false),
         "CONFIG_UNREADABLE" | "CONFIG_SYNTAX" | "CONFIG_UNKNOWN_KEY" | "CONFIG_DUPLICATE_KEY" | "CONFIG_BAD_PATH" | "CONFIG_NO_BENCH_ROOT" => SETUP_FILE,
         "TARGET_IS_PLAY_INSTALL" => e("The benchmark copy is not a separate folder", "The benchmark copy must be a separate folder from your own game install, so nothing was changed.", "Open the setup steps and make or pick a separate benchmark copy.", false),
@@ -740,7 +740,7 @@ pub fn save_import_entry(code: &str) -> Option<Entry> {
 // "What to do" line out.
 
 /// The codes of this block whose result note needs no action.
-pub const NOTE_CODES: &[&str] = &["DIRECTOR_DRIFT", "DIRECTOR_STALL", "COUNTER_DISAGREE", "WEATHER_UNVERIFIED"];
+pub const NOTE_CODES: &[&str] = &["DIRECTOR_DRIFT", "DIRECTOR_STALL", "COUNTER_DISAGREE", "LONG_FRAMES", "WEATHER_UNVERIFIED"];
 
 /// smallfix catalogue entries (reached through [`lookup`] and [`entry`]).
 pub fn smallfix_entry(code: &str) -> Option<Entry> {
@@ -748,6 +748,9 @@ pub fn smallfix_entry(code: &str) -> Option<Entry> {
         "DEVICE_REMOVED_LOADING" => e("The graphics driver reset while the game was loading", "The graphics driver reset while the game was loading, so nothing was measured.", "Start the run again.", false),
         "DIRECTOR_DRIFT" => e("The scene script ran a little slow", "The scene script took longer than usual on some steps. The result still counts.", "", false),
         "DIRECTOR_STALL" => e("The game paused briefly", "The game stopped drawing for a short moment during the run. The result still counts.", "", false),
+        // 0.1.1: a window whose long frames explain the timer gap is kept; the same words as
+        // the DIRECTOR_STALL note (the game stopped drawing for a moment), no new wording.
+        "LONG_FRAMES" => e("The game paused briefly", "The game stopped drawing for a short moment during the run. The result still counts.", "", false),
         "COUNTER_DISAGREE" => e("A timing check disagreed", "The game's timer and the PC's clock disagreed during a measurement, so that one scene is left out. The rest of the result still counts.", "", false),
         "WEATHER_UNVERIFIED" => e("The weather could not be confirmed", "The game did not confirm the weather the scene asked for. The result still counts.", "", false),
         // G-2: the screen is off (pack run and attach refuse before the launch or the

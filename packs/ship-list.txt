@@ -1,0 +1,17 @@
+# What the release zip ships under packs\ (tools\release\make-release.ps1 reads this file).
+# One entry per line: a pack folder the launcher can start, or a plain file directly under packs\.
+# Blank lines and lines starting with # are ignored. A Rust test (mbench-ui, args.rs) checks that
+# every pack the launcher can start is listed and that every listed entry exists.
+# LICENSE: the licence of the pack data (CC BY 4.0). The vocabulary files are built into mbench.exe.
+LICENSE
+v02
+v02-drive
+v02-drive-fast
+v02-drive-city
+v02-explosions
+v02-night-flight
+v02-night-highway-drive
+v02-night-city-drive
+v02-fx-combat-cam
+v02-sky-day-core
+v02-sky-night-core

@@ -40,7 +40,7 @@ impl Refusal {
             Refusal::GameRunning => "The game is already running. Close it first.",
             Refusal::CargoRunning => "A build (cargo) is running. Wait for it to finish.",
             Refusal::MbenchRunning => "Another mbench is running. Wait for it to finish.",
-            Refusal::NoMbench => "mbench.exe was not found beside the launcher.",
+            Refusal::NoMbench => "mbench.exe was not found in the app folder beside the launcher.",
             Refusal::PackMissing => "That pack is not part of this build.",
             Refusal::FxNotOptedIn => "Tick the Explosions box first.",
             Refusal::ToolsOutOfDate => "These tools are not the version this build uses. Reinstall them.",

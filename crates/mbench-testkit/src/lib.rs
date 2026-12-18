@@ -30,6 +30,15 @@ pub fn tree(files: &[(&str, &str)]) -> TempDir {
     d
 }
 
+/// This test binary again, running only the test `test_path` (exact name, output not captured,
+/// one thread): how a test starts itself as a child process in a given role (for example a
+/// stand-in launcher or helper). The caller adds stdio, environment and creation flags.
+pub fn self_test_command(test_path: &str) -> Command {
+    let mut c = Command::new(std::env::current_exe().expect("test binary path"));
+    c.args(["--exact", test_path, "--nocapture", "--test-threads=1", "-q"]);
+    c
+}
+
 /// A fresh temp dir.
 pub fn temp() -> TempDir {
     tempfile::Builder::new().prefix("lbench-test-").tempdir().expect("tempdir")

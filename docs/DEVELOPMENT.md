@@ -4,7 +4,8 @@
 
 The program is `mbench` (formerly `lbench`). Older logs, files, markers and schemas may still say
 `lbench` and are still read; those internal compatibility formats are unchanged on purpose (see
-`CHANGELOG.md`). `mbench.exe` is the host tool/CLI, `mbench-launcher.exe` is the Win32 launcher, and
+`CHANGELOG.md`). `mbench.exe` is the host tool/CLI, `mbench-launcher.exe` is the Win32 launcher (shipped
+as `MedusaBench.exe` in the release zip), and
 `mbench-fetch.exe` is the only network helper (`crates/mbench/src/bin/mbench_fetch.rs`). `mbench --help`
 lists the current commands; `mbench detect [--package <dir>] [--json] [--include-private]` is the
 read-only setup summary (share-safe default output, schema `mbench-detect/1`, privacy self-test before
@@ -89,7 +90,7 @@ present; extra or repeated codes are allowed). Both are read-only; unset, the te
 beside `mbench.exe`, or `--bundle <dir>`):
 
 - `ViceHook.dll` — size 1,039,872, SHA-256 `8e33f6193ec134f386ffcd88c6d2aa9bb9ae156afe7818697a034bce1580f78c`
-- `lbench-director.asi` — size 178,176, SHA-256 `25445bf25a6044ad2dd4e2271cefde29bbf09871fc950f0dc2b329b64ec8be30`
+- `lbench-director.asi` — size 178,176, SHA-256 `bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee`
 - `PresentMon-2.6.1-x64.exe` — size 980,320, SHA-256 `809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a`
 
 The Rust constants live in `crates/mbench-vicehook/src/pin.rs` and `crates/mbench-presentmon/src/pin.rs`.
@@ -214,7 +215,9 @@ Update commands (R31; first safe increment, no self-replace):
   like PresentMon's `--out` (fixed drive, plain chain, protected roots refused, missing folders only
   under the user store). Detail lines: `current:`, `latest:`, `size:`, `sha256:`, `saved:` or
   `already in place:`, then `OK: Update <tag> is saved as a zip...`. It never executes or extracts the
-  zip and never touches `mbench.exe`, `mbench-launcher.exe` or any program folder.
+  zip and never touches `mbench.exe`, the launcher (`MedusaBench.exe` / `mbench-launcher.exe`) or any
+  program folder. The saved zip is installed by hand into a new, empty folder (or after deleting the old
+  folder), never over the old folder.
 
 Launcher update surface (System -> This PC -> Data card): one background `mbench-fetch update check`
 at startup (disabled by `MBENCH_NO_UPDATE_CHECK=1`, read in `mbench-ui/src/spawn.rs`), running through
@@ -262,18 +265,38 @@ rebuilt when the `.rc`, the `.ico` or the lookup environment changes.
 
 ### Release zip layout
 
-The program finds its app root at run time: the nearest folder at or above the executable's folder that
-holds `packs\` and `tools\run-test.ps1` (the source checkout's `target\release` walks up to the checkout
-root; an extracted release zip is flat). A release folder therefore holds, beside each other:
+Since 0.1.1 the zip holds one program. Its top folder `MedusaBench\` contains only:
 
-- `mbench.exe`, `mbench-launcher.exe`, `mbench-fetch.exe` (test helpers such as `mbench-sleeper.exe` are
-  never included)
-- `Start Medusa Bench.cmd` (starts `mbench-launcher.exe`)
+- `MedusaBench.exe`: the launcher (`make-release.ps1` copies the built `mbench-launcher.exe` under this
+  name; the cargo binary keeps its name, so a build folder still has `mbench-launcher.exe`)
+- `README.txt`: start `MedusaBench.exe`; where the licences and docs are
+- `app\`: everything below
+
+The mapping and the layout check are in `tools\release\release-layout.ps1`. Every program finds its
+app root by one rule (`mbench_sweep::paths::resolve_app_root`) that accepts exactly three shapes and
+never looks in a parent folder: (a) `app\` beside the launcher when `app` is a plain folder holding a
+plain `mbench.exe`, `packs\` and `tools\run-test.ps1` (this wins over a stale flat folder around it;
+an `app` folder that lacks its files is refused, never mixed with another layout); (b) the program's
+own folder when it holds `packs\` and `tools\run-test.ps1` (the runner and helper inside `app\`, or a
+flat 0.1.0 folder); (c) a source checkout: the exe sits in `<checkout>\target\release` or
+`target\debug`, and `<checkout>` holds `packs\`, `tools\run-test.ps1` and a `Cargo.toml` with a
+`[workspace]` table. A drive or share root is never a root. The launcher's runner
+(`args::mbench_exe_in`) follows the shape: `app\mbench.exe`, the `mbench.exe` beside it, or for a
+checkout only the build beside the launcher or `target\release\mbench.exe`. `tools\run-test.ps1`
+uses the same marker (`Get-MbenchExeDecision`): the checkout's `target\release\mbench.exe` only when
+the folder above `tools\` has that `Cargo.toml`, else `mbench.exe` beside `tools\`. `mbench.exe` and
+`mbench-fetch.exe` in `app\` find packs, tools, the
+bundle and each other beside their own image. `app\` holds, beside each other:
+
+- `mbench.exe`, `mbench-fetch.exe` (test helpers such as `mbench-sleeper.exe` are never included)
 - `bundle\` (the three pinned tools: `ViceHook.dll`, `lbench-director.asi`, `PresentMon-2.6.1-x64.exe`,
   each verified against its pinned size and SHA-256 before packaging)
-- `packs\` (all except `test` and experimental `v02-exp-*`), `tools\run-test.ps1`
+- `packs\`: only the entries `packs\ship-list.txt` names (the packs the launcher can start and the pack data
+  licence; read by `tools\release\ship-packs.ps1`, tested by `mbench-ui` and `crates\mbench\tests\release_dlls.rs`),
+  `tools\run-test.ps1`
 - `crates\mbench-runtime\profiles\*.json` (all runtime profile JSON files)
-- `README.md`, `LICENSE`, `THIRD-PARTY-LICENSES.md`, `CHANGELOG.md`, `DEPENDENCIES.md`, `docs\METHOD.md`
+- `README.md`, `LICENSE`, `NOTICE`, `THIRD-PARTY-LICENSES.md`, `CHANGELOG.md`, `DEPENDENCIES.md`,
+  `docs\METHOD.md`
 - `licenses\` (licence texts of the bundled tools from `tools\release\notices\` and `director\LICENSE`;
   `make-release.ps1` refuses to build without them)
 

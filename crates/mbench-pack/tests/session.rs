@@ -175,7 +175,7 @@ fn each_pack_compiles_under_vs_full_exactly_as_under_its_own_step() {
     // Same records and pack hash: every per-action guard of the own step stays (bounds,
     // budgets, entity = player only are checked on the same records), and the comparability
     // key (the pack's own hash) is unchanged.
-    for (dir, step, fx, spawn) in [("v02", "v01", false, false), ("v02-drive", "vs-drive", false, true), ("v02-combat", "vs-combat", true, true)] {
+    for (dir, step, fx, spawn) in [("v02", "v01", false, false), ("v02-drive", "vs-drive", false, true), ("v02-combat", "vs-combat", true, true), ("v02-explosions", "vs-combat", true, true)] {
         let own = real(dir, step, fx, spawn).unwrap();
         let full = real(dir, "vs-full", fx, spawn).unwrap();
         assert_eq!(own.records, full.records, "{dir}");
@@ -235,4 +235,27 @@ fn what_cannot_share_one_launch_is_still_refused() {
     // A drive part last still chains (no reset then).
     let ch = chain(vec![v02, d1], m()).unwrap();
     assert!(ch.resets.is_empty());
+}
+
+/// 0.1.1 Standard: the launcher's one launch is the FULL flights pack (no `--quick`), the drive
+/// and `v02-explosions` under vs-full. It chains in that order with one reset after the drive,
+/// keeps every part's own hash and fits the plan file cap.
+#[test]
+fn standard_0_1_1_full_flights_drive_and_explosions_chain_in_one_launch() {
+    let f = |d: &str, fx: bool, sp: bool| real(d, "vs-full", fx, sp).unwrap();
+    let parts = vec![f("v02", false, false), f("v02-drive", false, true), f("v02-explosions", true, true)];
+    let ch = chain(parts.clone(), m()).unwrap();
+    let (nf, nd) = (parts[0].scenes.len() as u16, parts[1].scenes.len() as u16);
+    eprintln!("0.1.1 Standard: {} + {} + {} = {} records", parts[0].records.len(), parts[1].records.len(), parts[2].records.len(), ch.compiled.records.len());
+    assert_eq!(nf, 4, "all four flights positions");
+    assert_eq!(ch.compiled.pack_id, "v02+v02-drive+v02-explosions");
+    assert_eq!(ch.parts.iter().map(|p| p.pack_sha256).collect::<Vec<_>>(), parts.iter().map(|p| p.pack_sha256).collect::<Vec<_>>());
+    assert_eq!(ch.resets, vec![nf + nd]);
+    assert_eq!(ch.compiled.fx_scene, Some(nf + nd + parts[2].fx_scene.unwrap()));
+    let p = EncodeParams { nonce: [7; 16], issued_at_ms: 1_000_000, offline_asserted: false };
+    let e = encode(&ch.compiled, m(), &p).unwrap();
+    assert!(e.bytes.len() <= plan::MAX_FILE);
+    assert_eq!(decode(&e.bytes, m()).unwrap().records, ch.compiled.records);
+    // Without the explosions part: flights and the drive.
+    assert!(chain(parts[..2].to_vec(), m()).unwrap().resets.is_empty());
 }

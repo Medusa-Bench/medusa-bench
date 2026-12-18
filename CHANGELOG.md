@@ -6,6 +6,46 @@ that moves a score is a major version.
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
+## 0.1.1 (2026-12-18)
+
+Build tag `v0.1.1`, binary version `0.1.1`. Nothing is uploaded by default. Changes since 0.1.0.
+
+Changed
+
+- One program: unzip the release into a new, empty folder and start `MedusaBench.exe`; everything else it
+  needs is in the `app` folder beside it. To update, unzip the new version into a new, empty folder, or
+  delete the old folder first; do not unzip it over the old folder.
+- Launcher choices: Standard now runs all four flight positions, the drive and the explosions part in one
+  game launch (about 15 minutes). Its results go on a new board, separate from 0.1.0's shortened Standard,
+  which History shows as "Standard benchmark (shortened)". Extended adds the city drive. New choices: Night
+  and City skyline.
+- The explosions part uses a new daytime pack with a high camera (`v02-explosions`). Runs made with
+  `v02-combat` stay readable in History.
+- The optional warm-up is always a shortened run that is not measured.
+- The release zip ships only the packs the launcher can start.
+
+Fixed
+
+- A scene with heavy stutter could be left out as a timing fault, which raised the combined result. The
+  plugin now records each measured window's long-frame time, and such a window is kept with a note. New
+  plugin build: `lbench-director.asi` SHA-256
+  `bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee`. Runs made with the older plugin are
+  scored as before.
+- Upload: once approved, the helper finishes sending and keeps the delete keys even if the launcher closes
+  or crashes; before the approval it stops at once. It always ends itself within 38 minutes (a result that
+  is being sent at the 35-minute mark is finished and its delete key kept first, and nothing new is sent),
+  and it waits longer between checks when the site asks it to slow down. `mbench-fetch upload` accepts up
+  to 6 files.
+- `mbench attach` refuses the launcher under its release name (`MedusaBench.exe`) too.
+- The programs only use files inside their own folder: the `app` folder beside `MedusaBench.exe`, an old
+  flat folder, or a source checkout. They no longer look in parent folders, so files left in a folder above
+  them are never started. If `app` is missing or incomplete, the launcher asks you to extract the whole zip
+  again and keep `app` beside `MedusaBench.exe`.
+
+Known issues
+
+- On saves where the plugin cannot count frames exactly, the old timing rule still applies.
+
 ## 0.1.0 (2026-12-18)
 
 First release (build tag `v0.1.0`, binary version `0.1.0`). Nothing is uploaded by default.
@@ -32,7 +72,8 @@ Added
 - Live overlay numbers: the frame-rate numbers show during a run again (the recorder now streams to mbench,
   which writes the capture file itself); when the overlay has no frame source it says why.
 - Release naming: releases are `MedusaBench-<version>-windows.zip` titled "Medusa Bench X.Y.Z"; written
-  release rules; no release is made by hand.
+  release rules. Releases are built from the tagged commit with the release script; until the release
+  job's settings are complete the maintainer runs that script on their own PC.
 
 Fixed
 

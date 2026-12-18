@@ -1467,13 +1467,16 @@ fn run_watch(dir: &std::path::Path, launch: &str, once: bool) -> ExitCode {
     ExitCode::from(if live.stage() == progress::Stage::Refused { 3 } else { 0 })
 }
 
-/// T5: a bare pack name (no separator, not an existing path) is a folder of the repo's `packs`.
+/// T5: a bare pack name (no separator, not an existing path) is a folder of the app root's
+/// `packs` (only when the app root was found; never `packs` relative to the working directory).
 fn resolve_pack_dir(p: PathBuf) -> PathBuf {
     let bare = p.components().count() == 1 && !p.exists();
     if bare {
-        let c = mbench_sweep::paths::repo_root().join("packs").join(&p);
-        if c.is_dir() {
-            return c;
+        if let Some(root) = mbench_sweep::paths::try_repo_root() {
+            let c = root.join("packs").join(&p);
+            if c.is_dir() {
+                return c;
+            }
         }
     }
     p

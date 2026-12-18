@@ -1,0 +1,17 @@
+# v0.2 elevated combat camera: fixed pose 6 m behind the fx-near-c carrier horizontally,
+# 7 m above its ground z, looking at the look anchor (pitch -13 deg, yaw 240.7 deg), FOV 60.
+# The two identical keys hold the pose across the 60 s settle plus the 45 s combat window.
+# Never log or print these values.
+interp = "linear"
+
+[[key]]
+t_s = 0.0
+pos = [-2459.653, 1811.625, 36.6]
+rot_deg = [-13.0, 0.0, 240.7]
+fov = 60.0
+
+[[key]]
+t_s = 95.0
+pos = [-2459.653, 1811.625, 36.6]
+rot_deg = [-13.0, 0.0, 240.7]
+fov = 60.0

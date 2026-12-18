@@ -27,6 +27,49 @@ pub const VRAM_DROP_FRAC: f64 = 0.05;
 /// excludes that window only (`DIRECTOR_BUDGET`).
 const BUDGET_WINDOW_PPM: u64 = 10_000;
 const BUDGET_SLOW_STEPS: u64 = 10;
+/// 0.1.1: the saturation of the Director's `clamp_ms` (mirrors
+/// `mbench_vicehook::director_log::CLAMP_MAX_MS`, `director/director.h`
+/// `LB_CLAMP_MAX_MS`); a larger value, or one over the window's `qpc_ms`, is
+/// a log fault.
+pub const CLAMP_MAX_MS: i64 = 600_000;
+
+/// 0.1.1 `COUNTER_DISAGREE` (mirrors
+/// `mbench_vicehook::director_log::counter_check`): the game timer and QPC
+/// differ by more than `max(100 ms, 2%)` of the window's QPC time, and the
+/// window's long frames do not explain it. `clamp_ms` (`Some` only when exact:
+/// one Director step per frame) is the time the game timer, capped at about
+/// 1/15 s per frame, could not count; the gap is explained when the game timer
+/// is within the same limit of `qpc_ms - clamp_ms`. Without `clamp_ms` (an
+/// older Director) this is the old rule.
+pub fn counter_disagree(game_ms: i64, qpc_ms: i64, clamp_ms: Option<i64>) -> bool {
+    let tol = 100.max(qpc_ms / 50);
+    let old = game_ms.saturating_sub(qpc_ms).saturating_abs() > tol;
+    old && clamp_ms.is_none_or(|c| game_ms.saturating_sub(qpc_ms.saturating_sub(c)).saturating_abs() > tol)
+}
+
+/// 0.1.1: a `clamp_ms` value: at most 10 digits, no sign or leading zero, at
+/// most [`CLAMP_MAX_MS`] and at most the window's `qpc_ms`; else `None`.
+/// The `clamp_ms` value of a WINDOW line's fields (`args[0]` = the scene):
+/// `Ok(None)` when there is none; `Ok(Some(v))` only for exactly
+/// `<s> game_ms=.. qpc_ms=.. qpc0_ms=.. clamp_ms=v` (the mirror's position
+/// rule); `Err` for a `clamp_ms` anywhere else or more than once.
+fn clamp_field<'a>(args: &[&'a str]) -> Result<Option<&'a str>, ()> {
+    let n = args.iter().filter(|a| a.starts_with("clamp_ms=")).count();
+    if n == 0 {
+        return Ok(None);
+    }
+    match args {
+        [_, g, q, z, c] if n == 1 && g.starts_with("game_ms=") && q.starts_with("qpc_ms=") && z.starts_with("qpc0_ms=") => Ok(c.strip_prefix("clamp_ms=")),
+        _ => Err(()),
+    }
+}
+
+fn clamp_value(v: &str, qpc_ms: i64) -> Option<i64> {
+    if v.is_empty() || v.len() > 10 || !v.bytes().all(|c| c.is_ascii_digit()) || (v.len() > 1 && v.starts_with('0')) {
+        return None;
+    }
+    v.parse::<i64>().ok().filter(|&c| c <= CLAMP_MAX_MS && c <= qpc_ms)
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Meter {
@@ -433,6 +476,11 @@ struct Win {
     close: Option<i64>,
     game_ms: Option<i64>,
     qpc_ms: Option<i64>,
+    /// 0.1.1: the window's `clamp_ms` (`None`: an older Director).
+    clamp_ms: Option<i64>,
+    /// 0.1.1: every `MOTION`/`DENSITY` line of the window shows one step per
+    /// frame (`None`: no such line).
+    one_step: Option<bool>,
     ex: Vec<String>,
     crowd: Option<WindowCrowd>,
 }
@@ -563,7 +611,25 @@ fn parse_director(text: &str) -> Result<Parsed, &'static str> {
                     return Err("DIRECTOR_WINDOW_ORDER");
                 }
                 w.game_ms = Some(kv(&args, "game_ms").and_then(|v| v.parse().ok()).ok_or("DIRECTOR_LINE")?);
-                w.qpc_ms = Some(kv(&args, "qpc_ms").and_then(|v| v.parse().ok()).ok_or("DIRECTOR_LINE")?);
+                let q = kv(&args, "qpc_ms").and_then(|v| v.parse().ok()).ok_or("DIRECTOR_LINE")?;
+                w.qpc_ms = Some(q);
+                // 0.1.1: the optional clamp_ms, by the Director log mirror's rule
+                // (mbench-vicehook director_log.rs, WINDOW arm): at most once, only as
+                // the last field directly after qpc0_ms (`WINDOW <s> game_ms= qpc_ms=
+                // qpc0_ms= clamp_ms=`); a bad value or place is a log fault.
+                w.clamp_ms = match clamp_field(&args) {
+                    Ok(Some(v)) => Some(clamp_value(v, q).ok_or("DIRECTOR_LINE")?),
+                    Ok(None) => None,
+                    Err(()) => return Err("DIRECTOR_LINE"),
+                };
+            }
+            // 0.1.1: one Director step per frame in the window (ticks == frames > 0).
+            "MOTION" | "DENSITY" => {
+                if let Some(w) = scene.and_then(|s| wins.get_mut(&s)).filter(|w| w.qpc_ms.is_some()) {
+                    let n = |k: &str| kv(&args, k).and_then(|v| v.parse::<u64>().ok());
+                    let one = matches!((n("ticks"), n("frames")), (Some(t), Some(f)) if f > 0 && t == f);
+                    w.one_step = Some(w.one_step.unwrap_or(true) && one);
+                }
             }
             // R26 S8: the window's crowd readback (optional, after its WINDOW line).
             "CROWD" => {
@@ -612,7 +678,8 @@ fn parse_director(text: &str) -> Result<Parsed, &'static str> {
     for w in wins.values_mut() {
         match (w.close, w.game_ms, w.qpc_ms) {
             (Some(_), Some(g), Some(q)) => {
-                if (g - q).abs() > 100.max(q / 50) {
+                // 0.1.1: the clamp counts only when exact (one step per frame).
+                if counter_disagree(g, q, w.clamp_ms.filter(|_| w.one_step == Some(true))) {
                     w.ex.push("COUNTER_DISAGREE".into());
                 }
             }
@@ -622,6 +689,13 @@ fn parse_director(text: &str) -> Result<Parsed, &'static str> {
     run.sort();
     skipped.sort_by_key(|x| x.scene);
     Ok(Parsed { run, wins, armed, build, skipped })
+}
+
+/// The Director log line check of [`analyze`] alone (its grammar faults such as
+/// `DIRECTOR_LINE`), without the meter and election inputs. Used by the test that
+/// runs one table against this parser and the log mirror (`mbench-vicehook`).
+pub fn check_director_lines(director: &str) -> Result<(), &'static str> {
+    parse_director(director).map(|_| ())
 }
 
 /// Per-window fps for one run. `Err` is a refusal code (the whole run is unusable).

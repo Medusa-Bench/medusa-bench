@@ -5,8 +5,9 @@
 #   tools\clean-profile-e2e.ps1 -Synthetic [-ReleaseDir <dir>] [-SkipInstall] [-Keep]
 #
 # Creates a fresh temp user environment (new LOCALAPPDATA / USERPROFILE / APPDATA / HOME /
-# TEMP), copies mbench.exe (and any other release exes + the bundle folder) into a temp app
-# folder, then runs the real flow:
+# TEMP), stages the one-program release layout (0.1.1) in a temp folder: <tmp>\MedusaBench\
+# MedusaBench.exe (the launcher) and <tmp>\MedusaBench\app\ with mbench.exe, the other release
+# exes, the bundle, packs, profiles and tools\run-test.ps1, then runs the real flow:
 #   1. mbench setup status --json            (first_run true, defaults under the clean store)
 #   2. mbench setup make-copy --from <src>   (target: <clean store>\bench-copy)
 #   3. mbench setup install --bundle <app>\bundle
@@ -25,6 +26,7 @@
 #       recover);
 #   S5  persisted scan-roots.txt picks up a stub portable runner (vodka.exe copy of
 #       mbench-sleeper.exe; it is never launched).
+#   S0  layout: the staged top folder holds only MedusaBench.exe and app\, and app\mbench.exe runs.
 #   S6  S-TESTER: a foreign package (not the developer's pinned copy; a PE title stand-in with
 #       the known build) is refused COPY_RECORD_MISSING, recorded with `setup record-copy`,
 #       accepted with `--accept <12 hex>` (a wrong code is refused) and then reports tier
@@ -73,6 +75,13 @@ if (-not (Test-Path -LiteralPath $ReleaseDir -PathType Container)) {
     exit 2
 }
 $releaseFull = (Resolve-Path -LiteralPath $ReleaseDir).ProviderPath
+# -ReleaseDir may be an extracted one-program release (MedusaBench.exe + app\): the tool files
+# are then in app\ and the launcher is MedusaBench.exe; else a build or flat folder.
+$releaseLauncher = Join-Path $releaseFull 'mbench-launcher.exe'
+if (Test-Path -LiteralPath (Join-Path $releaseFull 'app\mbench.exe') -PathType Leaf) {
+    $releaseLauncher = Join-Path $releaseFull 'MedusaBench.exe'
+    $releaseFull = Join-Path $releaseFull 'app'
+}
 
 $mbenchExe = Join-Path $releaseFull 'mbench.exe'
 if (-not (Test-Path -LiteralPath $mbenchExe -PathType Leaf)) {
@@ -126,7 +135,8 @@ $up = Join-Path $root 'userprofile'
 $ad = Join-Path $root 'appdata'
 $hm = Join-Path $root 'home'
 $tp = Join-Path $root 'temp'
-$app = Join-Path $root 'app'
+$top = Join-Path $root 'MedusaBench'
+$app = Join-Path $top 'app'
 $store = Join-Path $la 'mbench'
 $benchCopy = Join-Path $store 'bench-copy'
 $pmOut = Join-Path $store 'presentmon\PresentMon-2.6.1-x64.exe'
@@ -247,7 +257,7 @@ function Invoke-Refusal([string]$Step, [string[]]$CliArgs, [string]$expectCode) 
 
 $pins = @(
     @{ Rel = 'vicehook\out\ViceHook.dll'; Size = [int64]1039872; Sha = '8e33f6193ec134f386ffcd88c6d2aa9bb9ae156afe7818697a034bce1580f78c' },
-    @{ Rel = 'director\out\lbench-director.asi'; Size = [int64]178176; Sha = '25445bf25a6044ad2dd4e2271cefde29bbf09871fc950f0dc2b329b64ec8be30' },
+    @{ Rel = 'director\out\lbench-director.asi'; Size = [int64]178176; Sha = 'bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee' },
     @{ Rel = 'presentmon\PresentMon-2.6.1-x64.exe'; Size = [int64]980320; Sha = '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a' }
 )
 
@@ -280,10 +290,14 @@ function Invoke-InstallFlow([string]$prefix, [string]$storeDir, [string]$expecte
 $failure = $null
 $cleanupFailure = $null
 try {
-    foreach ($d in @($root, $la, $up, $ad, $hm, $tp, $app)) {
+    foreach ($d in @($root, $la, $up, $ad, $hm, $tp, $top, $app)) {
         [void](New-Item -ItemType Directory -Path $d -ErrorAction Stop)
     }
-    foreach ($name in @('mbench.exe', 'mbench-launcher.exe', 'mbench-sleeper.exe', 'mbench-fetch.exe')) {
+    # One-program layout: the launcher alone at the top as MedusaBench.exe, the rest in app\.
+    if (Test-Path -LiteralPath $releaseLauncher -PathType Leaf) {
+        Copy-Item -LiteralPath $releaseLauncher -Destination (Join-Path $top 'MedusaBench.exe') -ErrorAction Stop
+    }
+    foreach ($name in @('mbench.exe', 'mbench-sleeper.exe', 'mbench-fetch.exe')) {
         $src = Join-Path $releaseFull $name
         if (Test-Path -LiteralPath $src -PathType Leaf) {
             Copy-Item -LiteralPath $src -Destination (Join-Path $app $name) -ErrorAction Stop
@@ -300,8 +314,8 @@ try {
             }
         }
     }
-    # Mirror a release zip layout (flat app folder): packs, the run script and the runtime
-    # profiles sit beside the exe so the staged app never needs the source checkout.
+    # Mirror a release zip layout (app folder): packs, the run script and the runtime
+    # profiles sit beside mbench.exe so the staged app never needs the source checkout.
     $appSrc = if ((Test-Path -LiteralPath (Join-Path $releaseFull 'packs') -PathType Container) -and (Test-Path -LiteralPath (Join-Path $releaseFull 'tools\run-test.ps1') -PathType Leaf)) { $releaseFull } else { Split-Path -Parent $PSScriptRoot }
     foreach ($rel in @('packs', 'crates\mbench-runtime\profiles')) {
         $s = Join-Path $appSrc $rel
@@ -364,6 +378,18 @@ try {
         Assert-InstalledHashes $store 'step 5'
         Write-Host 'PASS 5: installed tool hashes match the pins'
     } else {
+        # S0: the one-program layout. The top folder holds only the launcher and app\, and the
+        # runner starts from app\ (its own root lookup is covered by the mbench-sweep unit tests;
+        # the launcher's runner lookup by the mbench-ui unit tests).
+        $topNames = @(Get-ChildItem -LiteralPath $top -Force | ForEach-Object { $_.Name } | Sort-Object)
+        $wantTop = @('app')
+        if (Test-Path -LiteralPath $releaseLauncher -PathType Leaf) { $wantTop = @('app', 'MedusaBench.exe') }
+        Assert-True (($topNames -join '|') -ceq ($wantTop -join '|')) "S0: the top folder holds $($topNames -join ', ')"
+        Push-Location -LiteralPath $root
+        try { $ver = Invoke-MbenchRaw -CliArgs @('--version') } finally { Pop-Location }
+        Assert-True ($ver.Code -eq 0) "S0: app\mbench.exe --version failed ($($ver.Code)): $($ver.Text)"
+        Write-Host "PASS S0: top folder is $($wantTop -join ' + '); app\mbench.exe runs from app\"
+
         # Synthetic minimal larp package fixture (no real game binary).
         $synthGame = Join-Path $root 'synth-larp'
         $synthData = Join-Path $synthGame 'data\7952987A'

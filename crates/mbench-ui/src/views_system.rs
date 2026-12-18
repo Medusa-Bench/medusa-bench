@@ -982,29 +982,24 @@ pub(super) fn update_check_failure_sentence(code: &str) -> &'static str {
     }
 }
 
-/// g10: fixed plain sentence for a failed update download.
-/// Where to extract an update zip. Its files sit in one top folder, `MedusaBench`, so
-/// extracting it into the folder that holds the app's `MedusaBench` folder replaces the
-/// files in place; extracting it "over" the app folder itself would nest a second one.
-/// `app_dir` is the folder of the launcher (None when it is not known).
-pub(super) fn update_install_sentence(app_dir: Option<&Path>, home: Option<&Path>) -> String {
-    let named_medusa = |d: &Path| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("MedusaBench"));
-    match app_dir {
-        Some(d) if named_medusa(d) && d.parent().is_some_and(|p| !p.as_os_str().is_empty()) => {
-            let parent = d.parent().unwrap_or(d);
-            format!(
-                "To install: close Medusa Bench, then extract the zip into {} (the folder that holds your MedusaBench folder) and choose to replace the files. Then start the launcher again.",
-                pages::friendly_path(parent, home)
-            )
-        }
-        Some(d) => format!(
-            "To install: close Medusa Bench, open the zip, and copy everything inside its MedusaBench folder into {}, replacing the files. Then start the launcher again.",
-            pages::friendly_path(d, home)
-        ),
-        None => "To install: close Medusa Bench, open the zip, and copy everything inside its MedusaBench folder into the folder that holds mbench-launcher.exe, replacing the files. Then start the launcher again.".to_string(),
-    }
+/// How to install a downloaded update zip. Since 0.1.1 the zip's `MedusaBench` folder holds
+/// only `MedusaBench.exe`, `README.txt` and `app\`; extracting it over an older folder would
+/// leave stale files beside it, so the sentence asks for a new folder (or deleting the old
+/// one first). `tool_dir` is the folder of the resolved `mbench.exe` (None when it is not
+/// known); in the one-program layout that is `<program folder>\app`.
+pub(super) fn update_install_sentence(tool_dir: Option<&Path>, home: Option<&Path>) -> String {
+    let program_dir = tool_dir.map(|d| match (d.file_name(), d.parent()) {
+        (Some(n), Some(p)) if n.eq_ignore_ascii_case(mbench_sweep::paths::APP_SUBDIR) && !p.as_os_str().is_empty() => p,
+        _ => d,
+    });
+    let old = match program_dir {
+        Some(d) => format!("your old Medusa Bench folder ({})", pages::friendly_path(d, home)),
+        None => "your old Medusa Bench folder".to_string(),
+    };
+    format!("To install: close Medusa Bench, then extract the zip into a new, empty folder, or delete {old} first. Do not extract it over the old folder. Then start MedusaBench.exe from the extracted MedusaBench folder.")
 }
 
+/// g10: fixed plain sentence for a failed update download.
 pub(super) fn update_download_failure_sentence(code: &str) -> &'static str {
     match code {
         "FETCH_HASH_MISMATCH" => "The update could not be downloaded. The file did not match its checksum, so it was not saved.",

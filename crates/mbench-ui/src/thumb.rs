@@ -50,9 +50,10 @@ pub fn kind_of_scene(name: &str) -> Kind {
 
 pub fn kind_of_pack(p: Pack) -> Kind {
     match p {
-        Pack::V02 => Kind::Flight,
-        Pack::V02Drive | Pack::V02DriveFast => Kind::Road,
-        Pack::V02Fx => Kind::Explosion,
+        Pack::V02 | Pack::V02NightFlight => Kind::Flight,
+        Pack::V02Drive | Pack::V02DriveFast | Pack::V02DriveCity | Pack::V02NightHighway | Pack::V02NightCity => Kind::Road,
+        Pack::V02Fx | Pack::V02Combat | Pack::V02NightFx => Kind::Explosion,
+        Pack::V02SkyDay | Pack::V02SkyNight => Kind::City,
         Pack::V01Full => Kind::Vista,
         Pack::V01Quick => Kind::Road,
         Pack::MotionPan => Kind::Spin,
@@ -133,8 +134,10 @@ fn art(bytes: &'static [u8]) -> Art {
 pub fn pack_art(pack: Pack) -> Option<Art> {
     Some(match pack {
         Pack::V02 => art(ART_FLIGHT_HIGHWAY),
-        Pack::V02Drive | Pack::V02DriveFast => art(ART_DRIVE_BRIDGE),
-        Pack::V02Fx | Pack::Explosions => art(ART_EXPLOSIONS),
+        Pack::V02Drive | Pack::V02DriveFast | Pack::V02DriveCity | Pack::V02NightHighway | Pack::V02NightCity => art(ART_DRIVE_BRIDGE),
+        Pack::V02Fx | Pack::V02Combat | Pack::V02NightFx | Pack::Explosions => art(ART_EXPLOSIONS),
+        Pack::V02NightFlight | Pack::V02SkyNight => art(ART_CITY_NIGHT),
+        Pack::V02SkyDay => art(ART_CITY_ROAD),
         Pack::V01Full => art(ART_CITY_NIGHT),
         Pack::V01Quick => art(ART_FLIGHT_HIGHWAY),
         Pack::MotionPan => art(ART_CITY_NIGHT),
@@ -162,9 +165,9 @@ pub fn scene_art(scene_key: &str) -> Option<Art> {
     };
     Some(match key {
         "flight-hwy" | "flight-highway" | "flight-1" | "sanity-spin" | "flight" | "motion-flight" | "vista-static" => art(ART_FLIGHT_HIGHWAY),
-        "flight-city-entry" | "flight-2" | "city-night" | "city-heavy" | "vista-spin" | "pan" => art(ART_CITY_NIGHT),
-        "flight-low-square" | "flight-3" | "city-road" | "road-flight" | "city-traffic" => art(ART_CITY_ROAD),
-        "drive" | "drive-highway-fast" | "drive-bridge" | "dolly" | "town-dolly" => art(ART_DRIVE_BRIDGE),
+        "flight-city-entry" | "flight-2" | "city-night" | "city-heavy" | "vista-spin" | "pan" | "night-pan-1" | "night-pan-3" | "night-city-telephoto" => art(ART_CITY_NIGHT),
+        "flight-low-square" | "flight-3" | "city-road" | "road-flight" | "city-traffic" | "city-pan-1" | "city-pan-3" | "city-telephoto" => art(ART_CITY_ROAD),
+        "drive" | "drive-highway-fast" | "drive-city" | "drive-bridge" | "dolly" | "town-dolly" => art(ART_DRIVE_BRIDGE),
         "combat" | "fx-port" | "explosions" | "explosion" | "close-explosions" | "fx" => art(ART_EXPLOSIONS),
         _ => {
             if key.contains("explosion") || key.contains("combat") {

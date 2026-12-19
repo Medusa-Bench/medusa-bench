@@ -33,3 +33,6 @@ tools/vicehook/build.cmd -text
 # Frozen baselines from the project history (compared byte for byte by tests; never normalised)
 crates/mbench-runtime/tests/golden/base-10f2d37/** -text
 crates/mbench/tests/fixtures/base/** -text
+
+# Signed update fixtures (signature over exact bytes): never convert.
+crates/mbench-update/tests/fixtures/** -text

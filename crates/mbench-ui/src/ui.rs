@@ -34,6 +34,7 @@ use crate::spawn::{self, Run};
 use crate::sweep::{self, Sweep};
 use crate::theme::{self as th, Rc};
 use crate::thumb;
+use crate::update_notice;
 use crate::view::{self, View};
 use crate::warmup;
 use std::cell::RefCell;
@@ -174,6 +175,8 @@ enum Act {
     OpenShare,
     CloseShare,
     ShareExport,
+    /// 0.1.2: save the result picture through the "Save as" dialog.
+    SharePicture,
     ShareCopyPath,
     ShareOpenFolder,
     ShareOpenUpload,
@@ -233,10 +236,10 @@ enum Act {
     GsRefresh,
     FetchPresentmon,
     UpdateCheck,
-    UpdateDownload,
-    OpenUpdatesFolder,
-    /// g10: copy the validated manual-update link (zip or release page).
-    CopyUpdateLink,
+    /// "Update now": download, check and stage the signed update, then restart into it.
+    UpdateNow,
+    /// "Restart to update": start the switch helper and close the launcher.
+    UpdateRestart,
     /// Open one of the project's fixed web addresses (System page links row).
     OpenLink(crate::weblink::Link),
     /// Open the Ko-fi page (only offered while its address is set).
@@ -319,7 +322,8 @@ struct Wiz {
 /// card or driver in it differs from what the run itself recorded (an older build took them
 /// from the PC at export time). The GPU and driver come from the run's own records when it
 /// has them. The document passes the plausibility validator and the host privacy self-test
-/// first. Returns the file's full path and whether the file already there was kept as it was.
+/// first. 0.1.2: also rebuilt (same id) when its validity is not the card's verdict.
+/// Returns the file's full path and whether the file already there was kept as it was.
 fn export_lbshare(env: &mbench_detect::scan::HostEnv, dir: &std::path::Path) -> Result<(PathBuf, bool), String> {
     let name = format!("result.{}", mbench_score::share::EXT);
     let png_name = format!("result.{}", "png");
@@ -335,7 +339,11 @@ fn export_lbshare(env: &mbench_detect::scan::HostEnv, dir: &std::path::Path) -> 
     };
     let (gpu, source) = crate::report::gpu_for_dir(dir);
     if let Some(o) = &old {
-        if !share_gpu_outdated(o, gpu.as_ref().filter(|_| source == crate::report::GpuSource::Recorded)) {
+        // 0.1.2: an older file whose validity is not the card's verdict (an older
+        // build counted an unscored scene's exclusion) is rebuilt too.
+        let verdict = mbench_score::build_card(&[mbench_score::load::load_run(dir, None)], gpu.clone()).verdict();
+        let same_verdict = o.validity.valid == verdict.valid && o.validity.codes == verdict.codes;
+        if same_verdict && !share_gpu_outdated(o, gpu.as_ref().filter(|_| source == crate::report::GpuSource::Recorded)) {
             return Ok((existing, true));
         }
     }
@@ -356,6 +364,13 @@ fn export_lbshare(env: &mbench_detect::scan::HostEnv, dir: &std::path::Path) -> 
     mbench_detect::out::write_new_file_in(dir, &name, json.as_bytes()).map_err(|_| "Could not write the share file.".to_string())?;
     let _ = mbench_detect::out::write_new_file_in(dir, &png_name, &crate::sharecard::png(&doc));
     Ok((existing, false))
+}
+
+/// 0.1.2: what a "Save as" dialog worker hands back: the bytes to write and the
+/// path the user chose (`None` = cancelled, nothing changes).
+struct SaveAnswer {
+    bytes: Vec<u8>,
+    chosen: Option<PathBuf>,
 }
 
 /// An older share file holds another card or driver than the run itself recorded.
@@ -409,12 +424,21 @@ struct Shown {
     dir: Option<PathBuf>,
     status: Option<HistoryStatus>,
     status_text: String,
+    /// The test the user started when this is one part of a multi-part run
+    /// ("Standard benchmark"); the Results header names it instead of the part.
+    session_label: Option<String>,
 }
 
 impl Shown {
     fn new(test_label: String, when: String, dir: Option<PathBuf>) -> Shown {
         let title = format!("{}   {}", test_label, when);
-        Shown { title, test_label, when, report: Report::empty(), cmp: None, prev_when: None, dir, status: None, status_text: String::new() }
+        Shown { title, test_label, when, report: Report::empty(), cmp: None, prev_when: None, dir, status: None, status_text: String::new(), session_label: None }
+    }
+
+    /// The test named in the Results header: the session's test for a part of a
+    /// multi-part run, else the run's own label.
+    fn header_label(&self) -> &str {
+        self.session_label.as_deref().unwrap_or(&self.test_label)
     }
 }
 
@@ -583,14 +607,27 @@ struct App {
     pm_fetch_msg: Option<(bool, String)>,
     pm_fetch_slot: Arc<Mutex<Option<spawn::WizAnswer>>>,
     pm_helper_present_override: Option<bool>,
-    // R31 update check and verified zip download (never self-replaces).
+    // Self-update: the signed check (at start and every few hours), the
+    // download-and-stage step, and the restart into the switch helper.
     update_checking: bool,
     update_answer: Option<spawn::UpdateCheck>,
     update_check_slot: Arc<Mutex<Option<spawn::UpdateCheck>>>,
-    update_downloading: bool,
-    update_download_answer: Option<spawn::UpdateDownload>,
-    update_download_slot: Arc<Mutex<Option<spawn::UpdateDownload>>>,
+    update_last_check: Option<Instant>,
+    update_preparing: bool,
+    update_prepare_slot: Arc<Mutex<Option<spawn::UpdatePrepare>>>,
+    /// The user pressed Update now: restart as soon as the update is staged.
+    update_restart_when_ready: bool,
+    /// The version of a verified, staged update.
+    update_ready: Option<String>,
+    /// The last update step failed: (plain sentence, offer the releases page).
+    update_failed: Option<(&'static str, bool)>,
+    /// The version installed by the last switch (shown once after the restart).
+    update_done: Option<String>,
+    update_restarting: bool,
     update_note: String,
+    /// Tests: what starting the switch helper returns (never a real process).
+    #[cfg(test)]
+    update_switch_seam: Option<Result<(), (String, String)>>,
     setup_note: String,
     custom_roots: Vec<PathBuf>,
     runtime_pick: RuntimePicker,
@@ -635,8 +672,18 @@ struct App {
     manage_open: bool,
     share_open: bool,
     share_msg: String,
-    /// The share file written (or reused) by the last export.
+    /// The share file written (or reused) by the last export (inside the run folder;
+    /// the upload helper reads this one).
     share_path: Option<PathBuf>,
+    /// 0.1.2: the file the user last saved through the "Save as" dialog.
+    saved_path: Option<PathBuf>,
+    /// 0.1.2: a "Save as" dialog is open (one at a time).
+    save_busy: bool,
+    /// 0.1.2: the dialog worker's answer: what was saved, the bytes, the chosen path.
+    save_slot: Arc<Mutex<Option<SaveAnswer>>>,
+    /// Tests: the "Save as" dialog's answer (`Some(None)` = cancelled); never a real dialog.
+    #[cfg(test)]
+    save_seam: Option<Option<PathBuf>>,
     /// Result upload from the share window (`upload.rs`, `spawn::start_upload`).
     upload_stage: UploadStage,
     upload_run: Option<spawn::UploadRun>,
@@ -733,6 +780,9 @@ thread_local! {
 /// The fixed name of the launcher's single-instance mutex.
 const LAUNCHER_LOCK_NAME: &str = r"Local\lbench-launcher-v1";
 /// Shown while another launcher holds the single-instance mutex.
+/// How often the open launcher checks for an update again (never during a run).
+const UPDATE_RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
+
 const LOCK_REASON: &str = "Another launcher is already open. Close it before changing setup, starting a run or recovering.";
 /// P1-6: frame capture needs a Windows group no normal user has by default.
 const PM_PERM_TITLE: &str = "Frame-time capture needs permission";
@@ -2027,16 +2077,34 @@ impl App {
             self.upload_view = crate::upload::Progress::not_started(crate::upload::OPTED_OUT_TEXT);
             return;
         }
+        // 0.1.2: a run that cannot be uploaded says why before anything is saved or started.
+        if let Some(why) = self.upload_block() {
+            self.upload_view = crate::upload::Progress::not_started(&why);
+            return;
+        }
         self.share_export();
-        let Some(path) = self.share_path.clone() else {
+        if self.share_path.is_none() {
             let why = std::mem::take(&mut self.share_msg);
             self.upload_view = crate::upload::Progress::not_started(&why);
             return;
-        };
+        }
         self.share_msg.clear();
+        // 0.1.2: every part of a one-launch run goes in the one upload.
+        let mut files: Vec<PathBuf> = Vec::new();
+        let many = self.share_parts().len() > 1;
+        for (name, dir) in self.share_parts().iter().map(|p| (views_results::part_tab_label(&p.report.pack_id, &p.test_label), p.dir.clone().unwrap_or_default())).collect::<Vec<_>>() {
+            match export_lbshare(&self.host.env, &dir) {
+                Ok((f, _)) => files.push(f),
+                Err(e) => {
+                    let why = if many { format!("The {name} part: {e}") } else { e };
+                    self.upload_view = crate::upload::Progress::not_started(&why);
+                    return;
+                }
+            }
+        }
         #[cfg(test)]
         let started = match self.upload_seam.clone() {
-            Some((exe, argv)) => match spawn::fetch_helper(&self.host).ok_or(spawn::UPLOAD_NO_HELPER).and_then(|_| spawn::upload_argv(&path).ok_or(spawn::UPLOAD_BAD_FILE)) {
+            Some((exe, argv)) => match spawn::fetch_helper(&self.host).ok_or(spawn::UPLOAD_NO_HELPER).and_then(|_| spawn::upload_argv(&files).ok_or(spawn::UPLOAD_BAD_FILE)) {
                 Ok(real) => {
                     self.upload_argv_seen = real;
                     spawn::spawn_upload(&exe, &argv, Duration::from_secs(30)).map_err(|_| spawn::UPLOAD_NOT_STARTED)
@@ -2046,7 +2114,7 @@ impl App {
             None => Err(spawn::UPLOAD_NOT_STARTED),
         };
         #[cfg(not(test))]
-        let started = spawn::start_upload(&self.host, &path);
+        let started = spawn::start_upload(&self.host, &files);
         match started {
             Ok(run) => {
                 self.upload_view = run.snapshot();
@@ -2054,6 +2122,102 @@ impl App {
             }
             Err(why) => self.upload_view = crate::upload::Progress::not_started(why),
         }
+    }
+
+    /// 0.1.2: the parts one Share/Upload covers: every part of a one-launch
+    /// run, else the result shown.
+    fn share_parts(&self) -> Vec<&Shown> {
+        if self.results.len() > 1 {
+            self.results.iter().collect()
+        } else {
+            self.shown.iter().collect()
+        }
+    }
+
+    /// 0.1.2: why this run cannot be uploaded, in one plain line with what to
+    /// do (shown under the disabled Upload button); `None` when it can.
+    fn upload_block(&self) -> Option<String> {
+        let parts = self.share_parts();
+        if parts.is_empty() || parts.iter().any(|p| p.dir.is_none()) {
+            return Some("Open a result first.".into());
+        }
+        if parts.len() > spawn::UPLOAD_MAX_FILES {
+            return Some(format!("This run has {} parts; one upload takes at most {}.", parts.len(), spawn::UPLOAD_MAX_FILES));
+        }
+        let many = parts.len() > 1;
+        parts.iter().find_map(|p| crate::report::not_valid_text(&p.report.verdict, many.then(|| views_results::part_tab_label(&p.report.pack_id, &p.test_label)).as_deref()))
+    }
+
+    /// 0.1.2: Save share file / Save picture: the share file is made (or reused)
+    /// in the run folder as before, then the normal Windows "Save as" dialog,
+    /// owned by the launcher window, asks where the copy goes (Downloads the first
+    /// time, then the last folder chosen), with a readable default name. Never
+    /// while a benchmark runs; one dialog at a time; Cancel changes nothing.
+    fn begin_save(&mut self, picture: bool) {
+        if self.save_busy {
+            return;
+        }
+        if self.running() {
+            self.share_msg = "Saving is available once the benchmark has finished.".into();
+            return;
+        }
+        self.share_export();
+        let Some(internal) = self.share_path.clone() else { return };
+        let bytes = if picture {
+            match std::fs::read(internal.with_extension("png")).ok().filter(|b| !b.is_empty()) {
+                Some(b) => b,
+                None => match mbench_detect::fsread::read_capped(&internal, 4 * 1024 * 1024).ok().and_then(|b| String::from_utf8(b).ok()).and_then(|t| mbench_score::share::parse(&t)) {
+                    Some(doc) => crate::sharecard::png(&doc),
+                    None => {
+                        self.share_msg = "Could not make the picture of this result.".into();
+                        return;
+                    }
+                },
+            }
+        } else {
+            match mbench_detect::fsread::read_capped(&internal, 4 * 1024 * 1024) {
+                Ok(b) => b,
+                Err(_) => {
+                    self.share_msg = "Could not read the share file of this result.".into();
+                    return;
+                }
+            }
+        };
+        let (when, test) = self.shown.as_ref().map(|s| (s.when.clone(), s.test_label.clone())).unwrap_or_default();
+        let part = (self.results.len() > 1).then(|| self.shown.as_ref().map(|s| views_results::part_tab_label(&s.report.pack_id, &s.test_label))).flatten();
+        let ext = if picture { "png" } else { mbench_score::share::EXT };
+        let name = crate::savefile::default_name(&when, &test, part.as_deref(), ext);
+        self.share_msg.clear();
+        #[cfg(test)]
+        if let Some(chosen) = self.save_seam.clone() {
+            self.finish_save(SaveAnswer { bytes, chosen });
+            return;
+        }
+        self.save_busy = true;
+        let (owner, slot, state) = (self.hwnd.0 as isize, Arc::clone(&self.save_slot), self.host.state_dir.clone());
+        std::thread::spawn(move || {
+            let start = crate::savefile::start_dir(state.as_deref());
+            let chosen = crate::savefile::ask_save_path(owner, start.as_deref(), &name, ext);
+            if let Ok(mut s) = slot.lock() {
+                *s = Some(SaveAnswer { bytes, chosen });
+            }
+        });
+    }
+
+    /// 0.1.2: write the copy where the user chose and show the full path (with
+    /// Open folder, which selects the file). A cancelled dialog changes nothing.
+    fn finish_save(&mut self, a: SaveAnswer) {
+        self.save_busy = false;
+        let Some(path) = a.chosen else { return };
+        if crate::savefile::write_chosen(&path, &a.bytes).is_err() {
+            self.share_msg = "Could not save the file there. Pick another folder and try again.".into();
+            return;
+        }
+        if let Some(state) = self.host.state_dir.as_deref() {
+            crate::savefile::remember_dir(state, &path);
+        }
+        self.share_msg = format!("Saved to {}. Nothing was sent anywhere.", path.display());
+        self.saved_path = Some(path);
     }
 
     fn share_export(&mut self) {
@@ -2120,7 +2284,8 @@ impl App {
         }
     }
 
-    /// One startup update check per launch unless `MBENCH_NO_UPDATE_CHECK=1`.
+    /// The startup update check unless `MBENCH_NO_UPDATE_CHECK=1`; the timer
+    /// repeats it every [`UPDATE_RECHECK`] while the launcher stays open.
     fn kick_update_check(&mut self) {
         if self.update_checking || spawn::update_check_disabled() {
             return;
@@ -2128,11 +2293,22 @@ impl App {
         self.start_update_check();
     }
 
+    /// The timer's repeat check: due, no run, nothing else of the update busy.
+    fn update_recheck_due(&self, now: Instant) -> bool {
+        !spawn::update_check_disabled()
+            && !self.running()
+            && !self.update_checking
+            && !self.update_preparing
+            && !self.update_restarting
+            && self.update_last_check.is_some_and(|t| now.saturating_duration_since(t) >= UPDATE_RECHECK)
+    }
+
     fn start_update_check(&mut self) {
         if self.update_checking {
             return;
         }
         self.update_checking = true;
+        self.update_last_check = Some(Instant::now());
         self.update_note.clear();
         let slot = Arc::clone(&self.update_check_slot);
         let host = self.host.clone();
@@ -2144,8 +2320,18 @@ impl App {
         });
     }
 
-    fn start_update_download(&mut self) {
-        if self.update_downloading {
+    /// "Update now": download, check and stage the signed update; the launcher
+    /// restarts into it when that finished (unless a benchmark started meanwhile).
+    fn start_update_now(&mut self) {
+        if self.update_preparing || self.update_restarting {
+            return;
+        }
+        if self.running() {
+            self.update_failed = Some(update_notice::failure("UPDATE_RUN_ACTIVE"));
+            return;
+        }
+        if self.update_ready.is_some() {
+            self.restart_to_update();
             return;
         }
         let can = self.update_answer.as_ref().is_some_and(|a| a.ok && a.available && !a.manual);
@@ -2157,22 +2343,101 @@ impl App {
             self.message = LOCK_REASON.into();
             return;
         }
-        self.update_downloading = true;
-        self.update_download_answer = None;
+        self.update_preparing = true;
+        self.update_restart_when_ready = true;
+        self.update_failed = None;
         self.update_note.clear();
-        let slot = Arc::clone(&self.update_download_slot);
+        let slot = Arc::clone(&self.update_prepare_slot);
         let host = self.host.clone();
         std::thread::spawn(move || {
-            let a = spawn::update_download(&host);
+            let a = spawn::update_prepare(&host);
             if let Ok(mut s) = slot.lock() {
                 *s = Some(a);
             }
         });
     }
 
-    fn open_updates_folder(&mut self) {
-        let ok = spawn::updates_dir(&self.host).is_some_and(|d| spawn::open_folder(&d));
-        self.update_note = if ok { String::new() } else { "Could not open the updates folder. The saved zip is listed on this card.".into() };
+    fn apply_update_prepare(&mut self, a: spawn::UpdatePrepare) {
+        self.update_preparing = false;
+        if a.ok {
+            self.update_ready = Some(update_notice::plain_version(&a.version));
+            self.update_failed = None;
+            if std::mem::take(&mut self.update_restart_when_ready) && !self.running() {
+                self.restart_to_update();
+            }
+        } else {
+            self.update_restart_when_ready = false;
+            self.update_failed = Some(update_notice::failure(&a.code));
+        }
+    }
+
+    /// "Restart to update": start the switch helper (it waits for this
+    /// launcher to close), then close. Never during a benchmark run.
+    fn restart_to_update(&mut self) {
+        if self.update_restarting {
+            return;
+        }
+        if self.running() {
+            self.update_failed = Some(update_notice::failure("UPDATE_RUN_ACTIVE"));
+            return;
+        }
+        if self.upload_sending() {
+            // An approved upload is sending from the app folder: the switch would wait on it.
+            self.update_failed = Some(update_notice::failure("UPDATE_BUSY"));
+            return;
+        }
+        #[cfg(test)]
+        let started = self.update_switch_seam.clone().unwrap_or_else(|| Err(("UPDATE_NOT_INSTALLED".into(), String::new())));
+        #[cfg(not(test))]
+        let started = spawn::start_update_switch(&self.host);
+        match started {
+            Ok(()) => {
+                self.update_restarting = true;
+                self.update_failed = None;
+                if !cfg!(test) {
+                    // SAFETY: this process's own window; the helper waits for this process to end.
+                    let _ = unsafe { DestroyWindow(self.hwnd) };
+                }
+            }
+            Err((code, _)) => {
+                self.update_failed = Some(update_notice::failure(&code));
+                if code == "UPDATE_NOT_STAGED" || code == "UPDATE_ROLLBACK" || code == "UPDATE_NOT_NEWER" || code == "UPDATE_SIGNATURE_INVALID" {
+                    self.update_ready = None;
+                }
+            }
+        }
+    }
+
+    /// What the launcher found at start (recovery, the last switch's result,
+    /// a staged update).
+    fn apply_update_startup(&mut self, s: spawn::UpdateStartup) {
+        if let Some(t) = s.recovered {
+            // F1: a recovery that could not finish, or a folder that was
+            // incomplete until it ran, is the launcher's main message.
+            if s.urgent {
+                self.message = t.clone();
+            }
+            self.update_note = t;
+        }
+        match s.last_result.as_deref().map(update_notice::last_result) {
+            Some(Ok(v)) => self.update_done = Some(v),
+            Some(Err(f)) => self.update_failed = Some(f),
+            None => {}
+        }
+        self.update_ready = s.ready;
+    }
+
+    /// The bottom-left notice for the current update state.
+    pub(super) fn update_notice(&self) -> update_notice::Notice {
+        update_notice::decide(&update_notice::Inputs {
+            checks_off: spawn::update_check_disabled(),
+            answer: self.update_answer.as_ref(),
+            preparing: self.update_preparing,
+            ready: self.update_ready.as_deref(),
+            restarting: self.update_restarting,
+            failed: self.update_failed,
+            updated: self.update_done.as_deref(),
+        })
     }
 
     fn verify_all(&mut self) {
@@ -2597,7 +2862,8 @@ impl App {
                 | Act::WizRemove
                 | Act::WizRemoveGo
                 | Act::FetchPresentmon
-                | Act::UpdateDownload
+                | Act::UpdateNow
+                | Act::UpdateRestart
                 | Act::CopyDiag
                 | Act::CleanPartial
                 | Act::ImportSave
@@ -2895,6 +3161,7 @@ impl App {
                 self.share_open = true;
                 self.share_msg.clear();
                 self.share_path = None;
+                self.saved_path = None;
                 // Each window session asks for consent again; a running upload stays shown.
                 if !self.upload_busy() {
                     self.upload_reset();
@@ -2933,16 +3200,17 @@ impl App {
                 };
             }
             Act::CloseShare => self.share_open = false,
-            Act::ShareExport => self.share_export(),
+            Act::ShareExport => self.begin_save(false),
+            Act::SharePicture => self.begin_save(true),
             Act::ShareCopyPath => {
-                let path = self.share_path.as_ref().and_then(|p| p.to_str()).filter(|p| p.is_ascii()).map(str::to_string);
+                let path = self.saved_path.as_ref().and_then(|p| p.to_str()).map(str::to_string);
                 self.share_msg = match path {
                     Some(p) if spawn::copy_text(&p) => "Path copied.".into(),
                     _ => "Could not copy the path.".into(),
                 };
             }
             Act::ShareOpenFolder => {
-                if !self.share_path.as_ref().and_then(|p| p.parent()).is_some_and(spawn::open_folder) {
+                if !self.saved_path.as_deref().is_some_and(spawn::select_in_folder) {
                     self.share_msg = "Could not open the folder.".into();
                 }
             }
@@ -3132,14 +3400,8 @@ impl App {
             }
             Act::FetchPresentmon => self.fetch_presentmon(),
             Act::UpdateCheck => self.start_update_check(),
-            Act::UpdateDownload => self.start_update_download(),
-            Act::OpenUpdatesFolder => self.open_updates_folder(),
-            Act::CopyUpdateLink => {
-                if let Some((_, url)) = self.update_manual_link() {
-                    let msg = if url.ends_with(".zip") { "Download link copied. Paste it into your browser to download the update." } else { "Release page link copied. Paste it into your browser to open it." };
-                    self.update_note = if spawn::copy_text(&url) { msg.to_string() } else { "Could not copy the link to the clipboard.".into() };
-                }
-            }
+            Act::UpdateNow => self.start_update_now(),
+            Act::UpdateRestart => self.restart_to_update(),
             Act::OpenLink(l) => {
                 let _ = crate::weblink::open(l);
             }
@@ -3269,10 +3531,11 @@ impl App {
             self.update_checking = false;
             self.update_answer = Some(a);
         }
-        if let Some(a) = self.update_download_slot.lock().ok().and_then(|mut s| s.take()) {
-            self.update_downloading = false;
-            self.update_note.clear();
-            self.update_download_answer = Some(a);
+        if let Some(a) = self.update_prepare_slot.lock().ok().and_then(|mut s| s.take()) {
+            self.apply_update_prepare(a);
+        }
+        if let Some(a) = self.save_slot.lock().ok().and_then(|mut s| s.take()) {
+            self.finish_save(a);
         }
         let wiz: Vec<(WizKind, spawn::WizAnswer)> = self.wiz_slot.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default();
         for (k, a) in wiz {
@@ -3321,11 +3584,14 @@ impl App {
                     self.loading = false;
                     let mut it = reps.into_iter();
                     let mut parts = Vec::new();
+                    // The label open_parts / open_entry gave the session (the test the user started).
+                    let session_label = self.shown.as_ref().map(|s| s.header_label().to_string());
                     for plan in std::mem::take(&mut self.parts_plan) {
                         let cur = it.next().flatten();
                         let prev = if plan.prev_label.is_some() { it.next().flatten() } else { None };
                         let Some(cur) = cur else { continue };
                         let mut sh = Shown::new(plan.test_label, plan.when, Some(plan.dir));
+                        sh.session_label = session_label.clone();
                         sh.status = plan.status;
                         sh.status_text = plan.status_text;
                         if let Some(prev) = prev.as_ref() {
@@ -3384,6 +3650,9 @@ impl App {
             self.refresh_pm_perm();
         }
         self.collect();
+        if self.update_recheck_due(Instant::now()) {
+            self.start_update_check();
+        }
         // Scroll lag: the shown disk facts follow the disk on the timer (not during a run,
         // whose screen does not show them).
         if !self.running() {
@@ -4016,10 +4285,17 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
         update_checking: false,
         update_answer: None,
         update_check_slot: Arc::new(Mutex::new(None)),
-        update_downloading: false,
-        update_download_answer: None,
-        update_download_slot: Arc::new(Mutex::new(None)),
+        update_last_check: None,
+        update_preparing: false,
+        update_prepare_slot: Arc::new(Mutex::new(None)),
+        update_restart_when_ready: false,
+        update_ready: None,
+        update_failed: None,
+        update_done: None,
+        update_restarting: false,
         update_note: String::new(),
+        #[cfg(test)]
+        update_switch_seam: None,
         setup_note: String::new(),
         custom_roots: host.state_dir.as_deref().map(mbench_detect::scan::read_custom_roots).unwrap_or_default(),
         runtime_pick: RuntimePicker::default(),
@@ -4055,6 +4331,11 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
         share_open: false,
         share_msg: String::new(),
         share_path: None,
+        saved_path: None,
+        save_busy: false,
+        save_slot: Arc::new(Mutex::new(None)),
+        #[cfg(test)]
+        save_seam: None,
         upload_stage: UploadStage::Idle,
         upload_run: None,
         upload_view: crate::upload::Progress::default(),
@@ -4140,6 +4421,8 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
         app.refresh_save();
         app.refresh_setup();
         app.load_history(Vec::new());
+        let startup = spawn::update_startup(&app.host);
+        app.apply_update_startup(startup);
         app.kick_update_check();
     }
     // SAFETY: timer on this window.
@@ -4896,6 +5179,7 @@ mod tests {
             setup: vec![("Graphics".into(), "Test GPU 9000".into()), ("Driver".into(), "32.0.1".into())],
             expected_scenes: 5,
             preset_text: "1440p balanced".into(),
+            verdict: mbench_score::Verdict { valid: true, partial: false, codes: vec![], why: None },
             ..Report::empty()
         }
     }
@@ -4980,10 +5264,16 @@ mod tests {
         app.update_checking = false;
         app.update_answer = None;
         app.update_check_slot = Arc::new(Mutex::new(None));
-        app.update_downloading = false;
-        app.update_download_answer = None;
-        app.update_download_slot = Arc::new(Mutex::new(None));
+        app.update_last_check = None;
+        app.update_preparing = false;
+        app.update_prepare_slot = Arc::new(Mutex::new(None));
+        app.update_restart_when_ready = false;
+        app.update_ready = None;
+        app.update_failed = None;
+        app.update_done = None;
+        app.update_restarting = false;
         app.update_note.clear();
+        app.update_switch_seam = None;
         app.hist_loading = false;
         app.hist_skipped = 0;
         app.view_gen = 0;
@@ -5199,9 +5489,9 @@ mod tests {
             app.fx = true;
             for (v, title, meta) in [
                 (Choice::Standard, "Standard benchmark", "About 15 minutes"),
-                (Choice::Extended, "Extended benchmark", "About 30 minutes"),
-                (Choice::Night, "Night benchmark", "About 22 minutes"),
-                (Choice::Skyline, "City skyline", "About 20 minutes"),
+                (Choice::Extended, "Extended benchmark", "About 20 minutes"),
+                (Choice::Night, "Night benchmark", "About 15 minutes"),
+                (Choice::Skyline, "City skyline", "About 18 minutes"),
             ] {
                 app.variant = v;
                 assert_eq!(app.card_info(Pack::V02), (title.to_string(), v.about(true).to_string(), meta));
@@ -5724,8 +6014,11 @@ mod tests {
             app.sst.tools.reason = "A benchmark tool file does not match its setup record or pin; add the tools again.".into();
             app.pm_answer = Some(spawn::WizAnswer { ok: false, code: "PRESENTMON_WRONG".into(), text: "The PresentMon file is not the pinned version, so it will not be used.".into(), lines: vec![] });
             frame(app, 1120, 1400);
+            // small item 3: one state chip for the step (the tools' "Changed"); the PresentMon
+            // problem is said on its own line below.
             assert!(has_text(app, "Changed"));
-            assert!(has_text(app, "Wrong file"));
+            assert!(!has_text(app, "Wrong file"), "one state per step");
+            assert!(has_text(app, "not the pinned version"));
             // Everything verified: start becomes enabled.
             app.sst.tools.status = ToolsStatus::Installed;
             app.sst.tools.verified = true;
@@ -5962,17 +6255,17 @@ mod tests {
             assert!(modal.contains("Save share file"));
             assert!(modal.contains("Sharing: "), "{modal}");
             assert!(hit_named(app, "share-export").is_some());
-            // After a save the modal shows the full path and the three follow-up buttons.
-            app.share_path = Some(PathBuf::from(r"C:\Users\x\AppData\Local\mbench\runs\d\r\result.lbshare"));
+            // After a save the modal shows the full path the user chose and the three follow-up buttons.
+            app.saved_path = Some(PathBuf::from(r"C:\Users\x\Downloads\MedusaBench-2026-12-19-1431-Standard.lbshare"));
             frame(app, 1120, 1200);
             let modal = texts(app).join("\n");
-            assert!(modal.contains(r"\result.lbshare"), "{modal}");
+            assert!(modal.contains(r"\MedusaBench-2026-12-19-1431-Standard.lbshare"), "{modal}");
             assert!(modal.contains("paste the path into the file name box"), "{modal}");
             for id in ["share-copy-path", "share-open-folder", "share-open-upload"] {
                 assert!(hit_named(app, id).is_some(), "{id}");
             }
             assert!(violations(app).is_empty(), "share modal violations: {:?}", violations(app));
-            app.share_path = None;
+            app.saved_path = None;
             assert!(violations(app).is_empty(), "share modal violations: {:?}", violations(app));
             assert!(tap_named(app, "share-close", 1120, 1200));
             assert!(!app.share_open);
@@ -6461,6 +6754,42 @@ mod tests {
         });
     }
 
+    /// small item 2: a multi-part run's Results header names the test the user started,
+    /// not the first part; a single run keeps its own label.
+    #[test]
+    fn results_header_names_the_test_not_the_first_part() {
+        with_app(|app| {
+            let (d1, d2) = (PathBuf::from("C:/fx/run-p1"), PathBuf::from("C:/fx/run-p2"));
+            app.shown = Some(Shown::new("Standard benchmark".into(), "2026-12-19 14:31".into(), Some(d1.clone())));
+            app.parts_plan = vec![
+                PartPlan { test_label: "Flights".into(), when: "2026-12-19 14:31".into(), dir: d1.clone(), prev_label: None, status: None, status_text: String::new() },
+                PartPlan { test_label: "Driving".into(), when: "2026-12-19 14:31".into(), dir: d2, prev_label: None, status: None, status_text: String::new() },
+            ];
+            app.dest = Dest::Results;
+            app.results_tab = ResultsTab::Summary;
+            app.loading = true;
+            app.load_slot = Arc::new(Mutex::new(Vec::new()));
+            let mut r1 = valid_report(43.6);
+            r1.check_scenes = 1;
+            let gen = app.view_gen;
+            app.load_slot.lock().unwrap().push(LoadAnswer { tag: Tag::Parts, gen, key: d1, reps: vec![Some(r1), Some(valid_report(45.1))] });
+            app.collect();
+            assert_eq!(app.results.len(), 2);
+            frame(app, 1120, 1500);
+            let all = texts(app).join("\n");
+            assert!(all.contains("Standard benchmark - 2026-12-19 14:31"), "{all}");
+            // small item 4: the banner counts the unscored check scene apart.
+            assert!(all.contains(" and 1 check scene measured."), "{all}");
+            assert!(!all.contains("Flights - 2026-12-19"), "{all}");
+            // A single run keeps its own label.
+            app.shown = Some(Shown::new("Flights".into(), "2026-12-19 15:00".into(), None));
+            app.results.clear();
+            frame(app, 1120, 1500);
+            let all = texts(app).join("\n");
+            assert!(all.contains("Flights - 2026-12-19 15:00"), "{all}");
+        });
+    }
+
     #[test]
     fn results_since_last_run_uses_only_comparable_runs_and_recorded_hardware() {
         with_app(|app| {
@@ -6831,17 +7160,21 @@ mod tests {
             app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0-rc1".into(), latest: "v0.2.0".into(), available: true, manual: true, ..Default::default() });
             audit_sizes(app, "system update manual");
             app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0-rc1".into(), latest: "v0.2.0".into(), available: true, manual: false, ..Default::default() });
-            app.update_downloading = true;
+            app.update_preparing = true;
             audit_sizes(app, "system update downloading");
-            app.update_downloading = false;
-            app.update_download_answer = Some(spawn::UpdateDownload { ok: true, latest: "v0.2.0".into(), saved: "C:\\Users\\x\\AppData\\Local\\mbench\\updates\\medusa-bench-v0.2.0.zip".into(), ..Default::default() });
-            audit_sizes(app, "system update saved");
-            app.update_download_answer = Some(spawn::UpdateDownload { ok: false, code: "FETCH_HASH_MISMATCH".into(), ..Default::default() });
-            audit_sizes(app, "system update download failed");
+            app.update_preparing = false;
+            app.update_ready = Some("0.2.0".into());
+            audit_sizes(app, "system update ready");
+            app.update_ready = None;
+            app.update_failed = Some(update_notice::failure("UPDATE_ZIP_MISMATCH"));
+            audit_sizes(app, "system update failed");
+            app.update_failed = None;
+            app.update_done = Some("0.2.0".into());
+            audit_sizes(app, "system update installed");
+            app.update_done = None;
             app.update_answer = Some(spawn::UpdateCheck { ok: false, code: "FETCH_HTTP_FAILED".into(), ..Default::default() });
             audit_sizes(app, "system update check failed");
             app.update_answer = None;
-            app.update_download_answer = None;
             for tab in SystemTab::ALL {
                 app.system_tab = tab;
                 audit_sizes(app, &format!("system {}", tab.label()));
@@ -7234,11 +7567,11 @@ mod tests {
         app.shown = Some(shown_of("Quick check", "2026-12-15 10:33", cur.clone(), Some(PathBuf::from(r"C:\Larp\runs\run"))));
         app.share_open = true;
         shot(&mut app, "ui-p2a-results-share");
-        app.share_msg = "Saved. Nothing was sent anywhere.".into();
-        app.share_path = Some(PathBuf::from(r"C:\Users\you\AppData\Local\mbench\runs\2026-12-15\director-1797090671112-p1\result.lbshare"));
+        app.share_msg = r"Saved to C:\Users\you\Downloads\MedusaBench-2026-12-15-1033-Quick-check.lbshare. Nothing was sent anywhere.".into();
+        app.saved_path = Some(PathBuf::from(r"C:\Users\you\Downloads\MedusaBench-2026-12-15-1033-Quick-check.lbshare"));
         shot(&mut app, "ui-p2a-results-share-saved");
         app.share_msg.clear();
-        app.share_path = None;
+        app.saved_path = None;
         // Result upload states (stand-in progress; no helper is started).
         {
             use crate::upload::progress_of;
@@ -7630,9 +7963,9 @@ mod tests {
             frame(app, 1120, 1400);
             assert!(hit_named(app, "opt-quick").is_none(), "Quick mode checkbox is gone");
             for (i, (v, title, meta)) in [
-                (Choice::Extended, "Extended benchmark", "About 30 minutes"),
-                (Choice::Night, "Night benchmark", "About 22 minutes"),
-                (Choice::Skyline, "City skyline", "About 20 minutes"),
+                (Choice::Extended, "Extended benchmark", "About 20 minutes"),
+                (Choice::Night, "Night benchmark", "About 15 minutes"),
+                (Choice::Skyline, "City skyline", "About 18 minutes"),
             ]
             .into_iter()
             .enumerate()
@@ -8702,35 +9035,32 @@ mod tests {
             let all = texts(app).join("\n");
             assert!(all.contains("Not checked yet."), "{all}");
             assert!(hit_named(app, "sys-update-check").is_some());
-            assert!(hit_named(app, "sys-update-download").is_none());
+            assert!(hit_named(app, "sys-update-now").is_none());
             // The worker answer arrives through the slot and collect path.
-            *app.update_check_slot.lock().unwrap() = Some(spawn::UpdateCheck { ok: true, text: "Update v0.2.0 is available.".into(), current: "v0.1.0-rc1".into(), latest: "v0.2.0".into(), available: true, manual: false, ..Default::default() });
+            *app.update_check_slot.lock().unwrap() = Some(spawn::UpdateCheck { ok: true, text: "Update 0.2.0 is available.".into(), current: "0.1.1".into(), latest: "0.2.0".into(), available: true, manual: false, ..Default::default() });
             app.collect();
             assert!(!app.update_checking);
             frame(app, 1120, 1400);
             let all = texts(app).join("\n");
-            assert!(all.contains("Update available: v0.2.0") && all.contains("v0.1.0-rc1"), "{all}");
+            assert!(all.contains("Update available: 0.2.0"), "{all}");
             assert!(hit_named(app, "sys-update-check").is_some());
-            assert!(hit_named(app, "sys-update-download").is_some());
-            assert!(hit_named(app, "sys-update-open").is_none());
-            // min_version above this build: manual download only, no download button.
-            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0-rc1".into(), latest: "v0.2.0".into(), available: true, manual: true, ..Default::default() });
+            assert!(hit_named(app, "sys-update-now").is_some());
+            assert!(hit_named(app, "foot-update-now").is_some(), "the same action at the bottom left");
+            // Manual only (folder not writable): the releases page, never Update now.
+            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "0.1.1".into(), latest: "0.2.0".into(), available: true, manual: true, manual_reason: "UPDATE_NOT_WRITABLE".into(), ..Default::default() });
             frame(app, 1120, 1400);
-            assert!(texts(app).iter().any(|t| t.contains("release page")), "{:?}", texts(app));
-            assert!(hit_named(app, "sys-update-download").is_none());
-            // A verified download answer shows the saved path, the instruction and Open folder.
-            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0-rc1".into(), latest: "v0.2.0".into(), available: true, manual: false, ..Default::default() });
-            *app.update_download_slot.lock().unwrap() = Some(spawn::UpdateDownload { ok: true, code: String::new(), text: "saved".into(), latest: "v0.2.0".into(), saved: "C:\\Users\\x\\AppData\\Local\\mbench\\updates\\medusa-bench-v0.2.0.zip".into(), already: false, sha256: "ab".repeat(32) });
+            assert!(texts(app).iter().any(|t| t.contains("releases page")), "{:?}", texts(app));
+            assert!(hit_named(app, "sys-update-now").is_none() && hit_named(app, "sys-update-releases").is_some());
+            // A finished download-and-check arrives through its slot: ready to restart.
+            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "0.1.1".into(), latest: "0.2.0".into(), available: true, manual: false, ..Default::default() });
+            *app.update_prepare_slot.lock().unwrap() = Some(spawn::UpdatePrepare { ok: true, version: "0.2.0".into(), ..Default::default() });
             app.collect();
-            assert!(!app.update_downloading);
+            assert!(!app.update_preparing && app.update_ready.as_deref() == Some("0.2.0"));
             frame(app, 1120, 1400);
-            let all = texts(app).join("\n");
-            assert!(all.contains("Saved to") && all.contains("medusa-bench-v0.2.0.zip"), "{all}");
-            assert!(all.contains("extract the zip into a new, empty folder, or delete your old Medusa Bench folder") && all.contains("Do not extract it over the old folder"), "{all}");
-            assert!(hit_named(app, "sys-update-open").is_some());
+            assert!(hit_named(app, "sys-update-restart").is_some() && hit_named(app, "foot-update-restart").is_some());
+            app.update_ready = None;
             // A failed check shows the launcher's own sentence, not the helper text.
             app.update_answer = Some(spawn::UpdateCheck { ok: false, code: "FETCH_HTTP_FAILED".into(), text: "child text must not be shown".into(), ..Default::default() });
-            app.update_download_answer = None;
             frame(app, 1120, 1400);
             let all = texts(app).join("\n");
             assert!(all.contains("Could not check for updates."));
@@ -10421,8 +10751,8 @@ mod tests {
             assert!(!app.wiz.busy && app.wiz.adopt.is_none(), "adopt refused while locked");
             assert!(app.message.contains("Another launcher") && app.setup_note.contains("Another launcher"), "{} / {}", app.message, app.setup_note);
             app.update_answer = Some(spawn::UpdateCheck { ok: true, available: true, manual: false, ..Default::default() });
-            app.act(Act::UpdateDownload);
-            assert!(!app.update_downloading && app.update_note.contains("Another launcher"), "{}", app.update_note);
+            app.act(Act::UpdateNow);
+            assert!(!app.update_preparing && app.update_note.contains("Another launcher"), "{}", app.update_note);
             // Runtime default writes are refused too.
             let copy = app.host.config.bench_root.clone();
             let exe = format!(r"{}\bin\larp.exe", copy.display());
@@ -10709,52 +11039,24 @@ mod tests {
     /// Task C: the startup check's "update available" shows one calm line on the
     /// Benchmark view; its button opens System > This PC scrolled to the Data card.
     #[test]
-    fn update_notice_on_benchmark_view_opens_the_data_card() {
+    fn update_notice_moved_from_the_benchmark_page_to_the_bottom_left() {
         with_app(|app| {
+            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "0.1.1".into(), latest: "0.1.2".into(), available: true, manual: false, ..Default::default() });
             frame(app, 1120, 800);
-            assert!(hit_named(app, "start-update").is_none(), "no notice without an update");
-            assert!(!has_text(app, "Update available"));
-            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0-rc5".into(), latest: "v0.1.0".into(), available: true, manual: false, ..Default::default() });
-            frame(app, 1120, 800);
-            assert!(has_text_exact(app, "Update available: v0.1.0 (this build is v0.1.0-rc5)."), "{:?}", texts(app));
+            assert!(hit_named(app, "start-update").is_none(), "no second notice card on the page");
+            assert!(has_text_exact(app, "Update 0.1.2 available"), "{:?}", texts(app));
             assert!(violations(app).is_empty(), "{:?}", violations(app));
-            assert!(tap_named(app, "start-update", 1120, 800));
+            // The older "See update" action still opens the Data card.
+            app.act(Act::OpenUpdate);
             assert_eq!((app.dest, app.system_tab), (Dest::System, SystemTab::ThisPc));
             assert!(app.scroll_to_data.get(), "the next This PC frame scrolls to the Data card");
             frame(app, 1120, 800);
             assert!(!app.scroll_to_data.get());
             let data = app.last_frame.borrow().containers.iter().find(|c| c.name == "data-card").map(|c| c.rect).expect("data card painted");
             assert!(data.y < 800 && data.bottom() > 0, "the Data card is in view: {data:?}");
-            assert!(hit_named(app, "sys-update-check").is_some(), "its buttons are reachable");
-            // No update (or a failed check): no notice.
-            app.dest = Dest::Benchmark;
-            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0".into(), latest: "v0.1.0".into(), available: false, ..Default::default() });
-            frame(app, 1120, 800);
-            assert!(hit_named(app, "start-update").is_none());
-            app.update_answer = Some(spawn::UpdateCheck { ok: false, code: "FETCH_HTTP_FAILED".into(), ..Default::default() });
-            frame(app, 1120, 800);
-            assert!(hit_named(app, "start-update").is_none());
+            assert!(hit_named(app, "sys-update-check").is_some() && hit_named(app, "sys-update-now").is_some(), "its buttons are reachable");
+            app.update_answer = None;
         });
-    }
-
-    /// 0.1.1: the install sentence asks for a new folder (or deleting the old one first),
-    /// never extracting over the old folder, and names the program folder (the parent of
-    /// `app\` in the one-program layout).
-    #[test]
-    fn update_install_sentence_asks_for_a_new_folder() {
-        use super::views_system::update_install_sentence;
-        let home = std::path::Path::new(r"C:\Users\x");
-        let s = update_install_sentence(Some(std::path::Path::new(r"C:\Users\x\Downloads\MedusaBench\app")), Some(home));
-        assert!(s.contains("extract the zip into a new, empty folder, or delete your old Medusa Bench folder (%USERPROFILE%\\Downloads\\MedusaBench) first"), "{s}");
-        assert!(s.contains("Do not extract it over the old folder") && s.contains("start MedusaBench.exe"), "{s}");
-        assert!(!s.contains("replac") && !s.contains("mbench-launcher.exe"), "{s}");
-        // Flat 0.1.0 or developer layout: the tool's own folder is the program folder.
-        let s = update_install_sentence(Some(std::path::Path::new(r"D:\Tools\mbench")), None);
-        assert!(s.contains(r"delete your old Medusa Bench folder (D:\Tools\mbench) first"), "{s}");
-        let s = update_install_sentence(Some(std::path::Path::new(r"D:\APP")), None);
-        assert!(s.contains(r"(D:\) first"), "{s}");
-        let s = update_install_sentence(None, None);
-        assert!(s.contains("into a new, empty folder, or delete your old Medusa Bench folder first"), "{s}");
     }
 
     #[test]
@@ -11283,62 +11585,123 @@ mod tests {
         });
     }
 
-    /// g10: update check/download codes map to fixed plain sentences, and a
-    /// manual update offers a clickable action to copy a validated link.
+    /// OL2: every benchmark choice plans ONE session launch; a session the runner refuses
+    /// before the game starts (SESSION_CHAIN) falls back to one launch per part and says so,
+    /// and each part then runs as its own `pack run --pack` under its own step.
     #[test]
-    fn update_card_maps_codes_to_plain_sentences_and_offers_manual_link() {
+    fn ol2_refused_session_falls_back_to_one_launch_per_part() {
+        for c in args::BENCH_CHOICES {
+            for fx in [false, true] {
+                let plan = plan_start(c, fx, false, &EVERY).expect("plans");
+                assert_eq!((plan.chain.clone(), plan.session.clone()), (vec![c.parts(fx)[0]], c.parts(fx)), "{c:?} fx={fx}: one launch");
+            }
+        }
+        with_app(|app| {
+            let parts = Choice::Night.parts(true);
+            let plan = plan_start(Choice::Night, true, false, &EVERY).expect("plans");
+            app.chain = plan.chain.clone();
+            app.session = plan.session.clone();
+            app.chain_i = 0;
+            let stub = std::path::Path::new(r"C:\Windows\System32\ping.exe");
+            app.run = Some(spawn::test_spawn(stub, &["-n", "1", "127.0.0.1"], parts[0]).unwrap());
+            app.finish(1, Some("SESSION_CHAIN".into()));
+            assert_eq!(app.chain, parts, "every part gets its own launch");
+            assert!(app.session.is_empty() && app.chain_i == 0 && app.chain_wait.is_some() && app.error.is_none() && app.run.is_none());
+            assert_eq!(app.message, "These parts cannot share one launch here. Starting them one by one...");
+            for p in &parts {
+                let lp = spawn::launch_plan(&app.host, *p, &[], false, true, app.setup, false, false, None).expect("launch plan");
+                let a: Vec<String> = lp.argv.iter().map(|x| x.to_string_lossy().into_owned()).collect();
+                assert!(a.windows(2).any(|w| w[0] == "--probe" && w[1] == p.probe()) && a.contains(&"--pack".to_string()) && !a.contains(&"--session".to_string()), "{a:?}");
+            }
+            app.chain_wait = None;
+        });
+    }
+
+    /// Self-update: the bottom-left notice beside the version in every state
+    /// (none, available, downloading, ready to restart, restarting, failed,
+    /// installed), its one button, and the helper text never shown.
+    #[test]
+    fn bottom_left_update_notice_shows_every_state_with_one_clear_action() {
         with_app(|app| {
             app.sst = ready_sst();
+            let footer_y = crate::shell::Layout::new(Rc::new(0, 0, 1120, 800)).footer.y;
+            let in_footer = |app: &mut App, id: &str| hit_named(app, id).is_some_and(|r| r.y >= footer_y);
+            // None: not checked, up to date, a failed background check. The summary stays.
+            for a in [None, Some(spawn::UpdateCheck { ok: true, current: "0.1.1".into(), latest: "0.1.1".into(), ..Default::default() }), Some(spawn::UpdateCheck { ok: false, code: "FETCH_HTTP_FAILED".into(), text: "child text must not be shown".into(), ..Default::default() })] {
+                app.update_answer = a;
+                frame(app, 1120, 800);
+                assert!(!texts(app).iter().any(|t| t.starts_with("Update ")), "{:?}", texts(app));
+                assert!(has_text(app, &app.footer_summary()));
+                assert!(!texts(app).iter().any(|t| t.contains("child text")));
+            }
+            // Available: "Update 0.1.2 available" + Update now, on every page.
+            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "0.1.1".into(), latest: "0.1.2".into(), available: true, ..Default::default() });
+            for d in Dest::ALL {
+                app.dest = d;
+                frame(app, 1120, 800);
+                assert!(has_text(app, "Update 0.1.2 available"), "{d:?}");
+                assert!(in_footer(app, "foot-update-now"), "{d:?}");
+            }
+            app.dest = Dest::Benchmark;
+            frame(app, 1120, 800);
+            // Downloading: no button while the helper works.
+            app.update_preparing = true;
+            frame(app, 1120, 800);
+            assert!(has_text(app, "Downloading update 0.1.2..."));
+            assert!(hit_named(app, "foot-update-now").is_none());
+            app.update_preparing = false;
+            // Ready to restart.
+            app.update_ready = Some("0.1.2".into());
+            frame(app, 1120, 800);
+            assert!(has_text(app, "Update 0.1.2 is ready") && has_text(app, "Restart to update"));
+            assert!(in_footer(app, "foot-update-restart"));
+            // Pressing it starts the helper (test seam) and shows Restarting.
+            app.update_switch_seam = Some(Ok(()));
+            assert!(tap_named(app, "foot-update-restart", 1120, 800));
+            assert!(app.update_restarting);
+            frame(app, 1120, 800);
+            assert!(has_text(app, "Restarting to update..."));
+            app.update_restarting = false;
+            // A refused start: failed, with the plain sentence and a clear next step.
+            app.update_switch_seam = Some(Err(("UPDATE_BUSY".into(), "child text must not be shown".into())));
+            app.act(Act::UpdateRestart);
+            frame(app, 1120, 800);
+            assert!(has_text(app, "Update not installed") && in_footer(app, "foot-update-retry"));
+            assert!(!texts(app).iter().any(|t| t.contains("child text")));
+            // An unwritable folder: the releases page instead of trying again.
+            app.update_failed = Some(update_notice::failure("UPDATE_NOT_WRITABLE"));
+            frame(app, 1120, 800);
+            assert!(in_footer(app, "foot-update-releases") && hit_named(app, "foot-update-retry").is_none());
+            // The detail sentence is on the System card too.
             app.dest = Dest::System;
             app.system_tab = SystemTab::ThisPc;
-            let zip = "https://github.com/Medusa-Bench/medusa-bench/releases/download/v0.2.0/medusa-bench-v0.2.0.zip";
-            let notes = "https://github.com/Medusa-Bench/medusa-bench/releases/tag/v0.2.0";
-            // Manual update: no download button; copy link offered from the validated zip url first.
-            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0-rc1".into(), latest: "v0.2.0".into(), available: true, manual: true, zip_url: zip.into(), notes_url: notes.into(), ..Default::default() });
-            assert_eq!(app.update_manual_link(), Some(("Copy download link", zip.to_string())));
             frame(app, 1120, 1400);
-            assert!(hit_named(app, "sys-update-download").is_none());
-            assert!(hit_named(app, "sys-update-copy-link").is_some());
-            assert!(has_text(app, "Copy download link"));
-            // Without a valid zip link, a validated release page link is offered instead.
-            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0-rc1".into(), latest: "v0.2.0".into(), available: true, manual: true, zip_url: "https://evil.example/x.zip".into(), notes_url: notes.into(), ..Default::default() });
-            assert_eq!(app.update_manual_link(), Some(("Copy release page link", notes.to_string())));
-            frame(app, 1120, 1400);
-            assert!(has_text(app, "Copy release page link"));
-            // Unvalidated links are never offered.
-            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0-rc1".into(), latest: "v0.2.0".into(), available: true, manual: true, zip_url: "http://example.com/x.zip".into(), notes_url: "javascript:alert(1)".into(), ..Default::default() });
-            assert!(app.update_manual_link().is_none());
-            frame(app, 1120, 1400);
-            assert!(hit_named(app, "sys-update-copy-link").is_none());
-            // Download failure codes: fixed sentences, not always a network hint.
-            app.update_answer = Some(spawn::UpdateCheck { ok: true, current: "v0.1.0-rc1".into(), latest: "v0.2.0".into(), available: true, manual: false, ..Default::default() });
-            for (code, want, unwanted) in [
-                ("FETCH_HASH_MISMATCH", "did not match its checksum", "Check your internet connection"),
-                ("FETCH_OUT_INVALID", "updates folder is not usable", "Check your internet connection"),
-                ("FETCH_HTTP_FAILED", "download server could not be reached", ""),
-            ] {
-                app.update_download_answer = Some(spawn::UpdateDownload { ok: false, code: code.into(), text: "child text must not be shown".into(), ..Default::default() });
-                frame(app, 1120, 1400);
-                let all = texts(app).join("\n");
-                assert!(all.contains(want), "{code}: {all}");
-                if !unwanted.is_empty() {
-                    assert!(!all.contains(unwanted), "{code}: {all}");
-                }
-                assert!(!all.contains("child text must not be shown"), "helper text is never shown: {all}");
-            }
-            // Check failure codes: fixed sentences too.
-            for (code, want) in [
-                ("UPDATE_MANIFEST_INVALID", "update information from the server is not valid"),
-                ("UPDATE_HELPER_MISSING", "online helper (mbench-fetch.exe) is not next to the benchmark tool"),
-                ("UPDATE_CURRENT_INVALID", "version tag is not valid"),
-            ] {
-                app.update_answer = Some(spawn::UpdateCheck { ok: false, code: code.into(), text: "child text must not be shown".into(), ..Default::default() });
-                app.update_download_answer = None;
-                frame(app, 1120, 1400);
-                let all = texts(app).join("\n");
-                assert!(all.contains(want), "{code}: {all}");
-                assert!(!all.contains("child text must not be shown"), "{code}: {all}");
-            }
+            assert!(texts(app).iter().any(|t| t.contains("cannot change the Medusa Bench folder")), "{:?}", texts(app));
+            app.dest = Dest::Benchmark;
+            app.update_failed = None;
+            app.update_ready = None;
+            // Never during a run: Update now is refused while a benchmark runs.
+            let stub = std::path::Path::new(r"C:\Windows\System32\ping.exe");
+            app.run = Some(spawn::test_spawn(stub, &["-n", "2", "127.0.0.1"], Pack::V01Full).unwrap());
+            app.act(Act::UpdateNow);
+            assert!(!app.update_preparing && app.update_failed.is_some_and(|f| f.0.contains("benchmark is running")));
+            assert!(!app.update_recheck_due(Instant::now() + UPDATE_RECHECK * 2), "no check during a run");
+            app.run = None;
+            app.update_failed = None;
+            // The repeat check is due only after the interval.
+            app.update_last_check = Some(Instant::now());
+            assert!(!app.update_recheck_due(Instant::now()));
+            assert_eq!(app.update_recheck_due(Instant::now() + UPDATE_RECHECK), !spawn::update_check_disabled());
+            // Installed (after the restart): shown once, no button.
+            app.update_answer = None;
+            app.apply_update_startup(spawn::UpdateStartup { recovered: None, last_result: Some("OK 0.1.2".into()), ready: None, urgent: false });
+            frame(app, 1120, 800);
+            assert!(has_text(app, "Updated to 0.1.2"));
+            app.apply_update_startup(spawn::UpdateStartup { recovered: None, last_result: Some("REFUSED UPDATE_SWITCH_FAILED: child text must not be shown".into()), ready: None, urgent: false });
+            frame(app, 1120, 800);
+            assert!(has_text(app, "Update not installed") && !texts(app).iter().any(|t| t.contains("child text")));
+            app.update_failed = None;
+            app.update_done = None;
             assert!(violations(app).is_empty(), "{:?}", violations(app));
         });
     }
@@ -11659,6 +12022,105 @@ mod tests {
             frame(app, 1120, 800);
             assert!(has_text_exact(app, super::views_results::OVERDUE_TEXT), "{:?}", texts(app));
             upload_audit(app, "overdue", &[]);
+        });
+    }
+
+    /// 0.1.2: a one-launch run of three parts. Upload sends every part (one
+    /// `--file` per part, in order); a part that cannot be uploaded disables the
+    /// button with a plain reason naming the part before any click.
+    #[test]
+    fn upload_covers_every_part_and_a_part_that_cannot_go_blocks_it_before_the_click() {
+        let tmp = mbench_testkit::temp();
+        let runs: Vec<PathBuf> = (1..=3)
+            .map(|i| {
+                upload_fixture_run(&mbench_testkit::mkdir(tmp.path(), &format!("p{i}")))
+            })
+            .collect();
+        let parts = |third: Report| -> Vec<Shown> {
+            let mut drive = valid_report(40.0);
+            drive.pack_id = "v02-drive".into();
+            vec![
+                shown_of("Standard", "2026-12-19 14:31", valid_report(45.0), Some(runs[0].clone())),
+                shown_of("Standard", "2026-12-19 14:31", drive, Some(runs[1].clone())),
+                shown_of("Standard", "2026-12-19 14:31", third, Some(runs[2].clone())),
+            ]
+        };
+        let mut fx = valid_report(50.0);
+        fx.pack_id = "v02-fx-close".into();
+        with_app(|app| {
+            upload_ready(app, &runs[0], "echo CODE abcd2345 600& exit /b 0");
+            app.results = parts(fx.clone());
+            app.sel_part = 0;
+            app.shown = Some(app.results[0].clone());
+            frame(app, 1120, 800);
+            assert!(texts(app).join("\n").contains("Upload sends all 3 parts of this run together."), "{:?}", texts(app));
+            assert!(tap_named(app, "share-upload", 1120, 800));
+            assert!(tap_named(app, "upload-confirm", 1120, 800));
+            let want: Vec<std::ffi::OsString> = std::iter::once("upload".into()).chain(runs.iter().flat_map(|r| [std::ffi::OsString::from("--file"), r.join("result.lbshare").into_os_string()])).collect();
+            assert_eq!(app.upload_argv_seen, want, "every part, in order");
+            upload_wait(app);
+        });
+        // The third part lost a scored scene: Upload is shown disabled with the reason.
+        let mut bad = fx.clone();
+        bad.verdict = mbench_score::Verdict { valid: false, partial: true, codes: vec!["COUNTER_DISAGREE".into()], why: Some(mbench_score::NotValid::Partial(vec![2])) };
+        with_app(|app| {
+            upload_ready(app, &runs[0], "echo CODE abcd2345 600& exit /b 0");
+            app.results = parts(bad.clone());
+            app.shown = Some(app.results[0].clone());
+            frame(app, 1120, 800);
+            let all = texts(app).join("\n");
+            assert!(all.contains("The Explosions part cannot be uploaded: scene 3 was not measured. Run the test again to get a result you can upload."), "{all}");
+            assert!(!tap_named(app, "share-upload", 1120, 800), "the button is disabled");
+            app.upload_stage = UploadStage::Consent;
+            app.act(Act::UploadConfirm);
+            assert!(app.upload_run.is_none() && app.upload_argv_seen.is_empty(), "nothing started");
+            assert!(matches!(&app.upload_view.end, Some(crate::upload::End::NotStarted(t)) if t.contains("The Explosions part cannot be uploaded")), "{:?}", app.upload_view.end);
+            upload_audit(app, "blocked", &["share-export", "share-close"]);
+        });
+    }
+
+    /// 0.1.2: Save share file / Save picture go through the "Save as" dialog
+    /// (a seam here: no real dialog): the copy goes where the user chose, the
+    /// full path is shown with Open folder, Cancel changes nothing, nothing is
+    /// saved while a benchmark runs, and the run folder's own file stays.
+    #[test]
+    fn saves_go_where_the_user_chose_and_cancel_or_a_running_benchmark_change_nothing() {
+        let tmp = mbench_testkit::temp();
+        let run = upload_fixture_run(tmp.path());
+        let out = mbench_testkit::mkdir(tmp.path(), "Downloads");
+        with_app(|app| {
+            upload_ready(app, &run, "exit /b 0");
+            // Cancel: nothing written, no path, no message.
+            app.save_seam = Some(None);
+            app.act(Act::ShareExport);
+            assert!(app.saved_path.is_none() && app.share_msg.is_empty() && std::fs::read_dir(&out).unwrap().next().is_none());
+            // A chosen file: a copy of the run's share file, full path shown with the follow-up buttons.
+            let chosen = out.join("MedusaBench-2026-12-15-1033-Quick-check.lbshare");
+            app.save_seam = Some(Some(chosen.clone()));
+            app.act(Act::ShareExport);
+            assert_eq!(std::fs::read(&chosen).unwrap(), std::fs::read(run.join("result.lbshare")).unwrap());
+            assert_eq!(app.saved_path.as_deref(), Some(chosen.as_path()));
+            frame(app, 1120, 800);
+            let all = texts(app).join("\n");
+            assert!(all.contains(&chosen.display().to_string()), "{all}");
+            for id in ["share-copy-path", "share-open-folder", "share-open-upload"] {
+                assert!(hit_named(app, id).is_some(), "{id}");
+            }
+            upload_audit(app, "saved", &["share-open-folder", "share-picture"]);
+            // The picture: a PNG where the user chose.
+            let pic = out.join("MedusaBench-2026-12-15-1033-Quick-check.png");
+            app.save_seam = Some(Some(pic.clone()));
+            app.act(Act::SharePicture);
+            assert!(std::fs::read(&pic).unwrap().starts_with(b"\x89PNG"), "a PNG file");
+            assert_eq!(app.saved_path.as_deref(), Some(pic.as_path()));
+            // Never while a benchmark runs.
+            let again = out.join("again.lbshare");
+            app.save_seam = Some(Some(again.clone()));
+            app.chain_wait = Some(Instant::now());
+            app.act(Act::ShareExport);
+            assert!(!again.exists() && app.share_msg.contains("once the benchmark has finished"), "{}", app.share_msg);
+            app.chain_wait = None;
+            assert!(run.join("result.lbshare").is_file(), "the run folder keeps its own file for the upload helper");
         });
     }
 

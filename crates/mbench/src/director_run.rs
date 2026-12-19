@@ -110,6 +110,9 @@ pub mod codes {
     /// The screen is off: refused before the launch, or the leading reason of a capture
     /// that ended with no frames while the screen was off (frames never shown are not counted).
     pub const DISPLAY_OFF: &str = "DISPLAY_OFF";
+    /// The run was started from a Windows Remote Desktop (RDP) session: refused before the
+    /// launch (the game would draw for the remote connection, not this PC's graphics card).
+    pub const REMOTE_DESKTOP: &str = "REMOTE_DESKTOP";
     pub const PACKAGE: &str = "PACK_RUN_PACKAGE";
     /// T3: `--runtime` names no detected runtime.
     pub const RUN_EXE_NOT_FOUND: &str = "RUN_EXE_NOT_FOUND";
@@ -181,6 +184,9 @@ pub const SESSION_LOCKED_MESSAGE: &str = "Windows is locked or disconnected: unl
 
 /// The plain refusal message for a screen that is off (`DISPLAY_OFF`).
 pub const DISPLAY_OFF_MESSAGE: &str = "The screen is off, so no frames can be measured. Turn the screen on and start again.";
+
+/// The plain refusal message for a Windows Remote Desktop session (`REMOTE_DESKTOP`).
+pub const REMOTE_DESKTOP_MESSAGE: &str = "Remote Desktop is connected, so the game cannot be measured on this PC's graphics card. Use a remote tool that shows the real screen, or run it at the PC.";
 
 /// `wtsapi32.dll` is not a KnownDLL: load it at run time from System32 only (never a static
 /// import, like winhttp/tdh) and take its two exports with GetProcAddress.
@@ -556,6 +562,10 @@ pub struct CoreInputs {
     /// `Some(v)` = a fixed test state.
     #[cfg(test)]
     pub screen: Option<mbench_sweep::screen::DisplayPower>,
+    /// Remote Desktop check: `None` = read the real session (production),
+    /// `Some(v)` = a fixed test answer.
+    #[cfg(test)]
+    pub remote: Option<bool>,
     /// sgv2d A2: the staged-Director check: `None` = hash the real store file
     /// (production), `Some(v)` = a fixed answer.
     #[cfg(test)]
@@ -692,6 +702,8 @@ impl CoreInputs {
             #[cfg(test)]
             screen: None,
             #[cfg(test)]
+            remote: None,
+            #[cfg(test)]
             director_pinned: None,
         })
     }
@@ -705,7 +717,7 @@ impl CoreInputs {
     pub fn for_test(root: &Path, app_root: &Path, tool_script: &Path, env: VhEnv, minute: Duration, poll: Duration, seam: Option<RunSeam>) -> CoreInputs {
         let base = root.parent().unwrap_or(root);
         let saves = saveguard::Layout { pinned_root: root.to_path_buf(), extra_roots: Vec::new(), main_root: base.join("main-install"), play_install: None, runs_dir: base.join("runs"), lock_name: format!(r"Local\lbench-saves-test-{}", std::process::id()), game_wait: Duration::from_secs(2) };
-        CoreInputs { root: root.to_path_buf(), app_root: app_root.to_path_buf(), tool_script: tool_script.to_path_buf(), env, runs_root: root.join("no-runs"), minute, poll, counters: Counters::default(), progress: false, display: crate::display_watch::fixture_foreground, saves, shooter: crate::display_watch::fixture_no_shot, state_dir: Some(root.parent().unwrap_or(root).join("state")), seam, pm_seam: None, elevated: Some(false), session: Some(SessionState::Active), screen: Some(mbench_sweep::screen::DisplayPower::On), director_pinned: Some(true) }
+        CoreInputs { root: root.to_path_buf(), app_root: app_root.to_path_buf(), tool_script: tool_script.to_path_buf(), env, runs_root: root.join("no-runs"), minute, poll, counters: Counters::default(), progress: false, display: crate::display_watch::fixture_foreground, saves, shooter: crate::display_watch::fixture_no_shot, state_dir: Some(root.parent().unwrap_or(root).join("state")), seam, pm_seam: None, elevated: Some(false), session: Some(SessionState::Active), screen: Some(mbench_sweep::screen::DisplayPower::On), remote: Some(false), director_pinned: Some(true) }
     }
 }
 
@@ -862,6 +874,11 @@ struct Held {
     marker: Option<ArmedMarker>,
 }
 
+/// OL2: a session that cannot share one launch (refused before anything is written).
+fn session_refusal(detail: &str) -> RunErr {
+    RunErr::new(mbench_pack::Code::SessionChain.as_str(), format!("{detail}; run these packs one launch each"))
+}
+
 /// SECV14-6 / SECV14-7 / V1-4 spawn scope: the Director's plan policy,
 /// checked by the host before any plan is written (the Director checks the
 /// same before any native call).
@@ -879,32 +896,44 @@ pub fn director_policy(m: &Manifest, records: &[Record]) -> Res<()> {
         }
     }
     // R20 S3a (SECST-10): the vehicle spawns in the highest scene, up to
-    // FX_COMBAT_SPAWNS_MAX (G2); R21 S4a (SECDR-4): at most one seat record,
-    // with exactly one spawn in its scene. OL1: the seat scene may lie below
-    // the highest scene (a drive before the combat scene); its one spawn is
-    // then the only spawn outside the highest scene (the C lb_plan_policy SPAWN_SCENE).
+    // FX_COMBAT_SPAWNS_MAX (G2); R21 S4a (SECDR-4): a seat record has exactly
+    // one spawn in its scene. OL1: a seat scene may lie below the highest scene
+    // (a drive before the combat scene); its one spawn is then a spawn outside
+    // the highest scene. OL2: at most plan::MAX_SEATS seat records, each in its
+    // own scene (several drives in one launch). (The C lb_plan_policy SPAWN_SCENE.)
     let top = records.iter().map(|r| r.scene).max().unwrap_or(0);
-    let seats: Vec<&Record> = records.iter().filter(|r| r.kind == plan::KIND_ACTION && action(r) == "seat_vehicle").collect();
-    if seats.len() > 1 {
-        return refuse(codes::SPAWN_SCENE, "more than one seat record");
+    let seats: Vec<u16> = records.iter().filter(|r| r.kind == plan::KIND_ACTION && action(r) == "seat_vehicle").map(|r| r.scene).collect();
+    if seats.len() > plan::MAX_SEATS {
+        return refuse(codes::SPAWN_SCENE, format!("more than {} seat records", plan::MAX_SEATS));
     }
-    let seat_scene = seats.first().map(|r| r.scene);
-    let (mut in_seat, mut in_top) = (0usize, 0usize);
+    if seats.iter().enumerate().any(|(i, s)| seats[..i].contains(s)) {
+        return refuse(codes::SPAWN_SCENE, "two seat records in one scene");
+    }
+    let mut in_seat = vec![0usize; seats.len()];
+    let mut in_top = 0usize;
     for r in records.iter().filter(|r| r.kind == plan::KIND_ACTION && action(r) == "spawn_vehicle") {
-        if Some(r.scene) == seat_scene {
-            in_seat += 1;
+        if let Some(k) = seats.iter().position(|s| *s == r.scene) {
+            in_seat[k] += 1;
         } else if r.scene == top {
             in_top += 1;
         } else {
-            return refuse(codes::SPAWN_SCENE, "a vehicle spawn outside the last scene and the seat scene");
+            return refuse(codes::SPAWN_SCENE, "a vehicle spawn outside the last scene and the seat scenes");
         }
     }
-    if in_seat > 1 || in_top > mbench_pack::pack::FX_COMBAT_SPAWNS_MAX || (seat_scene.is_some() && in_seat != 1) {
+    if in_seat.iter().any(|n| *n != 1) || in_top > mbench_pack::pack::FX_COMBAT_SPAWNS_MAX {
         return refuse(codes::SPAWN_SCENE, "a seat record without exactly one vehicle spawn in its scene, or more spawns than allowed");
     }
-    // R21 S4b (SECDR-8): route points only with the seat, in its scene.
-    if records.iter().any(|r| r.kind == plan::KIND_ACTION && action(r) == "drive_point" && (seat_scene.is_none() || Some(r.scene) != seat_scene)) {
-        return refuse(codes::SPAWN_SCENE, "a route point without the seat record in its scene");
+    // R21 S4b (SECDR-8): route points only in a seat scene, at most
+    // DRIVE_POINTS_MAX per seat scene.
+    for s in records.iter().filter(|r| r.kind == plan::KIND_ACTION && action(r) == "drive_point").map(|r| r.scene) {
+        if !seats.contains(&s) {
+            return refuse(codes::SPAWN_SCENE, "a route point without the seat record in its scene");
+        }
+    }
+    for s in &seats {
+        if records.iter().filter(|r| r.kind == plan::KIND_ACTION && action(r) == "drive_point" && r.scene == *s).count() > mbench_pack::pack::DRIVE_POINTS_MAX {
+            return refuse(codes::SPAWN_SCENE, format!("scene {s}: more than {} route points", mbench_pack::pack::DRIVE_POINTS_MAX));
+        }
     }
     // MO-4 (SECMO4-4): explosion and fire records only in the highest scene
     // (the C lb_plan_policy FX_SCENE).
@@ -1287,6 +1316,8 @@ pub fn summary_stop_code(run_dir: &Path) -> Option<&'static str> {
 
 /// g9c: from the tool's summary.json in `run_dir`: whether the Director's go event was never
 /// created (the scene never armed) and the game's own exit code. `None` without a readable file.
+/// small item 5: when the tool closed the still-running game (`ended_by_tool`), the exit code
+/// (1 from the forced close) is the tool's, not the game's, and is not reported.
 pub fn summary_go_facts(run_dir: &Path) -> Option<(bool, Option<i64>)> {
     summary_go_facts_of(&mbench_detect::fsread::read_capped(&run_dir.join("summary.json"), 1024 * 1024).ok()?)
 }
@@ -1294,7 +1325,8 @@ pub fn summary_go_facts(run_dir: &Path) -> Option<(bool, Option<i64>)> {
 fn summary_go_facts_of(b: &[u8]) -> Option<(bool, Option<i64>)> {
     let v: Value = serde_json::from_slice(b.strip_prefix(b"\xEF\xBB\xBF".as_slice()).unwrap_or(b)).ok()?;
     let not_created = v.get("director").and_then(|d| d.get("go_event")).and_then(Value::as_str) == Some("not_created");
-    Some((not_created, v.get("exit_code").and_then(Value::as_i64)))
+    let ended_by_tool = v.get("ended_by_tool").and_then(Value::as_bool) == Some(true);
+    Some((not_created, v.get("exit_code").and_then(Value::as_i64).filter(|_| !ended_by_tool)))
 }
 
 /// [`summary_stop_code`] over the file's bytes.
@@ -1348,6 +1380,10 @@ mod uiwire_tests {
         assert_eq!(summary_go_facts_of(sum), Some((true, Some(-1073741819))));
         assert_eq!(summary_go_facts_of(br#"{"exit_code":0,"director":{"go_event":"set"}}"#), Some((false, Some(0))));
         assert_eq!(summary_go_facts_of(br#"{"exit_code":null}"#), Some((false, None)), "no director block: not said to be before the start");
+        // small item 5: a valid run's game closed by the tool at the end (taskkill /F: exit code 1).
+        assert_eq!(summary_go_facts_of(br#"{"stop_reason":"director end","exit_code":1,"ended_by_tool":true}"#), Some((false, None)));
+        assert_eq!(summary_go_facts_of(br#"{"exit_code":1,"ended_by_tool":false}"#), Some((false, Some(1))));
+        assert_eq!(summary_stop_code_of(br#"{"stop_reason":"director end","exit_code":1,"ended_by_tool":true,"world_reached_s":100}"#), None, "a tool-ended valid run is not a failure");
         assert_eq!(summary_go_facts_of(b"not json"), None);
         assert_eq!(summary_stop_code_of(b"not json"), None);
         // G1: the world wait ran out.
@@ -1413,6 +1449,12 @@ fn core(args: &PackRunArgs, inputs: &CoreInputs) -> Res<RunOutcome> {
     let session = session_state();
     if session != SessionState::Active {
         return refuse(codes::SESSION_LOCKED, SESSION_LOCKED_MESSAGE);
+    }
+    // A Remote Desktop (RDP) session: the game would draw for the remote connection,
+    // not this PC's own screen and graphics card. Refused with its own sentence
+    // (under RDP the console screen also reads off; this names the real cause).
+    if remote_now(inputs) {
+        return refuse(codes::REMOTE_DESKTOP, REMOTE_DESKTOP_MESSAGE);
     }
     // A screen that is off shows no frames, so PresentMon would see none: refused
     // before anything is launched (an unreadable state goes on).
@@ -1636,15 +1678,25 @@ fn core(args: &PackRunArgs, inputs: &CoreInputs) -> Res<RunOutcome> {
                     r => r,
                 }
             };
-            compiled.push(c.map_err(|e| RunErr::new(e.code.as_str(), e.detail))?);
+            // OL2: a part that does not compile for the shared launch is a chain refusal
+            // (SESSION_CHAIN, before anything is written), so the launcher falls back to
+            // one launch per part, where each part compiles under its own step. A missing
+            // `--fx` / `--spawn` stays its own code (the command line asked for too little).
+            compiled.push(c.map_err(|e| match e.code {
+                mbench_pack::Code::FxNotEnabled | mbench_pack::Code::SpawnNotEnabled => RunErr::new(e.code.as_str(), e.detail),
+                _ => session_refusal(&format!("{} does not compile for one launch: {}: {}", d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.code.as_str(), e.detail)),
+            })?);
         }
         let ch = mbench_pack::session::chain(compiled, m).map_err(|e| RunErr::new(e.code.as_str(), e.detail))?;
         (ch.compiled, ch.parts)
     };
     let profile = resolve_profile(&args.profile, c.preset.as_deref())?;
     let preset_id = profile.preset_id();
-    director_policy(m, &c.records)?;
-    director_call_set_ok(m, &c.records, c.probe_step)?;
+    // OL2: the Director policy and call set of a chained plan; a refusal there is a chain
+    // refusal too (SESSION_CHAIN, still before any nonce, event, plan write or spawn).
+    let chained = !session_parts.is_empty();
+    director_policy(m, &c.records).map_err(|e| if chained { session_refusal(&format!("the chained plan breaks the plugin's rules: {}: {}", e.code, e.detail)) } else { e })?;
+    director_call_set_ok(m, &c.records, c.probe_step).map_err(|e| if chained { session_refusal(&format!("the chained plan needs a plugin call outside its step: {}: {}", e.code, e.detail)) } else { e })?;
     log.info("preflight", "PACK_COMPILED", runlog::attrs([("pack_id", json!(c.pack_id)), ("scenes", json!(c.scenes.len())), ("records", json!(c.records.len())), ("console", json!(profile.console.as_str())), ("preset", json!(preset_id)), ("presentmon", json!(args.presentmon)), ("fx", json!(args.fx))]));
     // 5b. V1-8 MO-2 (SECMO-12): PresentMon readiness in preflight, before the
     //     arm event, the plan or any spawn; a code only on failure.
@@ -2849,6 +2901,16 @@ fn screen_now(inputs: &CoreInputs) -> mbench_sweep::screen::DisplayPower {
     mbench_sweep::screen::console_display()
 }
 
+/// Whether the run comes from a Remote Desktop session (tests: the fixed seam answer).
+fn remote_now(inputs: &CoreInputs) -> bool {
+    #[cfg(test)]
+    if let Some(r) = inputs.remote {
+        return r;
+    }
+    let _ = inputs;
+    mbench_sweep::screen::remote_session()
+}
+
 /// The Windows session state (tests: the fixed seam state).
 fn session_now(inputs: &CoreInputs) -> SessionState {
     #[cfg(test)]
@@ -3104,9 +3166,77 @@ mod tests {
         assert_eq!(director_policy(m, &fx).unwrap_err().code, codes::FX_SCENE);
     }
 
+    /// OL2: every launcher test's chain (Extended, Night with the explosions part, City
+    /// skyline under its own v01 step) passes the host policy and its step's Director call
+    /// set; the Rust mirror of the C SPAWN_SCENE rule allows four seat scenes and refuses a
+    /// fifth, two seats in one scene, and a 97th route point in one seat scene.
+    #[test]
+    fn ol2_launcher_chains_policy() {
+        let m = manifest::builtin();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+        let chained = |dirs: &[(&str, bool, bool)], probe: &str| {
+            let step = mbench_pack::pack::probe_step_from_cli(probe).unwrap();
+            let parts = dirs
+                .iter()
+                .map(|(d, fx, sp)| {
+                    let f = fsio::load_dir(&root.join(d)).unwrap();
+                    compile_modes(&f, m, vocab::builtin(), &ProbeMode::On { step }, if *fx { FxMode::On } else { FxMode::Off }, if *sp { SpawnMode::On } else { SpawnMode::Off }).unwrap()
+                })
+                .collect();
+            let ch = mbench_pack::session::chain(parts, m).unwrap();
+            director_policy(m, &ch.compiled.records).unwrap();
+            director_call_set_ok(m, &ch.compiled.records, Some(step)).unwrap();
+            ch.compiled.records
+        };
+        let ext = chained(&[("v02", false, false), ("v02-drive", false, true), ("v02-drive-fast", false, true), ("v02-drive-city", false, true), ("v02-explosions", true, true)], "vs-full");
+        chained(&[("v02-night-flight", false, false), ("v02-night-highway-drive", false, true), ("v02-night-city-drive", false, true), ("v02-fx-combat-cam", true, true)], "vs-full");
+        chained(&[("v02-sky-day-core", false, false), ("v02-sky-night-core", false, false)], "v01");
+        let act = |x: &Record| m.exec(x.index as usize).unwrap().action.clone();
+        let seats: Vec<u16> = ext.iter().filter(|x| act(x) == "seat_vehicle").map(|x| x.scene).collect();
+        assert_eq!(seats, [4, 5, 6]);
+        let top = ext.iter().map(|x| x.scene).max().unwrap();
+        assert_eq!(top, 7);
+        // A fourth drive (a copy of scene 4 as scene 7, the fx scene moved to 8): allowed.
+        let grow = |r: &[Record], extra: u16| -> Vec<Record> {
+            let mut out: Vec<Record> = r.iter().filter(|x| x.scene < 7).cloned().collect();
+            for k in 0..extra {
+                out.extend(r.iter().filter(|x| x.scene == 4).map(|x| Record { scene: 7 + k, ..x.clone() }));
+            }
+            out.extend(r.iter().filter(|x| x.scene == 7).map(|x| Record { scene: 7 + extra, ..x.clone() }));
+            out
+        };
+        director_policy(m, &grow(&ext, 1)).unwrap();
+        let e = director_policy(m, &grow(&ext, 2)).unwrap_err();
+        assert_eq!(e.code, codes::SPAWN_SCENE);
+        assert!(e.detail.contains("more than 4 seat records"), "{}", e.detail);
+        // Two seat records in one scene.
+        let mut twice = ext.clone();
+        let st = twice.iter().position(|x| act(x) == "seat_vehicle").unwrap();
+        twice.insert(st + 1, twice[st].clone());
+        assert_eq!(director_policy(m, &twice).unwrap_err().code, codes::SPAWN_SCENE);
+        // Route points count per seat scene: 96 in scene 4 pass (the plan then holds more
+        // than 96), 97 do not.
+        let points = |n: usize| {
+            let mut r = ext.clone();
+            let last = r.iter().rposition(|x| x.scene == 4 && act(x) == "drive_point").unwrap();
+            let have = r.iter().filter(|x| x.scene == 4 && act(x) == "drive_point").count();
+            let copy = r[last].clone();
+            for _ in have..n {
+                r.insert(last + 1, copy.clone());
+            }
+            r
+        };
+        let p96 = points(mbench_pack::pack::DRIVE_POINTS_MAX);
+        assert!(p96.iter().filter(|x| act(x) == "drive_point").count() > mbench_pack::pack::DRIVE_POINTS_MAX);
+        director_policy(m, &p96).unwrap();
+        assert_eq!(director_policy(m, &points(mbench_pack::pack::DRIVE_POINTS_MAX + 1)).unwrap_err().code, codes::SPAWN_SCENE);
+        // The analyzer's seat cap equals the plan's.
+        assert_eq!(director_log::SEATS_MAX as usize, plan::MAX_SEATS);
+    }
+
     /// OL1: in a session `--spawn` reaches the middle drive pack too; without it the drive is
-    /// SPAWN_NOT_ENABLED, and two drives are SESSION_CHAIN; each before any nonce, event,
-    /// plan write or spawn.
+    /// SPAWN_NOT_ENABLED, and (OL2) five drives are SESSION_CHAIN; each before any nonce,
+    /// event, plan write or spawn.
     #[test]
     fn ol1_session_spawn_and_refusals_before_anything() {
         let _g = serial();
@@ -3122,7 +3252,8 @@ mod tests {
         };
         for (names, spawn, want) in [
             (&["v02", "v02-drive", "v02-combat"][..], false, "SPAWN_NOT_ENABLED"),
-            (&["v02", "v02-drive", "v02-drive-fast", "v02-combat"][..], true, "SESSION_CHAIN"),
+            // OL2: five drives exceed the plan's four seated-vehicle scenes.
+            (&["v02", "v02-drive", "v02-drive-fast", "v02-drive-city", "v02-night-highway-drive", "v02-night-city-drive", "v02-combat"][..], true, "SESSION_CHAIN"),
             // `--fx` reaches only the last pack: combat before the drive is refused at compile.
             (&["v02", "v02-combat", "v02-drive"][..], true, "FX_NOT_ENABLED"),
         ] {
@@ -4435,6 +4566,35 @@ mod tests {
             i.screen = Some(p);
             assert_eq!(core(&PackRunArgs { max_launches: 0, ..args(None) }, &i).unwrap_err().code, codes::LAUNCH_BUDGET_REACHED, "{p:?}");
         }
+    }
+
+    /// A Remote Desktop session refuses before anything with REMOTE_DESKTOP and its own
+    /// sentence, also when the console screen reads off (it names the real cause);
+    /// without Remote Desktop the screen check is unchanged.
+    #[test]
+    fn remote_desktop_refuses_before_anything_with_its_own_sentence() {
+        use mbench_sweep::screen::DisplayPower;
+        let _g = serial();
+        for p in [DisplayPower::Off, DisplayPower::On, DisplayPower::Unknown] {
+            let d = director_tree();
+            let mut i = inputs(&d, Some(seam_for(&d)));
+            i.remote = Some(true);
+            i.screen = Some(p);
+            let e = core(&args(None), &i).unwrap_err();
+            assert_eq!((e.code, e.detail.as_str()), (codes::REMOTE_DESKTOP, REMOTE_DESKTOP_MESSAGE), "{p:?}");
+            assert_eq!(counts(&i), (0, 0, 0), "{p:?}: nothing spawned");
+            assert!(d.results().is_empty(), "{p:?}: the stub never ran");
+            assert!(plan_dir_clean(&d), "{p:?}: no plan dir");
+        }
+        let d = director_tree();
+        let mut i = inputs(&d, Some(seam_for(&d)));
+        i.remote = Some(false);
+        i.screen = Some(DisplayPower::Off);
+        assert_eq!(core(&args(None), &i).unwrap_err().code, codes::DISPLAY_OFF, "no Remote Desktop: the screen check as before");
+        let d = director_tree();
+        let mut i = inputs(&d, Some(seam_for(&d)));
+        i.remote = Some(false);
+        assert_eq!(core(&PackRunArgs { max_launches: 0, ..args(None) }, &i).unwrap_err().code, codes::LAUNCH_BUDGET_REACHED);
     }
 
     /// G-2: a capture with no frames leads with DISPLAY_OFF when the screen is off

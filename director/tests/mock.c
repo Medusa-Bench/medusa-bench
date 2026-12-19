@@ -548,6 +548,10 @@ static int h_spawn(uint64_t key, const float pos[3], float heading, uint64_t out
     M.veh_pos[0] = pos[0];
     M.veh_pos[1] = pos[1];
     M.veh_pos[2] = pos[2];
+    /* OL2: a new vehicle is never frozen and stands still (the mock models one
+     * vehicle at a time; an earlier drive's teardown froze its own). */
+    M.veh_frozen_m = 0;
+    M.veh_vel[0] = M.veh_vel[1] = M.veh_vel[2] = 0.0f;
     M.veh_t = M.qpc;
     M.qpc += M.spawn_block_us;
     M.timer_ms = (uint32_t)(M.qpc / 1000u);

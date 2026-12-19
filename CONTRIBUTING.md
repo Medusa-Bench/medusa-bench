@@ -128,7 +128,7 @@ Missing source parameters fall back to `MBENCH_BUNDLE_VICEHOOK`, `MBENCH_BUNDLE_
 | File | Size (bytes) | SHA-256 |
 |---|---:|---|
 | `ViceHook.dll` | 1,039,872 | `8e33f6193ec134f386ffcd88c6d2aa9bb9ae156afe7818697a034bce1580f78c` |
-| `lbench-director.asi` | 178,176 | `bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee` |
+| `lbench-director.asi` | 178,688 | `2495376089470c5d2e780e958b3a70933b61bdbe7082ea1c67a53a47eb38cc69` |
 | `PresentMon-2.6.1-x64.exe` | 980,320 | `809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a` |
 
 The script verifies all three sources before creating or writing anything. It refuses on a hash/size

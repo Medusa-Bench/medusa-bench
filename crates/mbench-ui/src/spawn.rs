@@ -606,6 +606,9 @@ pub struct UpdateCheck {
     pub latest: String,
     pub available: bool,
     pub manual: bool,
+    /// Why an available update cannot be installed here by itself (a refusal
+    /// code such as `UPDATE_NOT_WRITABLE`), empty otherwise.
+    pub manual_reason: String,
     pub zip_url: String,
     pub zip_size: u64,
     pub zip_sha256: String,
@@ -647,6 +650,7 @@ pub fn parse_update_check(text: &str) -> UpdateCheck {
         latest: val("latest: "),
         available: field("available: ").as_deref() == Some("yes"),
         manual: field("manual: ").as_deref() == Some("yes"),
+        manual_reason: val("manual_reason: ").chars().filter(|c| c.is_ascii_uppercase() || *c == '_').take(40).collect(),
         zip_url: val("zip_url: "),
         zip_size: field("zip_size: ").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0),
         zip_sha256: val("zip_sha256: "),
@@ -776,10 +780,121 @@ pub fn update_download(host: &Host) -> UpdateDownload {
     run_update_download_with(helper.as_deref(), &run_helper_output)
 }
 
-/// The folder where `mbench-fetch update download` saves verified update zips by default.
-pub fn updates_dir(host: &Host) -> Option<PathBuf> {
-    let la = host.env.local_appdata.as_deref()?;
-    Some(mbench_detect::config::store_dir(la).join("updates"))
+/// The parsed answer of `mbench-fetch update prepare` (download, check and
+/// stage the signed update inside the release folder).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct UpdatePrepare {
+    pub ok: bool,
+    pub code: String,
+    pub text: String,
+    pub version: String,
+}
+
+pub fn parse_update_prepare(text: &str) -> UpdatePrepare {
+    let w = parse_wizard(text);
+    let version = update_field(text, "version: ").map(clean_update).unwrap_or_default();
+    UpdatePrepare { ok: w.ok && !version.is_empty(), code: w.code, text: w.text, version }
+}
+
+/// Run `update prepare` through an injected runner (tests pass a fake).
+pub fn run_update_prepare_with(helper: Option<&Path>, run: &dyn Fn(&Path, &[&str]) -> Option<String>) -> UpdatePrepare {
+    let Some(helper) = helper else {
+        return UpdatePrepare { ok: false, code: "UPDATE_HELPER_MISSING".into(), text: UPDATE_NO_HELPER.into(), ..UpdatePrepare::default() };
+    };
+    match run(helper, &["update", "prepare"]) {
+        Some(out) => parse_update_prepare(&out),
+        None => UpdatePrepare { ok: false, code: "UPDATE_NOT_STARTED".into(), text: UPDATE_NOT_STARTED.into(), ..UpdatePrepare::default() },
+    }
+}
+
+/// Download, verify and stage the signed update (the helper is the only
+/// program that uses the network; nothing in use is replaced).
+pub fn update_prepare(host: &Host) -> UpdatePrepare {
+    let helper = fetch_helper(host);
+    run_update_prepare_with(helper.as_deref(), &run_helper_output)
+}
+
+/// What the launcher found about updates when it started.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct UpdateStartup {
+    /// A plain sentence when an interrupted update was finished or undone.
+    pub recovered: Option<String>,
+    /// The helper's one-line result of the last switch (`OK <version>` or `REFUSED <CODE>: <text>`).
+    pub last_result: Option<String>,
+    /// The version of a verified update waiting for "Restart to update".
+    pub ready: Option<String>,
+    /// F1: `recovered` must be shown as the launcher's main message: the
+    /// recovery could not finish (it is tried again at the next start), or
+    /// the folder was incomplete (no `app\`) until the recovery ran, so this
+    /// launcher has to be started again to find its files.
+    pub urgent: bool,
+}
+
+/// The release folder this launcher runs from and this account's update
+/// record folder (`None` in a developer checkout or without a user folder).
+fn update_install(host: &Host) -> Option<(mbench_update::stage::Install, PathBuf, PathBuf)> {
+    let exe = std::env::current_exe().ok()?;
+    let inst = mbench_update::stage::Install::of_launcher(&exe).ok()?;
+    let record = mbench_update::state::record_dir(host.env.local_appdata.as_deref()?);
+    Some((inst, record, exe))
+}
+
+/// At start: remove the private helper copy, finish or undo an interrupted
+/// switch, read the helper's last result once, and find a staged update.
+pub fn update_startup(host: &Host) -> UpdateStartup {
+    let (Ok(exe), Some(la)) = (std::env::current_exe(), host.env.local_appdata.as_deref()) else { return UpdateStartup::default() };
+    update_startup_at(&exe, &mbench_update::state::record_dir(la))
+}
+
+/// [`update_startup`] for the launcher at `exe` and the record folder
+/// `record` (test seam). F1: a folder that is not in the release shape but
+/// holds the journal of an interrupted switch (for example no `app\` after a
+/// stop between the two moves of that folder) is recovered too.
+pub(crate) fn update_startup_at(exe: &Path, record: &Path) -> UpdateStartup {
+    use mbench_update::stage::Install;
+    use mbench_update::switch::Recovered;
+    let Some(root) = Install::launcher_root(exe) else { return UpdateStartup::default() };
+    let (inst, incomplete) = match Install::at(root) {
+        Ok(i) => (i, false),
+        Err(_) => match Install::for_recovery(root) {
+            Ok(i) => (i, true),
+            Err(_) => return UpdateStartup::default(),
+        },
+    };
+    let _ = mbench_update::stage::drop_private_helper(record);
+    let (recovered, urgent) = match mbench_update::switch::recover(&inst) {
+        Ok(Recovered::Nothing) => (None, false),
+        Ok(Recovered::RolledBack) => (Some("An interrupted update was undone; the previous version is in place.".to_string()), false),
+        Ok(Recovered::Completed) => (Some("An interrupted update was finished.".to_string()), false),
+        Err(r) => (Some(r.text), true),
+    };
+    let last_result = mbench_update::state::take_result(record);
+    // Only a folder in the release shape is offered a staged update.
+    let Ok(inst) = Install::at(root) else { return UpdateStartup { recovered, last_result, ready: None, urgent: true } };
+    if incomplete {
+        let text = format!("{} Close Medusa Bench and start it again to use it.", recovered.unwrap_or_default()).trim_start().to_string();
+        return UpdateStartup { recovered: Some(text), last_result, ready: None, urgent: true };
+    }
+    let ready = match mbench_update::stage::staged_ready(&inst, &mbench_update::keys::trusted(), env!("CARGO_PKG_VERSION"), record) {
+        Ok(Some(s)) => Some(s.manifest.version),
+        Ok(None) => None,
+        Err(_) => {
+            // Older than this version, broken or not signed: never offered.
+            let _ = mbench_update::stage::discard_staged(&inst);
+            None
+        }
+    };
+    UpdateStartup { recovered, last_result, ready, urgent }
+}
+
+/// "Restart to update": start the switch helper (a private, hash-checked
+/// copy of the staged `mbench-fetch.exe`) that waits for this launcher to
+/// close. `Err` holds the refusal code and plain sentence; nothing changed.
+pub fn start_update_switch(host: &Host) -> Result<(), (String, String)> {
+    let Some((inst, record, exe)) = update_install(host) else {
+        return Err(("UPDATE_NOT_INSTALLED".into(), "This copy of Medusa Bench is not a release folder, so it cannot update itself.".into()));
+    };
+    mbench_update::stage::start_switch(&inst, &record, &mbench_update::keys::trusted(), env!("CARGO_PKG_VERSION"), &exe).map(|_| ()).map_err(|r| (r.code.to_string(), r.text))
 }
 
 /// G8: the answer of one wizard command: ok, the refusal code (empty when ok), the plain sentence and
@@ -884,6 +999,19 @@ pub fn parse_setup_line(line: Option<&str>) -> (bool, String) {
     }
 }
 
+/// 0.1.2: open the folder of a file the user saved, with that file selected
+/// (`explorer.exe /select,"<path>"` from the Windows folder): only an existing
+/// plain file on a local drive, never a UNC path.
+pub fn select_in_folder(file: &Path) -> bool {
+    let Some(s) = file.to_str() else { return false };
+    if s.starts_with(r"\\") || s.contains('"') || !file.is_absolute() || !mbench_detect::fsread::is_plain_file(file) {
+        return false;
+    }
+    let Some(sys) = system_dir() else { return false };
+    let Some(win) = sys.parent() else { return false };
+    Command::new(win.join("explorer.exe")).raw_arg(format!("/select,\"{s}\"")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().is_ok()
+}
+
 /// Open a results folder in Explorer: only a local plain directory on a fixed
 /// drive (SECUI-8), through the system folder's `explorer.exe`; never a file,
 /// never a UNC path.
@@ -984,15 +1112,30 @@ where
     vars.into_iter().filter(|(k, _)| UPLOAD_ENV_KEEP.iter().any(|n| k.to_string_lossy().eq_ignore_ascii_case(n))).collect()
 }
 
-/// The helper's command line for one share file, exactly as it documents:
-/// `upload --file <path>`. Only an absolute local path to a `result.lbshare`
-/// file is passed (no UNC or device path).
-pub fn upload_argv(file: &Path) -> Option<Vec<OsString>> {
-    let s = file.to_str()?;
-    if !file.is_absolute() || s.starts_with(r"\\") || file.file_name()?.to_str()? != format!("result.{}", mbench_score::share::EXT) {
+/// Most share files one upload carries (the helper's limit: one run of up to six parts).
+pub const UPLOAD_MAX_FILES: usize = 6;
+
+/// The helper's command line for the share files of one run, exactly as it
+/// documents: `upload --file <path> [--file <path> ...]` (0.1.2: every part of
+/// a one-launch run, 1 to [`UPLOAD_MAX_FILES`] files). Only absolute local
+/// paths to distinct `result.lbshare` files are passed (no UNC or device path).
+pub fn upload_argv(files: &[PathBuf]) -> Option<Vec<OsString>> {
+    if files.is_empty() || files.len() > UPLOAD_MAX_FILES {
         return None;
     }
-    Some(vec![OsString::from("upload"), OsString::from("--file"), file.as_os_str().to_owned()])
+    let mut argv = vec![OsString::from("upload")];
+    for (i, file) in files.iter().enumerate() {
+        let s = file.to_str()?;
+        if !file.is_absolute() || s.starts_with(r"\\") || file.file_name()?.to_str()? != format!("result.{}", mbench_score::share::EXT) {
+            return None;
+        }
+        if files[..i].iter().any(|f| f.to_string_lossy().eq_ignore_ascii_case(s)) {
+            return None;
+        }
+        argv.push(OsString::from("--file"));
+        argv.push(file.as_os_str().to_owned());
+    }
+    Some(argv)
 }
 
 /// One running upload helper. Dropping it asks the supervisor to stop the
@@ -1028,10 +1171,10 @@ impl Drop for UploadRun {
     }
 }
 
-/// Start the upload of one share file with the helper beside `mbench.exe`.
-pub fn start_upload(host: &Host, file: &Path) -> Result<UploadRun, &'static str> {
+/// Start the upload of one run's share files with the helper beside `mbench.exe`.
+pub fn start_upload(host: &Host, files: &[PathBuf]) -> Result<UploadRun, &'static str> {
     let helper = fetch_helper(host).ok_or(UPLOAD_NO_HELPER)?;
-    let argv = upload_argv(file).ok_or(UPLOAD_BAD_FILE)?;
+    let argv = upload_argv(files).ok_or(UPLOAD_BAD_FILE)?;
     spawn_upload(&helper, &argv, UPLOAD_TIMEOUT).map_err(|_| UPLOAD_NOT_STARTED)
 }
 
@@ -1482,6 +1625,55 @@ pub(crate) mod tests {
         assert!(!alive(out.pid));
     }
 
+    /// F1: a release folder whose switch stopped right after the old `app\`
+    /// was moved aside (no `app\` left) is recovered by the launcher at its
+    /// next start, from a freshly built Install; a held file makes the
+    /// recovery say what to do and the next start finishes it.
+    #[test]
+    fn update_startup_recovers_a_folder_left_without_its_app_folder() {
+        use mbench_update::stage::{fixture, prepare, Install};
+        use mbench_update::switch::{switch, Point};
+        use mbench_testkit as tk;
+        use std::time::Duration;
+        let t = tk::temp();
+        let root = t.path().join("MedusaBench");
+        for (p, d) in [("MedusaBench.exe", &b"MZ old launcher"[..]), ("README.txt", b"old readme\r\n"), ("app/mbench.exe", b"MZ old runner"), ("app/mbench-fetch.exe", b"MZ old helper")] {
+            tk::put(&root, p, d);
+        }
+        let record = tk::mkdir(t.path(), "la").join("mbench").join("update");
+        let key = mbench_update::sig::testkey::TestKey::generate();
+        let rel = fixture::release(&key, 1, "0.1.2", fixture::default_files(b"MZ new helper"));
+        let m = prepare(&Install::at(&root).unwrap(), &rel.manifest, &rel.sig, &rel.zip, std::slice::from_ref(&key.public), "0.1.1", &record).unwrap().manifest;
+        // A rolled-back switch keeps the staged release, so it can stop again.
+        let stage_and_stop = |at: Point| {
+            assert_eq!(switch(&Install::at(&root).unwrap(), &m, &mut |p| *p != at).unwrap_err().code, "UPDATE_INTERRUPTED");
+        };
+        let exe = root.join("MedusaBench.exe");
+        stage_and_stop(Point::Aside("app".into()));
+        assert!(Install::at(&root).is_err() && !root.join("app").exists(), "the folder has no app folder");
+        let s = update_startup_at(&exe, &record);
+        let text = s.recovered.clone().unwrap_or_default();
+        assert!(s.urgent && text.contains("undone") && text.contains("start it again"), "{s:?}");
+        assert!(Install::at(&root).is_ok() && !root.join(".update").join("journal.json").exists());
+        assert_eq!(std::fs::read(root.join("app").join("mbench.exe")).unwrap(), b"MZ old runner");
+        // Held launcher during recovery: plain words, journal kept, next start finishes.
+        stage_and_stop(Point::Placed("MedusaBench.exe".into()));
+        let hold = tk::hold_no_share_for(&exe, Duration::from_secs(6));
+        let s = update_startup_at(&exe, &record);
+        hold.join().unwrap();
+        let text = s.recovered.clone().unwrap_or_default();
+        assert!(s.urgent && text.contains("start Medusa Bench again"), "{s:?}");
+        assert!(root.join(".update").join("journal.json").exists(), "tried again at the next start");
+        let s = update_startup_at(&exe, &record);
+        assert!(!s.urgent && s.recovered.as_deref().is_some_and(|t| t.contains("undone")), "{s:?}");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old launcher");
+        // A test-signed staging is never offered by the compiled-in keys.
+        assert_eq!(s.ready, None);
+        // Not a launcher name, or no release folder and no journal: nothing.
+        assert_eq!(update_startup_at(&root.join("other.exe"), &record), UpdateStartup::default());
+        assert_eq!(update_startup_at(&t.path().join("x").join("MedusaBench.exe"), &record), UpdateStartup::default());
+    }
+
     #[test]
     fn recover_has_a_long_enough_bound_and_a_short_test_seam() {
         assert_eq!(RECOVER_TIMEOUT, Duration::from_secs(180));
@@ -1788,12 +1980,22 @@ pub(crate) mod tests {
 
     #[test]
     fn upload_command_line_is_exactly_the_documented_form() {
-        let f = Path::new(r"C:\Users\x\AppData\Local\mbench\runs\d\r\result.lbshare");
-        let a = upload_argv(f).unwrap();
+        let f = PathBuf::from(r"C:\Users\x\AppData\Local\mbench\runs\d\r\result.lbshare");
+        let a = upload_argv(std::slice::from_ref(&f)).unwrap();
         assert_eq!(a, vec![OsString::from("upload"), OsString::from("--file"), OsString::from(r"C:\Users\x\AppData\Local\mbench\runs\d\r\result.lbshare")]);
         for bad in [r"result.lbshare", r"runs\result.lbshare", r"\\server\share\result.lbshare", r"\\?\C:\r\result.lbshare", r"C:\r\result.json", r"C:\r\other.lbshare", r"C:\r\"] {
-            assert!(upload_argv(Path::new(bad)).is_none(), "{bad}");
+            assert!(upload_argv(&[PathBuf::from(bad)]).is_none(), "{bad}");
+            assert!(upload_argv(&[f.clone(), PathBuf::from(bad)]).is_none(), "a bad second file: {bad}");
         }
+        // 0.1.2: every part of a one-launch run, in order, up to six; never a file twice.
+        let parts: Vec<PathBuf> = (1..=6).map(|i| PathBuf::from(format!(r"C:\r\director-1-p{i}\result.lbshare"))).collect();
+        let a = upload_argv(&parts[..3]).unwrap();
+        assert_eq!(a, vec![OsString::from("upload"), "--file".into(), parts[0].clone().into(), "--file".into(), parts[1].clone().into(), "--file".into(), parts[2].clone().into()]);
+        assert_eq!(upload_argv(&parts).unwrap().len(), 13);
+        let mut seven = parts.clone();
+        seven.push(PathBuf::from(r"C:\r\director-1-p7\result.lbshare"));
+        assert!(upload_argv(&seven).is_none() && upload_argv(&[]).is_none());
+        assert!(upload_argv(&[parts[0].clone(), PathBuf::from(r"c:\R\DIRECTOR-1-P1\result.lbshare")]).is_none(), "the same file twice");
         // The helper documents exactly this form.
         let doc = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/SITE-API.md")).unwrap();
         assert!(doc.contains("`mbench-fetch upload --file <path>"), "the helper's documented command changed");

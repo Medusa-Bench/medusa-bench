@@ -1,0 +1,18 @@
+{
+  "schema": "mbench-signed-update/1",
+  "sequence": 5,
+  "version": "9.9.9",
+  "build_tag": "v9.9.9",
+  "published_at": "2026-12-20T12:00:00Z",
+  "summary": "Fixture release",
+  "notes_url": "https://github.com/Medusa-Bench/medusa-bench/releases/tag/v9.9.9",
+  "zip": {"url": "https://github.com/Medusa-Bench/medusa-bench/releases/download/v9.9.9/MedusaBench-9.9.9-windows.zip", "size": 779, "sha256": "7406a9c3bfe53e2af669f7f67ce6a2f5d313a2e4a09b4073f61436354b53998e"},
+  "root": "MedusaBench",
+  "files": [
+    {"path": "MedusaBench.exe", "size": 19, "sha256": "196b9c2507eb687d96896b0a8693743fe705dd691f4a4f8e07dd192d1c343003"},
+    {"path": "README.txt", "size": 8, "sha256": "fedde6b9be8a6404848f2c8f015b5c3adf44a8e645fd39d34e8da7a25f900a0b"},
+    {"path": "app/mbench-fetch.exe", "size": 17, "sha256": "359b977991e9d5d402af973703a8abf7011ab70d6accffec0e3e97cace10660b"},
+    {"path": "app/mbench.exe", "size": 17, "sha256": "f075fccd18d8d88bb35c566483c0b64c52f34e520d824047eaeae3b570bbdb1b"},
+    {"path": "app/packs/v02/scene.toml", "size": 5000, "sha256": "c59d3c0480cc2d71d8f646e735e92da65450311eec46e81a5db8c7e6e8a92054"}
+  ]
+}

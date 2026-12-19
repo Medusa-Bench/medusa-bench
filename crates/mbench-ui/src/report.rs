@@ -222,6 +222,12 @@ pub struct Report {
     pub expected_scenes: u32,
     /// Scenes with no valid measurement (0-based positions).
     pub missing_scenes: Vec<u32>,
+    /// small item 4: measured scenes outside the score: unscored "does it render" check
+    /// scenes and stress scenes.
+    pub check_scenes: usize,
+    pub stress_scenes: usize,
+    /// small item 6: the codes of the run log's `RUN_END` line (notes from the run), in order.
+    pub run_end_codes: Vec<String>,
     /// Missing scenes that were measured and then left out by a check, with the plain reason.
     pub left_out: Vec<(u32, String)>,
     /// Save completion bucket (`<30`, `30-70`, `70-100`).
@@ -250,6 +256,9 @@ pub struct Report {
     pub optiscaler_fps: bool,
     /// smallfix item 7: why the run has no comparability key (the CLI's own words); `None` with a key.
     pub key_na: Option<String>,
+    /// 0.1.2: the card's one verdict ([`mbench_score::Card::verdict`]): the
+    /// results page, the share file and the upload button all read this.
+    pub verdict: mbench_score::Verdict,
 }
 
 /// The plain dash shown where a run has no source for a number.
@@ -504,6 +513,28 @@ fn median(mut v: Vec<f64>) -> Option<f64> {
 }
 
 /// Plain warnings, deduplicated, in the order found.
+/// 0.1.2: why a part cannot be shared, in plain words (`None` when its verdict
+/// is valid). `part` names the part ("Standard", "Drive"...) when the run has
+/// several; scenes are counted from 1 as on the results page.
+pub fn not_valid_text(v: &mbench_score::Verdict, part: Option<&str>) -> Option<String> {
+    use mbench_score::NotValid;
+    let who = part.map_or_else(|| "This result".to_string(), |p| format!("The {p} part"));
+    let why = match v.why.as_ref() {
+        None if v.valid => return None,
+        None => "it was not a valid run".to_string(),
+        Some(NotValid::NoScore) => "it has no score".to_string(),
+        Some(NotValid::Partial(m)) => match m.as_slice() {
+            [] => "not every scene was measured".to_string(),
+            [s] => format!("scene {} was not measured", s + 1),
+            m => format!("scenes {} were not measured", m.iter().map(|s| (s + 1).to_string()).collect::<Vec<_>>().join(", ")),
+        },
+        Some(NotValid::Crashed) => "the game crashed during the run".to_string(),
+        Some(NotValid::Excluded { scene: Some(s), code }) => format!("scene {} was left out ({})", s + 1, plain_code(code)),
+        Some(NotValid::Excluded { scene: None, code }) => format!("a check failed ({})", plain_code(code)),
+    };
+    Some(format!("{who} cannot be uploaded: {why}. Run the test again to get a result you can upload."))
+}
+
 /// Missing scenes (0-based) that a check left out after they were measured, with the plain reason.
 fn left_out(c: &Card) -> Vec<(u32, String)> {
     let mut out: Vec<(u32, String)> = Vec::new();
@@ -577,7 +608,7 @@ fn warnings(c: &Card, pack_id: &str, have_pm: bool) -> Vec<String> {
     }
     let capped: Vec<String> = c.scenes.iter().filter(|s| s.cap_limited).map(|s| (s.scene + 1).to_string()).collect();
     if !capped.is_empty() {
-        add(format!("Capped: scene {} sits within 5 % of a frame cap, so it may measure the cap, not the GPU (CAP_LIMITED)", capped.join(", ")));
+        add(format!("Capped: scene {} sits at a frame cap (within 5 % of it, with steady frame times), so it may measure the cap, not the GPU (CAP_LIMITED)", capped.join(", ")));
     }
     if c.pack_sha256.len() > 1 {
         add("The launches used different pack contents".into());
@@ -975,6 +1006,42 @@ fn adapter_gpu_from_dir(dir: &Path) -> Option<GpuInfo> {
     gpu_from_adapter_log(&text)
 }
 
+/// small item 6: the codes of the last `RUN_END` line of a run log (`attrs.codes`, comma
+/// separated). Only code-shaped words (A-Z, 0-9, `_`, at most 48 long) are kept.
+pub fn run_end_codes_of(text: &str) -> Vec<String> {
+    let Some(line) = text.lines().rev().find(|l| l.contains("\"code\":\"RUN_END\"")) else { return Vec::new() };
+    let codes = json_member_start(line, "attrs").and_then(|p| json_span_at(line, p)).and_then(|(attrs, _)| json_field_str(attrs, "codes")).unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for c in codes.split(',').map(str::trim) {
+        let ok = !c.is_empty() && c.len() <= 48 && c.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+        if ok && !out.iter().any(|x| x == c) {
+            out.push(c.to_string());
+        }
+    }
+    out
+}
+
+/// The `RUN_END` codes for a run folder: its own run log, else (a session part) its launch folder's.
+fn run_end_codes_for_dir(dir: &Path) -> Vec<String> {
+    let read = |d: &Path| read_capped_text(&d.join("lbench.log.jsonl"), 16 * 1024 * 1024);
+    read(dir).or_else(|| session_launch_dir(dir).and_then(|b| read(&b))).map(|t| run_end_codes_of(&t)).unwrap_or_default()
+}
+
+/// small item 6: one plain sentence for a run note code; `None` for a code the launcher
+/// does not know (shown by its code only).
+pub fn run_end_note(code: &str) -> Option<String> {
+    let own = match code {
+        "DIRECTOR_SPIKE" => Some("The benchmark plugin took one unusually long step during a scene. The result still counts."),
+        "DIRECTOR_BUDGET" => Some("The benchmark plugin used more time than allowed during a measurement, so that measurement is not counted."),
+        _ => None,
+    };
+    if let Some(t) = own {
+        return Some(t.to_string());
+    }
+    let e = crate::errors::lookup(code);
+    (e.known && !e.what.is_empty()).then(|| e.what.to_string())
+}
+
 fn play_log_gpu_from_dir(dir: &Path) -> Option<GpuInfo> {
     let text = read_capped_text(&dir.join("logs").join("play.log"), 64 * 1024 * 1024)?;
     gpu_from_play_log(&text)
@@ -1099,6 +1166,9 @@ fn from_card_with(c: &Card, pm: &[PmWindow], gpu_source: GpuSource) -> Report {
         backend: c.builds.iter().find_map(|b| b.backend.clone()),
         expected_scenes: c.expected_scenes,
         missing_scenes: c.missing_scenes.clone(),
+        check_scenes: c.unscored_scenes.len(),
+        stress_scenes: c.stress_scenes.len(),
+        run_end_codes: Vec::new(),
         left_out: left_out(c),
         save_bucket: c.save_bucket.first().cloned(),
         overlay,
@@ -1114,6 +1184,7 @@ fn from_card_with(c: &Card, pm: &[PmWindow], gpu_source: GpuSource) -> Report {
         pipelines: c.pipelines,
         optiscaler_fps: c.optiscaler_fps,
         key_na: mbench_score::key_na_reason(c),
+        verdict: c.verdict(),
     }
 }
 
@@ -1188,6 +1259,9 @@ impl Report {
             backend: None,
             expected_scenes: 0,
             missing_scenes: vec![],
+            check_scenes: 0,
+            stress_scenes: 0,
+            run_end_codes: Vec::new(),
             left_out: vec![],
             save_bucket: None,
             overlay: None,
@@ -1203,6 +1277,7 @@ impl Report {
             pipelines: None,
             optiscaler_fps: false,
             key_na: None,
+            verdict: mbench_score::Verdict::default(),
         }
     }
 
@@ -1376,6 +1451,7 @@ pub fn load(dir: &Path, tz_min: Option<i32>) -> Report {
     if let Some(l) = crate::warmup::setup_line(dir) {
         r.setup.push(l);
     }
+    r.run_end_codes = run_end_codes_for_dir(dir);
     let rec = std::fs::read_to_string(dir.join(mbench_score::display::FILE)).ok().and_then(|t| mbench_score::display::DisplayRecord::parse(&t));
     if let Some(v) = rec.as_ref().map(focus_text) {
         r.setup.push(("Focus keeper".to_string(), v));
@@ -1466,6 +1542,7 @@ mod tests {
             console: vec![],
             resolution: vec![],
             crashes: vec![],
+            off_score_positions: vec![],
             overlay: vec![],
             quick: false,
             game_crashed: vec![],

@@ -42,8 +42,8 @@ $pins = @(
     },
     @{
         Name = 'lbench-director.asi'
-        Size = [int64]178176
-        Sha = 'bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee'
+        Size = [int64]178688
+        Sha = '2495376089470c5d2e780e958b3a70933b61bdbe7082ea1c67a53a47eb38cc69'
         Arg = '-Director'
         Env = 'MBENCH_BUNDLE_DIRECTOR'
         Value = $Director

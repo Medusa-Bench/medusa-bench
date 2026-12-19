@@ -449,9 +449,9 @@ enum PackCmd {
         /// T5 session mode: chain these packs into ONE game launch (no restart between parts);
         /// each pack still gets its own run folder, hash and score. They must share the probe
         /// step and preset; an fx or vehicle-spawn pack goes last and `--fx` / `--spawn` apply to
-        /// it. OL1: under `--probe vs-full` one drive pack may come before the last pack
-        /// (`--session v02 v02-drive v02-combat --probe vs-full --fx --spawn`); the Director resets
-        /// between them. A pack or a list that cannot chain is refused (SESSION_CHAIN): run those
+        /// it. OL1: under `--probe vs-full` drive packs (OL2: up to 4) may come before the last pack
+        /// (`--session v02 v02-drive v02-drive-fast v02-combat --probe vs-full --fx --spawn`); the
+        /// Director resets after each drive. A pack or a list that cannot chain is refused (SESSION_CHAIN): run those
         /// one launch each. A bare name (`v02-combat`) is looked up in the repo's `packs` folder.
         #[arg(long, num_args = 2.., value_name = "PACK")]
         session: Vec<PathBuf>,

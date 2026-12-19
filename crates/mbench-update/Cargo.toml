@@ -1,0 +1,29 @@
+[package]
+name = "mbench-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Self-update for the release folder: the signed update manifest (ECDSA P-256 /
+# SHA-256, verified with Windows' own bcrypt.dll loaded from System32), the
+# anti-rollback record, the release zip reader, the staging folder and the
+# journaled switch. No network code here: `mbench-fetch` downloads the bytes.
+# All write, rename and delete calls live in `src/write.rs` and the one
+# process start in `src/launch.rs` (SR11 and process gates, named edits).
+# Every dependency is already in Cargo.lock.
+[dependencies]
+mbench-detect = { version = "0.1.0", path = "../mbench-detect" }
+mbench-sweep = { version = "0.1.0", path = "../mbench-sweep" }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
+
+[features]
+# Test-only signing with throwaway keys (`sig::testkey`). Never enabled by a
+# normal dependency (dev-dependencies only).
+testkit = []
+
+[dev-dependencies]
+mbench-testkit = { path = "../mbench-testkit" }

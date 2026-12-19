@@ -18,10 +18,17 @@ pub const MBENCH_HAS_RUNTIME_FLAG: bool = true;
 /// Whether `pack run --fx` exists (the Explosions pack).
 pub const MBENCH_HAS_FX: bool = true;
 /// OL1: this build of `mbench pack run` knows `--probe vs-full` (flights, drive and combat
-/// chained in one launch with a reset between the drive and combat).
+/// chained in one launch with a reset between the drive and combat). OL2: and several drives
+/// in that one launch (a reset after each).
 pub const MBENCH_HAS_ONE_LAUNCH: bool = true;
-/// OL1: the probe step of a one-launch Full benchmark.
+/// OL1: the probe step of a one-launch session whose parts need different steps (the union
+/// of `v01`, `vs-drive` and `vs-combat`). Parts that all share one step run under that step.
 pub const ONE_LAUNCH_PROBE: &str = "vs-full";
+/// OL2: the most drive parts (seated-vehicle scenes) one launch holds; the plan's seat cap
+/// (`mbench_pack::plan::MAX_SEATS`, the plugin's `LB_PLAN_MAX_SEATS`).
+pub const ONE_LAUNCH_MAX_DRIVES: usize = 4;
+/// The most parts `mbench pack run --session` chains (`mbench_pack::session::MAX_PARTS`).
+pub const ONE_LAUNCH_MAX_PARTS: usize = 8;
 /// The environment variable `mbench` reads the PresentMon path from.
 pub const PRESENTMON_ENV: &str = "MBENCH_PRESENTMON";
 
@@ -270,7 +277,8 @@ impl Pack {
         self.dir_parts().iter().fold(repo.to_path_buf(), |p, c| p.join(c))
     }
 
-    /// OL1: a drive part (it owns the plan's one seated-vehicle scene).
+    /// OL1: a drive part (it owns one seated-vehicle scene of the plan; OL2: up to
+    /// [`ONE_LAUNCH_MAX_DRIVES`] per launch).
     pub fn is_drive(self) -> bool {
         matches!(self, Pack::V02Drive | Pack::V02DriveFast | Pack::V02DriveCity | Pack::V02NightHighway | Pack::V02NightCity)
     }
@@ -340,9 +348,10 @@ impl Choice {
         !matches!(self, Choice::Skyline)
     }
 
-    /// The parts one press of Start runs, in order, as one session (one launch
-    /// when [`one_launch`] allows it, else one launch per part). The explosions
-    /// part comes last and only when `explosions` (the opt-in box) is ticked.
+    /// The parts one press of Start runs, in order, as one session: one game launch
+    /// ([`one_launch`] allows every choice; one launch per part only when the runner
+    /// refuses the chain). The explosions part comes last and only when `explosions`
+    /// (the opt-in box) is ticked.
     pub fn parts(self, explosions: bool) -> Vec<Pack> {
         let (mut v, fx) = match self {
             Choice::Standard => (vec![Pack::V02, Pack::V02Drive], Some(Pack::V02Fx)),
@@ -362,45 +371,61 @@ impl Choice {
         match (self, explosions) {
             (Choice::Standard, true) => "Flights, driving and explosions in one game launch. The score you can share and compare.",
             (Choice::Standard, false) => "Flights and driving in one game launch. The score you can share and compare.",
-            (Choice::Extended, true) => "Every flight, three drives and explosions, one game launch per part. The score you can share and compare.",
-            (Choice::Extended, false) => "Every flight and three drives, one game launch per part. The score you can share and compare.",
-            (Choice::Night, true) => "Flights, two drives and explosions, all at night, one game launch per part. Compares with other Night runs.",
-            (Choice::Night, false) => "Flights and two drives, all at night, one game launch per part. Compares with other Night runs.",
-            (Choice::Skyline, _) => "Slow camera moves over the city, by day and by night, one game launch each. Compares with other City skyline runs.",
-            (Choice::ExplosionsOnly, _) => "Explosions, gunfire and burning cars in one scene. Opt-in, and some builds crash in it.",
+            (Choice::Extended, true) => "Every flight, three drives and explosions in one game launch. The score you can share and compare.",
+            (Choice::Extended, false) => "Every flight and three drives in one game launch. The score you can share and compare.",
+            (Choice::Night, true) => "Flights, two drives and explosions, all at night, in one game launch. Compares with other Night runs.",
+            (Choice::Night, false) => "Flights and two drives, all at night, in one game launch. Compares with other Night runs.",
+            (Choice::Skyline, _) => "Slow camera moves over the city, by day and by night, in one game launch. Compares with other City skyline runs.",
+            (Choice::ExplosionsOnly, _) => "Explosions, gunfire and burning cars in one scene and one game launch. Opt-in, and some builds crash in it.",
         }
     }
 
-    /// An honest wall-time estimate (the recorded launches of each part, game start included).
+    /// An honest wall-time estimate of the one game launch: one game start (about 3.5 minutes
+    /// with the world load and the exit) plus each part's scenes (their settle and window times
+    /// from the pack timelines, plus teleport, streaming and teardown); OL2 estimates, to be
+    /// corrected from live runs.
     pub fn duration(self, explosions: bool) -> &'static str {
         match (self, explosions) {
             (Choice::Standard, true) => "About 15 minutes",
             (Choice::Standard, false) => "About 13 minutes",
-            (Choice::Extended, true) => "About 30 minutes",
-            (Choice::Extended, false) => "About 25 minutes",
-            (Choice::Night, true) => "About 22 minutes",
-            (Choice::Night, false) => "About 16 minutes",
-            (Choice::Skyline, _) => "About 20 minutes",
+            (Choice::Extended, true) => "About 20 minutes",
+            (Choice::Extended, false) => "About 18 minutes",
+            (Choice::Night, true) => "About 15 minutes",
+            (Choice::Night, false) => "About 13 minutes",
+            (Choice::Skyline, _) => "About 18 minutes",
             (Choice::ExplosionsOnly, _) => "About 5 minutes",
         }
     }
 }
 
-/// OL1: whether these parts of the Full benchmark can run in ONE game launch
-/// (`--session ... --probe vs-full`): two or more parts, all of the Full
-/// benchmark, flights first if present, at most one drive, the explosions part
-/// last if present. Otherwise the launcher starts one launch per part. Of the
-/// offered choices only Standard qualifies (Extended has three drives; Night and
-/// City skyline run one launch per part, exactly as their packs were recorded).
+/// OL1/OL2: whether these parts can run in ONE game launch (`--session ...`): 2 to
+/// [`ONE_LAUNCH_MAX_PARTS`] launchable parts, none twice, the camera parts first, then at most
+/// [`ONE_LAUNCH_MAX_DRIVES`] drives, then the explosions part last if present (the plugin
+/// allows the fx scene only in the plan's last scene and resets after every drive that is
+/// not last). Every offered choice qualifies: Standard, Extended, Night and City skyline,
+/// with or without the explosions part. A session the runner still refuses (SESSION_CHAIN)
+/// falls back to one launch per part.
 pub fn one_launch(parts: &[Pack]) -> bool {
-    let full = |p: &Pack| matches!(p, Pack::V02 | Pack::V02Drive | Pack::V02DriveFast | Pack::V02Fx);
+    // 0 camera parts, 1 drives, 2 the explosions part: never decreasing along the session.
+    let rank = |p: &Pack| if p.is_fx() { 2 } else if p.is_drive() { 1 } else { 0 };
     MBENCH_HAS_ONE_LAUNCH
-        && parts.len() >= 2
-        && parts.iter().all(full)
-        && parts.iter().filter(|p| p.is_drive()).count() <= 1
-        && parts.iter().skip(1).all(|p| *p != Pack::V02)
-        && parts.iter().rev().skip(1).all(|p| *p != Pack::V02Fx)
+        && (2..=ONE_LAUNCH_MAX_PARTS).contains(&parts.len())
+        && parts.iter().all(|p| p.launchable())
+        && parts.iter().filter(|p| p.is_drive()).count() <= ONE_LAUNCH_MAX_DRIVES
+        && parts.iter().filter(|p| p.is_fx()).count() <= 1
+        && parts.windows(2).all(|w| rank(&w[0]) <= rank(&w[1]))
         && parts.iter().enumerate().all(|(i, p)| !parts[..i].contains(p))
+}
+
+/// OL2: the probe step of a one-launch session: the parts' own step when they all share
+/// one (City skyline: `v01`, so the launch gets no spawn or fx natives at all), else the
+/// union step [`ONE_LAUNCH_PROBE`]. Each part compiles under either to the records and pack
+/// hash of its own step (tested in `mbench-pack`).
+pub fn session_probe(parts: &[Pack]) -> &'static str {
+    match parts.split_first() {
+        Some((f, rest)) if rest.iter().all(|p| p.probe() == f.probe()) => f.probe(),
+        _ => ONE_LAUNCH_PROBE,
+    }
 }
 
 /// OL1: the part of a one-launch session that scene `j` of `m` (1-based, the
@@ -425,8 +450,8 @@ pub fn part_of_scene(parts: &[Pack], j: u32, m: u32) -> Option<(usize, u32, u32)
     None
 }
 
-/// OL1: the argument vector of a one-launch Full benchmark. Exactly:
-/// `pack run --session <dir> <dir> ... --probe vs-full --max-launches 1
+/// OL1/OL2: the argument vector of a one-launch session. Exactly:
+/// `pack run --session <dir> <dir> ... --probe <session_probe> --max-launches 1
 /// --max-wall-minutes <sum> [--presentmon] [--fx] [--spawn]` plus the setup
 /// flags; every value from this table or the repo root. `None` when the parts
 /// cannot share a launch.
@@ -440,7 +465,7 @@ pub fn argv_session(parts: &[Pack], repo: &Path, presentmon: bool, fx_opt_in: bo
     let mut v: Vec<OsString> = vec!["pack".into(), "run".into(), "--session".into()];
     v.extend(parts.iter().map(|p| p.dir(repo).into_os_string()));
     let wall: u32 = parts.iter().map(|p| p.max_wall_minutes()).sum();
-    v.extend(["--probe".into(), ONE_LAUNCH_PROBE.into(), "--max-launches".into(), "1".into(), "--max-wall-minutes".into(), wall.to_string().into()]);
+    v.extend(["--probe".into(), session_probe(parts).into(), "--max-launches".into(), "1".into(), "--max-wall-minutes".into(), wall.to_string().into()]);
     if presentmon && MBENCH_HAS_PRESENTMON {
         v.push("--presentmon".into());
     }
@@ -746,38 +771,69 @@ mod tests {
 
     use super::*;
 
-    /// OL1: Standard (flights, drive and the explosions part, or flights and drive) runs in one
-    /// launch, never shortened; Extended (three drives), Night and City skyline fall back to one
-    /// launch per part.
+    /// OL2: every offered choice, with and without the explosions part, is ONE
+    /// `pack run --session ... --max-launches 1` command (never shortened); the order rules
+    /// (camera parts, then drives, then the explosions part last), the drive cap and the
+    /// part cap still refuse.
     #[test]
-    fn ol1_standard_is_one_launch_and_the_other_choices_chain() {
-        assert!(one_launch(&Choice::Standard.parts(true)));
-        assert!(one_launch(&Choice::Standard.parts(false)));
-        for c in [Choice::Extended, Choice::Night, Choice::Skyline, Choice::ExplosionsOnly] {
+    fn ol2_every_choice_is_one_launch_and_the_order_rules_hold() {
+        use Pack::*;
+        for c in BENCH_CHOICES {
             for fx in [false, true] {
-                assert!(!one_launch(&c.parts(fx)), "{c:?} fx={fx}");
+                assert!(one_launch(&c.parts(fx)), "{c:?} fx={fx}");
             }
         }
-        assert!(!one_launch(&[Pack::V02]) && !one_launch(&[Pack::V01Quick, Pack::V02Drive]));
-        assert!(!one_launch(&[Pack::V02, Pack::V02Fx, Pack::V02Drive]), "explosions last");
-        assert!(!one_launch(&[Pack::V02Drive, Pack::V02]), "flights first");
-        assert!(!one_launch(&[Pack::V02, Pack::V02]));
-        assert!(!one_launch(&[Pack::V02, Pack::V02Drive, Pack::V02Combat]), "never the 0.1.0 explosions pack");
+        assert!(!one_launch(&Choice::ExplosionsOnly.parts(true)), "one pack: a plain launch, no session");
+        assert!(!one_launch(&[V02]) && !one_launch(&[V01Quick, V02Drive]));
+        assert!(!one_launch(&[V02, V02Fx, V02Drive]), "explosions last");
+        assert!(!one_launch(&[V02, V02Fx, V02NightFx]), "one explosions part");
+        assert!(!one_launch(&[V02Drive, V02]), "camera parts before the drives");
+        assert!(!one_launch(&[V02, V02Drive, V02SkyDay]), "camera parts before the drives");
+        assert!(!one_launch(&[V02, V02]));
+        assert!(!one_launch(&[V02, V02Drive, V02Combat]), "never the 0.1.0 explosions pack");
+        // Two, three and four drives share a launch; five do not (the plugin's seat cap).
+        assert!(one_launch(&[V02, V02Drive, V02DriveFast]));
+        assert!(one_launch(&[V02, V02Drive, V02DriveFast, V02DriveCity]));
+        assert!(one_launch(&[V02, V02Drive, V02DriveFast, V02DriveCity, V02NightHighway, V02Fx]));
+        assert!(!one_launch(&[V02, V02Drive, V02DriveFast, V02DriveCity, V02NightHighway, V02NightCity]));
+        assert!(!one_launch(&[V02Drive, V02DriveFast, V02DriveCity, V02NightHighway, V02NightCity]));
         let repo = Path::new(r"C:\r");
-        let v = s(argv_session(&Choice::Standard.parts(true), repo, true, true, Setup::default()).unwrap().unwrap());
-        let head: Vec<String> = [
-            "pack", "run", "--session", r"C:\r\packs\v02", r"C:\r\packs\v02-drive", r"C:\r\packs\v02-explosions", "--probe", "vs-full", "--max-launches", "1", "--max-wall-minutes", "90", "--presentmon", "--fx", "--spawn",
-        ]
-        .map(String::from)
-        .to_vec();
-        assert_eq!(v[..head.len()], head[..]);
-        assert!(!v.contains(&"--quick".to_string()));
-        let nofx = s(argv_session(&Choice::Standard.parts(false), repo, false, false, Setup::default()).unwrap().unwrap());
-        assert!(nofx.contains(&"--spawn".to_string()) && !nofx.contains(&"--fx".to_string()) && nofx.contains(&"vs-full".to_string()));
+        let line = |c: Choice, fx: bool, pm: bool| s(argv_session(&c.parts(fx), repo, pm, fx, Setup::default()).unwrap().unwrap());
+        let head = |dirs: &[&str], probe: &str, wall: &str, tail: &[&str]| -> Vec<String> {
+            let mut v: Vec<String> = ["pack", "run", "--session"].map(String::from).to_vec();
+            v.extend(dirs.iter().map(|d| format!(r"C:\r\packs\{d}")));
+            v.extend(["--probe", probe, "--max-launches", "1", "--max-wall-minutes", wall].map(String::from));
+            v.extend(tail.iter().map(|t| t.to_string()));
+            v
+        };
+        let cases: [(Choice, bool, Vec<String>); 8] = [
+            (Choice::Standard, true, head(&["v02", "v02-drive", "v02-explosions"], "vs-full", "90", &["--presentmon", "--fx", "--spawn"])),
+            (Choice::Standard, false, head(&["v02", "v02-drive"], "vs-full", "60", &["--presentmon", "--spawn"])),
+            (Choice::Extended, true, head(&["v02", "v02-drive", "v02-drive-fast", "v02-drive-city", "v02-explosions"], "vs-full", "150", &["--presentmon", "--fx", "--spawn"])),
+            (Choice::Extended, false, head(&["v02", "v02-drive", "v02-drive-fast", "v02-drive-city"], "vs-full", "120", &["--presentmon", "--spawn"])),
+            (Choice::Night, true, head(&["v02-night-flight", "v02-night-highway-drive", "v02-night-city-drive", "v02-fx-combat-cam"], "vs-full", "120", &["--presentmon", "--fx", "--spawn"])),
+            (Choice::Night, false, head(&["v02-night-flight", "v02-night-highway-drive", "v02-night-city-drive"], "vs-full", "90", &["--presentmon", "--spawn"])),
+            (Choice::Skyline, true, head(&["v02-sky-day-core", "v02-sky-night-core"], "v01", "60", &["--presentmon"])),
+            (Choice::Skyline, false, head(&["v02-sky-day-core", "v02-sky-night-core"], "v01", "60", &["--presentmon"])),
+        ];
+        for (c, fx, want) in cases {
+            let v = line(c, fx, true);
+            assert_eq!(v[..want.len()], want[..], "{c:?} fx={fx}");
+            assert_eq!(v.iter().filter(|a| *a == "--session").count(), 1);
+            assert!(!v.contains(&"--quick".to_string()) && !v.contains(&"--pack".to_string()), "{c:?} fx={fx}");
+        }
+        assert_eq!(session_probe(&Choice::Skyline.parts(false)), "v01");
+        assert_eq!(session_probe(&Choice::Night.parts(false)), ONE_LAUNCH_PROBE);
         assert_eq!(argv_session(&Choice::Standard.parts(true), repo, false, false, Setup::default()), Some(Err(ArgsErr::FxNotOptedIn)));
-        assert_eq!(argv_session(&Choice::Extended.parts(true), repo, false, true, Setup::default()), None);
-        assert_eq!(argv_session(&Choice::Night.parts(true), repo, false, true, Setup::default()), None);
-        assert_eq!(argv_session(&Choice::Skyline.parts(false), repo, false, true, Setup::default()), None);
+        assert_eq!(argv_session(&Choice::Night.parts(true), repo, false, false, Setup::default()), Some(Err(ArgsErr::FxNotOptedIn)));
+        assert_eq!(argv_session(&Choice::ExplosionsOnly.parts(true), repo, false, true, Setup::default()), None);
+        assert_eq!(ONE_LAUNCH_MAX_DRIVES, 4);
+        // Every text says one game launch.
+        for c in CHOICES {
+            for fx in [false, true] {
+                assert!(c.about(fx).contains("one game launch") && !c.about(fx).contains("per part") && !c.about(fx).contains("each."), "{c:?}");
+            }
+        }
     }
 
     /// OL1: the part (and its own scene number) of a scene of the one launch.

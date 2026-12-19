@@ -35,8 +35,8 @@ check them where they can.
   - `[workspace.package] version` in `Cargo.toml`;
   - `DEFAULT_BUILD_TAG` in `crates/mbench/build.rs` and `crates/mbench-ui/build.rs` (only when the
     `X.Y.Z` part changes, not for a new `-rcN`);
-  - `Cargo.lock` (its path-package entries follow the workspace version) and the lock gate
-    `LOCK_MEMBERS` in `crates/mbench/tests/gates.rs`; for a MINOR or MAJOR bump also the
+  - `Cargo.lock` (its path-package entries follow the workspace version; the lock gate in
+    `crates/mbench/tests/gates.rs` compares them at the workspace version); for a MINOR or MAJOR bump also the
     `version = "0.1.0"` of the path dependencies in the crates' `Cargo.toml` files;
   - `CHANGELOG.md`: a `## <version>` entry (written at release time).
 
@@ -44,9 +44,9 @@ check them where they can.
 
 - [ ] Pick the tag `vX.Y.Z` (test build `vX.Y.Z-rcN`; see the rules above). MAJOR: score formula,
       share schema or comparability break. MINOR: new launcher, scene or feature. PATCH: fix.
-- [ ] Workspace version: the lock gate pins `[workspace.package] version` (`0.1.0`) and `Cargo.lock`.
-      The tag base (`v0.1.0-rc1` -> `0.1.0`) must equal that version; bumping it changes path-package
-      entries in `Cargo.lock` and needs a reviewed lock/gate update. Release builds are distinguished by
+- [ ] Workspace version: `[workspace.package] version` in `Cargo.toml` and `Cargo.lock` (for example
+      `0.1.2`). The tag base (`v0.1.2-rc1` -> `0.1.2`) must equal that version; bumping it changes only the
+      path-package entries in `Cargo.lock` (refresh them offline with `cargo update -w --offline`). Release builds are distinguished by
       the compile-time tag: set `$env:MBENCH_BUILD_TAG = 'v0.1.0-rc1'` before building (CI sets it).
 - [ ] Check that pack ids and versions are unchanged unless the pack data changed.
 - [ ] Update `CHANGELOG.md`: add a `## <tag without v>` entry (for example `## 0.1.0-rc1`) with Added /

@@ -6,6 +6,93 @@ that moves a score is a major version.
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
+## 0.1.2
+
+Build tag `v0.1.2`, binary version `0.1.2`. Nothing is uploaded by default. Changes since 0.1.1.
+
+Added
+
+- **One-click self-update.** The launcher checks for a new version at start and every six hours while
+  it stays open (never during a benchmark run; `MBENCH_NO_UPDATE_CHECK=1` turns the checks off). A notice
+  at the bottom left of the window, beside the version, says "Update X.Y.Z available" with an **Update
+  now** button; the launcher downloads and checks the update, closes, swaps in the new version and opens
+  again. The notice also shows downloading, ready to restart, failed (with the next step) and installed.
+  Results, settings and the benchmark copy are never touched; the previous version is kept one step back
+  in `.update\previous` inside the program folder. Without write access to the program folder the notice
+  offers the releases page; nothing asks for administrator rights.
+- An interrupted update is recovered in every state, and the launcher file is never missing during an
+  update.
+- An install on a network share is not updated in place; the notice offers the manual update instead.
+- Signed update information: `update.json` with the detached ECDSA P-256 signature `update.json.sig`,
+  verified with Windows' own cryptography against two compiled-in public keys before it is read; a
+  growing sequence number refuses replays and downgrades; the zip is accepted only from this
+  repository's GitHub Releases and must match its signed size, SHA-256 and the signed list of every file.
+- `tools\release\make-update-manifest.ps1` writes and signs `update.json` for a release zip. It refuses a
+  signing key that is not one of the launcher's trusted keys.
+- `mbench-fetch update prepare` and `update apply` (the switch helper the launcher starts).
+- Save picture on the results page: saves the result as a PNG picture.
+- Run record: `summary.json` gains `ended_by_tool`. It is `true` when the game was still running at the end and the
+  launch script closed it; the `exit_code` of 1 such a run carries comes from that forced close, not from a game
+  failure. The "crashed before the start" headline no longer quotes that exit code.
+- Results: Details has a short "Notes from the run" list with the run's end codes (for example `DIRECTOR_DRIFT`,
+  `DIRECTOR_SPIKE`, `WEATHER_UNVERIFIED`), one plain sentence each; a code the launcher does not know is shown by
+  its code only.
+
+Changed
+
+- Every launcher test now runs in one game launch: Extended (every flight, three drives and, when included,
+  explosions), Night (flights, two drives and, when included, explosions) and City skyline (day and night) join
+  Standard. The game starts once instead of once per part, so Extended takes about 20 minutes (was about 30), Night
+  about 15 (was about 22) and City skyline about 18 (was about 20); these are estimates until live runs confirm them.
+  Each part still gets its own run folder, pack hash, scene numbers and validity, so results compare with earlier runs
+  of the same pack. If a test cannot share one launch, the launcher says so and runs its parts one launch each.
+- The plugin allows up to four drive scenes in one launch, each with the same stop, exit, vehicle removal and reset
+  the single drive already had; a fifth is refused. New plugin build: `lbench-director.asi` SHA-256
+  `2495376089470c5d2e780e958b3a70933b61bdbe7082ea1c67a53a47eb38cc69`.
+- `mbench-fetch update check` reads the signed `update.json`; `latest.json` is read only when the site has
+  no signed manifest, and then the update is offered as a manual download. Launchers 0.1.1 and older keep
+  reading `latest.json` and update once by hand.
+- The update notice moved from the Benchmark page and System card to the bottom left of the window; the
+  System card shows the same state and button. The zip download into the updates folder is gone from the
+  launcher (`mbench-fetch update download` still exists).
+- Saving: Save share file and Save picture open the normal Windows "Save as" dialog, owned by the launcher
+  window. It starts in Downloads the first time and in the last folder you chose afterwards, with a readable
+  name such as `MedusaBench-2026-12-19-1431-Standard.lbshare` (date, time, test; no user name or path parts).
+  Cancel changes nothing; it is not offered while a benchmark runs. After saving, the full path is shown and
+  Open folder opens it with the file selected. The run folders under `%LOCALAPPDATA%\mbench\runs` stay as
+  they are (the upload helper reads the share file there).
+- Upload: when a run cannot be uploaded, the Upload button is disabled and one plain line says which part
+  and why, and to run the test again, before any click. The `UPLOAD_NOT_VALID` and `UPLOAD_PARTIAL` texts
+  name the part and the reason when the launcher knows them.
+- The results page's folder button is now labelled "Open run data folder" (it opens the raw run data).
+- The overlay over the game now shows in screen recordings and remote-desktop tools (it was hidden from all
+  screen capture). It can now also show in the corner of the benchmark's own scene pictures.
+
+Fixed
+
+- Sharing: the share file's `validity` is now the same verdict the results page shows, made by one function
+  (`Card::verdict`). A check that leaves out a window of the unscored "does it render" scene (or a stress scene),
+  for example `DIRECTOR_BUDGET`, no longer marks the share file "not valid"; before, such a run showed as valid
+  but its upload was refused with `UPLOAD_NOT_VALID`. A share file saved by an older build whose validity
+  differs is rebuilt once (same submission id). A check that leaves out a scored scene still makes the part
+  partial or not valid, and the results page now says so too ("Not a valid run: scene N was left out ...").
+- An exclusion the score code cannot read makes the result not valid.
+- Upload: a one-launch run with several parts uploads every part in one go (`--file` per part, up to six),
+  not only the part shown.
+- A run started from a Windows Remote Desktop session is refused with its own plain message instead of
+  "The screen is off".
+- Results: the "Capped" note (`CAP_LIMITED`) no longer fires on scenes that only average near a cap value. Before, a
+  scene's fps within 5 % of any fallback cap (30, 48, 50, 60 ... fps) was enough, so scenes at 29.6, 47 or 52 fps were
+  flagged. Now the fps must sit near the recorded refresh rate, one of its v-sync steps (rate / 2, / 3, / 4) or a
+  common cap, AND the frame times must be cap-like tight (p95 at most 1.10 x the median frame time). Without
+  frame-time data the fps test alone decides, as before.
+- Results: the header of a run with several parts names the test you started (for example "Standard benchmark")
+  instead of its first part ("Flights"). A single-part run keeps its part name.
+- Results: the valid-run line counts scenes exactly, for example "All 3 parts finished: 5 scored scenes and 1 check
+  scene measured." Before, the unscored check scene was left out of the count.
+- Setup: step 3 (Install the tools) shows one state, not "Out of date" and "Installed" side by side: "Installed"
+  when the benchmark tools and PresentMon both are, else the state of the one that needs attention.
+
 ## 0.1.1 (2026-12-18)
 
 Build tag `v0.1.1`, binary version `0.1.1`. Nothing is uploaded by default. Changes since 0.1.0.

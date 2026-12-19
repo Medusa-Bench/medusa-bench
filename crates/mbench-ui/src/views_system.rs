@@ -16,7 +16,6 @@ use crate::shell::{Layout, SystemTab};
 use crate::theme as th;
 use crate::theme::Rc;
 use crate::weblink::{self, Link};
-use std::path::Path;
 
 type ProblemLine = (String, Font, u32);
 
@@ -320,54 +319,22 @@ impl App {
         if self.update_checking {
             return "Checking for updates...".into();
         }
+        let current = env!("CARGO_PKG_VERSION");
         match &self.update_answer {
             Some(a) if !a.ok => update_check_failure_sentence(&a.code).to_string(),
-            Some(a) if a.available && a.manual => format!("Update available: {}. This update needs a fresh download from the release page (this build is {}).", a.latest, a.current),
-            Some(a) if a.available => format!("Update available: {} (this build is {}).", a.latest, a.current),
-            Some(a) => format!("Up to date ({}).", a.current),
+            Some(a) if a.available => format!("Update available: {} (this version is {current}).", update_notice::plain_version(&a.latest)),
+            Some(_) => format!("Up to date ({current})."),
             None if spawn::update_check_disabled() => "Automatic update check is off.".into(),
             None => "Not checked yet.".into(),
         }
     }
 
-    /// g10: a validated link for a manual update (zip link preferred, else the
-    /// release notes page) with the plain button label that copies it.
-    pub(super) fn update_manual_link(&self) -> Option<(&'static str, String)> {
-        let a = self.update_answer.as_ref().filter(|a| a.ok && a.available && a.manual)?;
-        if spawn::update_zip_url_ok(&a.zip_url, &a.latest) {
-            return Some(("Copy download link", a.zip_url.clone()));
-        }
-        if spawn::update_notes_url_ok(&a.notes_url) {
-            return Some(("Copy release page link", a.notes_url.clone()));
-        }
-        None
-    }
-
-    fn update_show_download(&self) -> bool {
-        self.update_answer.as_ref().is_some_and(|a| a.ok && a.available && !a.manual)
-    }
-
-    fn update_show_open(&self) -> bool {
-        self.update_download_answer.as_ref().is_some_and(|a| a.ok && !a.saved.is_empty())
-    }
-
+    /// The bottom-left notice's detail sentence, the start-up note and the lock reason.
     fn update_detail_lines(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if self.update_downloading {
-            out.push("Downloading the update zip...".to_string());
-        }
-        if let Some(a) = &self.update_download_answer {
-            if a.ok && !a.saved.is_empty() {
-                let shown = pages::friendly_path(Path::new(&a.saved), self.host.env.user_profile.as_deref());
-                if a.already {
-                    out.push(format!("Already saved: {shown}"));
-                } else {
-                    out.push(format!("Saved to {shown}"));
-                }
-                out.push(update_install_sentence(self.host.mbench_exe.as_deref().and_then(Path::parent), self.host.env.user_profile.as_deref()));
-            } else if !a.ok {
-                out.push(update_download_failure_sentence(&a.code).to_string());
-            }
+        let n = self.update_notice();
+        if !matches!(n.phase, update_notice::Phase::Hidden | update_notice::Phase::Off) {
+            out.push(format!("{}. {}", n.text.trim_end_matches('.'), n.detail));
         }
         if !self.update_note.is_empty() {
             out.push(self.update_note.clone());
@@ -417,29 +384,17 @@ impl App {
             ui.text_wrap(Rc::new(ix, iy, iw, lh), &line, Font::regular(12), th::DIM);
             iy += lh + 4;
         }
-        let mut bx = ix;
+        let bx = ix;
         let by = iy;
         let check_label = if self.update_checking { "Checking..." } else { "Check for updates" };
         if ui.button(kit::id_of("sys-update-check"), Rc::new(bx, by, 150, 32), check_label, ButtonKind::Default, ButtonSize::Sm, !self.update_checking) {
             self.queue(Act::UpdateCheck);
         }
-        bx += 158;
-        if self.update_show_download() {
-            let dl_label = if self.update_downloading { "Downloading..." } else { "Download update" };
-            if ui.button(kit::id_of("sys-update-download"), Rc::new(bx, by, 150, 32), dl_label, ButtonKind::Default, ButtonSize::Sm, !self.update_downloading && self._mutex.is_some()) {
-                self.queue(Act::UpdateDownload);
-            }
-            bx += 158;
-        }
-        if self.update_show_open() && ui.button(kit::id_of("sys-update-open"), Rc::new(bx, by, 110, 32), "Open folder", ButtonKind::Ghost, ButtonSize::Sm, true) {
-            self.queue(Act::OpenUpdatesFolder);
-        }
-        if self.update_show_open() {
-            bx += 118;
-        }
-        if let Some((label, _)) = self.update_manual_link() {
-            if ui.button(kit::id_of("sys-update-copy-link"), Rc::new(bx, by, 176, 32), label, ButtonKind::Default, ButtonSize::Sm, true) {
-                self.queue(Act::CopyUpdateLink);
+        // The same one action as the bottom-left notice.
+        if let Some((id, label, action)) = self.update_notice().button {
+            let sys_id = format!("sys-{}", id.trim_start_matches("foot-"));
+            if ui.button(kit::id_of(&sys_id), Rc::new(bx + 158, by, 176, 32), label, ButtonKind::Default, ButtonSize::Sm, true) {
+                self.queue(notice_act(action));
             }
         }
         y + h
@@ -982,44 +937,18 @@ pub(super) fn update_check_failure_sentence(code: &str) -> &'static str {
     }
 }
 
-/// How to install a downloaded update zip. Since 0.1.1 the zip's `MedusaBench` folder holds
-/// only `MedusaBench.exe`, `README.txt` and `app\`; extracting it over an older folder would
-/// leave stale files beside it, so the sentence asks for a new folder (or deleting the old
-/// one first). `tool_dir` is the folder of the resolved `mbench.exe` (None when it is not
-/// known); in the one-program layout that is `<program folder>\app`.
-pub(super) fn update_install_sentence(tool_dir: Option<&Path>, home: Option<&Path>) -> String {
-    let program_dir = tool_dir.map(|d| match (d.file_name(), d.parent()) {
-        (Some(n), Some(p)) if n.eq_ignore_ascii_case(mbench_sweep::paths::APP_SUBDIR) && !p.as_os_str().is_empty() => p,
-        _ => d,
-    });
-    let old = match program_dir {
-        Some(d) => format!("your old Medusa Bench folder ({})", pages::friendly_path(d, home)),
-        None => "your old Medusa Bench folder".to_string(),
-    };
-    format!("To install: close Medusa Bench, then extract the zip into a new, empty folder, or delete {old} first. Do not extract it over the old folder. Then start MedusaBench.exe from the extracted MedusaBench folder.")
-}
 
-/// g10: fixed plain sentence for a failed update download.
-pub(super) fn update_download_failure_sentence(code: &str) -> &'static str {
-    match code {
-        "FETCH_HASH_MISMATCH" => "The update could not be downloaded. The file did not match its checksum, so it was not saved.",
-        "FETCH_SIZE_MISMATCH" => "The update could not be downloaded. The file was not the expected size, so it was not saved.",
-        "FETCH_OUT_INVALID" => "The update could not be saved. The updates folder is not usable.",
-        "FETCH_WRITE_FAILED" => "The update could not be saved to the updates folder.",
-        "FETCH_ALREADY_DIFFERENT" => "The update was not saved. A different file with the same name is already in the updates folder.",
-        "FETCH_TOO_LARGE" => "The update could not be downloaded. The file was larger than allowed.",
-        "FETCH_HTTP_FAILED" => "The update could not be downloaded. The download server could not be reached. Check your internet connection and try again.",
-        "FETCH_NOT_STARTED" | "UPDATE_NOT_STARTED" => "The update could not be downloaded. The update helper could not be started.",
-        "FETCH_HELPER_MISSING" | "UPDATE_HELPER_MISSING" => "The update could not be downloaded. The online helper (mbench-fetch.exe) is not next to the benchmark tool.",
-        "UPDATE_MANUAL" => "This update needs a fresh download from the release page. Check for updates again to get the link.",
-        "UPDATE_NOT_AVAILABLE" => "No newer published update is available for this build.",
-        "UPDATE_MANIFEST_INVALID" => "The update information from the server is not valid, so nothing was downloaded.",
-        "UPDATE_CURRENT_INVALID" => "This build's version tag is not valid.",
-        _ => "The update could not be downloaded. Nothing was changed.",
-    }
-}
 
 /// Height of a wrapped banner without drawing it (matches `banner_box`).
 fn banner_box_h(ui: &Ui, sw: i32, text: &str) -> i32 {
     (wrap_h(ui.cv, text, Font::medium(13), (sw - 30).max(40)) + 16).max(40)
+}
+
+/// The launcher action of a notice button.
+pub(super) fn notice_act(a: update_notice::Action) -> Act {
+    match a {
+        update_notice::Action::UpdateNow => Act::UpdateNow,
+        update_notice::Action::Restart => Act::UpdateRestart,
+        update_notice::Action::OpenReleases => Act::OpenLink(Link::Releases),
+    }
 }

@@ -128,8 +128,8 @@ pub enum ProbeStep {
     /// pack compiled under it keeps its own step's rules (a vehicle block
     /// needs mode drive or probe as under `VsDrive`; an fx scene is a combat
     /// scene as under `VsCombat`), and the Director keeps every per-action
-    /// guard; the chained plan may hold one seated-vehicle scene before the
-    /// last (combat) scene, with the reset between them.
+    /// guard; the chained plan may hold seated-vehicle scenes (OL2: up to
+    /// `plan::MAX_SEATS`) before the last (combat) scene, with a reset after each.
     VsFull,
     Corpus,
 }

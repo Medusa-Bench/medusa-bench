@@ -188,10 +188,12 @@ fn no_forbidden_windows_features() {
         assert!(!toml.contains(p.as_str()), "{p} in Cargo.toml");
     }
     // Dependencies: the path crates and `windows` only; nothing from the network.
+    // Self-update named edit: `mbench-update` (signature check with System32
+    // bcrypt.dll loaded at run time, staging, journaled switch; no network code).
     let deps: Vec<&str> = toml.lines().map(str::trim).filter(|l| l.contains(" = ") && !l.starts_with('#') && !l.starts_with("name") && !l.starts_with("version") && !l.starts_with("edition") && !l.starts_with("license") && !l.starts_with("publish") && !l.starts_with("path") && !l.starts_with("features")).collect();
     for d in deps {
         let name = d.split(" = ").next().unwrap();
-        assert!(["mbench-detect", "mbench-runtime", "mbench-score", "mbench-sweep", "mbench-vicehook", "mbench-testkit", "windows"].contains(&name), "unexpected dependency {name}");
+        assert!(["mbench-detect", "mbench-runtime", "mbench-score", "mbench-sweep", "mbench-update", "mbench-vicehook", "mbench-testkit", "windows"].contains(&name), "unexpected dependency {name}");
     }
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let o = Command::new(cargo).current_dir(crate_dir()).args(["tree", "-e", "features,normal", "--locked", "--offline", "-p", "mbench-ui", "--prefix", "none"]).output().unwrap();

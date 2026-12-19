@@ -130,7 +130,7 @@ const USER_AGENT: &str = "mbench-fetch/0.1";
 const SIZE_SLACK: u64 = 4 * 1024;
 const READ_CHUNK: usize = 16 * 1024;
 /// This build's compile-time tag (set by `crates/mbench/build.rs` from
-/// `MBENCH_BUILD_TAG`, default `v0.1.1-rc1`).
+/// `MBENCH_BUILD_TAG`, default `v0.1.2-rc1`).
 const BUILD_TAG: &str = env!("MBENCH_BUILD_TAG");
 const BUILD_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UPDATE_SCHEMA: &str = "mbench-update/1";
@@ -152,6 +152,9 @@ mbench-fetch: download a pinned third-party helper or an update for Medusa Bench
 Usage:
   mbench-fetch presentmon [--out <file>]
   mbench-fetch update check [--json]
+  mbench-fetch update prepare
+  mbench-fetch update apply --install <dir> --record <dir> --manifest-sha256 <hex>
+                            --launcher-sha256 <hex> --wait-pid <pid> [--start]
   mbench-fetch update download [--out <dir/file>]
   mbench-fetch upload --file <result.lbshare> [--file <result.lbshare> ...]
 
@@ -159,10 +162,17 @@ Assets (closed list; only the pinned SHA-256 and size are accepted):
   presentmon   PresentMon 2.6.1 (PresentMon-2.6.1-x64.exe)
 
 Update commands:
-  update check     Ask medusabench.com/downloads/latest.json whether a newer build is published.
+  update check     Read the signed update information (medusabench.com/downloads/update.json and
+                   its signature, checked against the built-in release keys before it is read).
                    --json prints one JSON detail line before the final OK:/REFUSED line.
-  update download  Download the published update zip into the updates folder (or --out) after
-                   checking its exact size and SHA-256. It is never run or extracted.
+  update prepare   Download the signed update's zip from the GitHub release, check its size,
+                   SHA-256 and every file, and extract it into the .update folder of this release
+                   folder. Nothing in use is replaced.
+  update apply     Used by the launcher after it closed: waits until Medusa Bench has exited,
+                   then swaps in the checked update (the old version is kept one step back).
+  update download  Legacy: read medusabench.com/downloads/latest.json and download the published zip
+                   into the updates folder (or --out) after checking its exact size and SHA-256.
+                   It is never run or extracted.
 
 Upload command:
   upload           Share 1 to 6 result files (.lbshare in your runs folder) on medusabench.com.
@@ -261,7 +271,20 @@ enum Parsed {
     Fetch { asset: &'static Asset, out: Option<String> },
     UpdateCheck { json: bool },
     UpdateDownload { out: Option<String> },
+    UpdatePrepare,
+    UpdateApply(ApplyArgs),
     Upload { files: Vec<String> },
+}
+
+/// `update apply` arguments (the launcher passes them; see [`run_apply`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ApplyArgs {
+    install: PathBuf,
+    record: PathBuf,
+    manifest_sha256: [u8; 32],
+    launcher_sha256: [u8; 32],
+    wait_pid: u32,
+    start: bool,
 }
 
 fn usage<T>(text: &str) -> Result<T, Refusal> {
@@ -318,8 +341,64 @@ fn parse_update_cli(args: &[String]) -> Result<Parsed, Refusal> {
             }
             Ok(Parsed::UpdateDownload { out })
         }
-        _ => usage("Give 'update check' or 'update download'. Run with --help for usage."),
+        "prepare" => {
+            if !rest.is_empty() {
+                return usage("update prepare takes no options (no URL, proxy or environment override).");
+            }
+            Ok(Parsed::UpdatePrepare)
+        }
+        "apply" => parse_apply_cli(rest).map(Parsed::UpdateApply),
+        _ => usage("Give 'update check', 'update prepare', 'update apply' or 'update download'. Run with --help for usage."),
     }
+}
+
+/// `update apply --install <dir> --record <dir> --manifest-sha256 <hex>
+/// --launcher-sha256 <hex> --wait-pid <n> [--start]`: every option once,
+/// absolute plain paths, exact lower-case hex.
+fn parse_apply_cli(rest: &[String]) -> Result<ApplyArgs, Refusal> {
+    let mut vals: std::collections::BTreeMap<&str, String> = std::collections::BTreeMap::new();
+    let mut start = false;
+    let mut i = 0;
+    while i < rest.len() {
+        let a = rest[i].as_str();
+        if a == "--start" {
+            if start {
+                return usage("--start was given twice.");
+            }
+            start = true;
+            i += 1;
+            continue;
+        }
+        let key = match a {
+            "--install" | "--record" | "--manifest-sha256" | "--launcher-sha256" | "--wait-pid" => a,
+            _ => return usage("Unknown option for update apply."),
+        };
+        let Some(v) = rest.get(i + 1).filter(|v| !v.is_empty()) else { return usage("An update apply option needs a value.") };
+        if vals.insert(key, v.clone()).is_some() {
+            return usage("An update apply option was given twice.");
+        }
+        i += 2;
+    }
+    let need = |k: &str| vals.get(k).cloned().ok_or(Refusal { code: "FETCH_USAGE", text: format!("update apply needs {k}.") });
+    let abs = |s: String| -> Result<PathBuf, Refusal> {
+        let p = PathBuf::from(&s);
+        let plain = p.is_absolute() && !s.starts_with(r"\\") && p.components().all(|c| !matches!(c, Component::ParentDir | Component::CurDir));
+        if plain {
+            Ok(p)
+        } else {
+            usage("update apply paths must be absolute local paths without dots.")
+        }
+    };
+    let hex = |s: String| -> Result<[u8; 32], Refusal> { mbench_update::parse_hex32(&s).ok_or(Refusal { code: "FETCH_USAGE", text: "update apply hashes must be 64 lower-case hex digits.".into() }) };
+    let install = abs(need("--install")?)?;
+    let record = abs(need("--record")?)?;
+    let manifest_sha256 = hex(need("--manifest-sha256")?)?;
+    let launcher_sha256 = hex(need("--launcher-sha256")?)?;
+    let wait_pid = match need("--wait-pid")?.parse::<u32>() {
+        Ok(n) if n > 0 => n,
+        _ => return usage("--wait-pid needs a process id."),
+    };
+    Ok(ApplyArgs { install, record, manifest_sha256, launcher_sha256, wait_pid, start })
 }
 
 fn parse_cli(args: &[String]) -> Result<Parsed, Refusal> {
@@ -1127,6 +1206,9 @@ where
     Ok(CheckResult { current: current_tag.to_string(), latest: manifest.build_tag.clone(), available, manual, manifest })
 }
 
+/// The legacy `latest.json` check output (kept for its contract tests; the
+/// live `update check` prints [`format_signed_check`]).
+#[cfg(test)]
 fn format_check_lines(r: &CheckResult, json: bool) -> Vec<String> {
     let zip_url = r.manifest.zip.as_ref().map(|z| z.url.as_str()).unwrap_or("-");
     let zip_size = r.manifest.zip.as_ref().map(|z| z.size).unwrap_or(0);
@@ -1275,6 +1357,236 @@ fn fetch_update_zip_live(url: &str, size: u64, build_tag: &str) -> Result<Vec<u8
     }
     let (host, path) = parse_https_url(url)?;
     http_get(host, path, BodyLimit::Pinned(size), Some(ZIP_REDIRECT_HOSTS))
+}
+
+// ------------------------------------------------------------------------
+// Signed self-update (`mbench-signed-update/1`): check, prepare, apply
+// ------------------------------------------------------------------------
+//
+// `update check` reads https://medusabench.com/downloads/update.json and its
+// detached signature update.json.sig; the signature is verified over the exact
+// bytes against the compiled-in keys before the JSON is parsed (crate
+// `mbench-update`). Only when the site has no signed manifest yet (HTTP 404)
+// does it fall back to the legacy latest.json, and then only as a manual
+// update (open the releases page). `update prepare` downloads the zip named by
+// the signed manifest (GitHub release asset only), checks its signed size and
+// SHA-256 and every entry, and extracts it into `<install>\.update\staged`.
+// `update apply` is the switch helper the launcher starts from a private copy
+// after it closed; it never touches the network.
+
+use mbench_update::keys::PublicKey;
+use mbench_update::stage::Install;
+
+/// True when an HTTP refusal is a plain 404 (the site has no signed manifest yet).
+fn is_not_found(r: &Refusal) -> bool {
+    r.code == "FETCH_HTTP_FAILED" && r.text.contains("HTTP 404,")
+}
+
+fn fetch_signed_live() -> Result<(Vec<u8>, Vec<u8>), Refusal> {
+    let host = mbench_update::MANIFEST_HOST;
+    if host != MANIFEST_HOST {
+        return refuse("UPDATE_MANIFEST_INVALID", "The built-in update address is not valid.");
+    }
+    let m = http_get(host, mbench_update::MANIFEST_PATH, BodyLimit::Cap(mbench_update::MANIFEST_MAX), Some(&[MANIFEST_HOST]))?;
+    let s = http_get(host, mbench_update::SIGNATURE_PATH, BodyLimit::Cap(mbench_update::SIGNATURE_MAX), Some(&[MANIFEST_HOST]))?;
+    Ok((m, s))
+}
+
+fn lib_refusal(r: mbench_update::Refusal) -> Refusal {
+    Refusal { code: r.code, text: r.text }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SignedCheck {
+    current: String,
+    latest: String,
+    available: bool,
+    /// Set when an update is available but cannot be installed here by
+    /// itself (the reason code): the launcher offers the releases page.
+    manual: Option<&'static str>,
+    sequence: u64,
+    summary: Option<String>,
+    notes_url: Option<String>,
+}
+
+/// The record folder (`<store>\update`) of this account.
+fn record_dir_of(env: &HostEnv) -> Result<PathBuf, Refusal> {
+    match env.local_appdata.as_deref() {
+        Some(la) => Ok(mbench_update::state::record_dir(la)),
+        None => refuse("UPDATE_STATE_INVALID", "Windows did not say where your user data folder is, so updates cannot be checked."),
+    }
+}
+
+/// `update check`: the signed manifest first (legacy `latest.json` only after a 404).
+fn run_signed_check_with<F, L>(running: &str, fetch: F, keys: &[PublicKey], record: &Path, install: Result<Install, mbench_update::Refusal>, legacy: L) -> Result<SignedCheck, Refusal>
+where
+    F: FnOnce() -> Result<(Vec<u8>, Vec<u8>), Refusal>,
+    L: FnOnce() -> Result<CheckResult, Refusal>,
+{
+    let (mb, sb) = match fetch() {
+        Ok(v) => v,
+        Err(r) if is_not_found(&r) => {
+            let c = legacy()?;
+            return Ok(SignedCheck {
+                current: running.to_string(),
+                latest: c.manifest.version.clone(),
+                available: c.available,
+                manual: c.available.then_some("UPDATE_UNSIGNED"),
+                sequence: 0,
+                summary: c.manifest.summary.clone(),
+                notes_url: c.manifest.notes_url.clone(),
+            });
+        }
+        Err(r) => return Err(r),
+    };
+    let (m, _key) = mbench_update::manifest::verify_and_parse(&mb, &sb, keys).map_err(lib_refusal)?;
+    let mut st = mbench_update::state::load(record).map_err(lib_refusal)?;
+    mbench_update::state::check_seen(&st, &m).map_err(lib_refusal)?;
+    if m.sequence > st.seen {
+        mbench_update::state::note_seen(&mut st, &m);
+        // Best effort: a record that cannot be saved does not hide an update.
+        let _ = mbench_update::state::save(record, &st);
+    }
+    let installed_here = install.as_ref().ok().and_then(|i| st.installed.get(&mbench_update::state::install_key(&i.root)).copied());
+    let available = mbench_update::version::is_newer(&m.version, running) && installed_here.is_none_or(|n| m.sequence > n);
+    let manual = if available {
+        match &install {
+            Err(e) => Some(e.code),
+            Ok(i) => mbench_update::stage::check_writable(i).err().map(|e| e.code),
+        }
+    } else {
+        None
+    };
+    Ok(SignedCheck { current: running.to_string(), latest: m.version.clone(), available, manual, sequence: m.sequence, summary: m.summary.clone(), notes_url: m.notes_url.clone() })
+}
+
+fn format_signed_check(r: &SignedCheck, json: bool) -> Vec<String> {
+    let notes = r.summary.as_deref().unwrap_or("-");
+    let notes_url = r.notes_url.as_deref().unwrap_or("-");
+    let mut lines = Vec::new();
+    if json {
+        let obj = serde_json::json!({
+            "schema": "mbench-update-check/2",
+            "current": r.current,
+            "latest": r.latest,
+            "available": r.available,
+            "manual": r.manual.is_some(),
+            "manual_reason": r.manual.unwrap_or("-"),
+            "sequence": r.sequence,
+            "notes": notes,
+            "notes_url": notes_url,
+        });
+        lines.push(serde_json::to_string(&obj).unwrap_or_else(|_| "{}".to_string()));
+    } else {
+        lines.push(format!("current: {}", r.current));
+        lines.push(format!("latest: {}", r.latest));
+        lines.push(format!("available: {}", if r.available { "yes" } else { "no" }));
+        lines.push(format!("manual: {}", if r.manual.is_some() { "yes" } else { "no" }));
+        lines.push(format!("manual_reason: {}", r.manual.unwrap_or("-")));
+        lines.push(format!("sequence: {}", r.sequence));
+        lines.push(format!("notes: {notes}"));
+        lines.push(format!("notes_url: {notes_url}"));
+    }
+    lines.push(if r.available { format!("OK: Update {} is available.", r.latest) } else { "OK: You are up to date.".to_string() });
+    lines
+}
+
+/// `update prepare`: download, verify and stage the signed update for `inst`.
+fn run_prepare_with<F, Z>(running: &str, inst: &Install, fetch: F, fetch_zip: Z, keys: &[PublicKey], record: &Path) -> Result<mbench_update::stage::Staged, Refusal>
+where
+    F: FnOnce() -> Result<(Vec<u8>, Vec<u8>), Refusal>,
+    Z: FnOnce(&str, u64, &str) -> Result<Vec<u8>, Refusal>,
+{
+    let (mb, sb) = fetch().map_err(|r| if is_not_found(&r) { Refusal { code: "UPDATE_NOT_AVAILABLE", text: "This update can only be installed by hand. Download it from the releases page.".into() } } else { r })?;
+    let (m, _) = mbench_update::manifest::verify_and_parse(&mb, &sb, keys).map_err(lib_refusal)?;
+    let st = mbench_update::state::load(record).map_err(lib_refusal)?;
+    mbench_update::state::check_install(&st, &m, &inst.root, running).map_err(lib_refusal)?;
+    mbench_update::stage::check_writable(inst).map_err(lib_refusal)?;
+    let zip = fetch_zip(&m.zip.url, m.zip.size, &m.build_tag)?;
+    mbench_update::stage::prepare(inst, &mb, &sb, &zip, keys, running, record).map_err(lib_refusal)
+}
+
+fn format_prepare_lines(s: &mbench_update::stage::Staged) -> Vec<String> {
+    vec![
+        format!("version: {}", s.manifest.version),
+        format!("staged: {}", s.dir.display()),
+        format!("manifest_sha256: {}", mbench_update::hex(&s.manifest_sha256)),
+        format!("OK: Update {} is downloaded and checked. Restart Medusa Bench to install it.", s.manifest.version),
+    ]
+}
+
+/// How long the helper waits for the launcher to close, and then for every
+/// program of the install (and any game) to end.
+const APPLY_WAIT_LAUNCHER: std::time::Duration = std::time::Duration::from_secs(60);
+const APPLY_WAIT_CLEAR: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// `update apply`: the switch helper. The launcher verified the staged
+/// manifest's signature with the compiled-in keys and passes the SHA-256 of
+/// those exact bytes; the helper re-reads them, checks that hash, re-checks
+/// the sequence, waits until nothing of the install and no game runs,
+/// re-hashes every staged file against the list, then does the journaled
+/// switch. On error the manifest (when it was read) comes back too, so the
+/// caller can restart whichever launcher is now in place.
+fn run_apply(a: &ApplyArgs) -> Result<mbench_update::manifest::Manifest, (Refusal, Option<Box<mbench_update::manifest::Manifest>>)> {
+    use mbench_update::{procs, stage, state, switch};
+    // F1: a folder whose interrupted switch left no app\ is accepted for the
+    // recovery only; the release shape is checked again right after it.
+    let inst = Install::at_or_for_recovery(&a.install).map_err(|r| (lib_refusal(r), None))?;
+    if !procs::wait_for_pid(a.wait_pid, APPLY_WAIT_LAUNCHER) {
+        return Err((Refusal { code: "UPDATE_BUSY", text: "Medusa Bench did not close, so the update was not installed. Close it and try again.".into() }, None));
+    }
+    let lock = inst.lock().map_err(|r| (lib_refusal(r), None))?;
+    switch::recover_locked(&inst).map_err(|r| (lib_refusal(r), None))?;
+    let inst = Install::at(&a.install).map_err(|r| (lib_refusal(r), None))?;
+    let not_staged = || Refusal { code: "UPDATE_NOT_STAGED", text: "The downloaded update is incomplete. Press Update now to download it again.".into() };
+    let bytes = fsread::read_capped(&inst.staged_manifest(), mbench_update::MANIFEST_MAX).map_err(|_| (not_staged(), None))?;
+    if mbench_update::sha256(&bytes) != a.manifest_sha256 {
+        return Err((Refusal { code: "UPDATE_FILE_MISMATCH", text: "The downloaded update changed after it was checked, so it was not installed.".into() }, None));
+    }
+    let m = mbench_update::manifest::parse(&bytes).map_err(|r| (lib_refusal(r), None))?;
+    let with_m = |r: mbench_update::Refusal| (lib_refusal(r), Some(Box::new(m.clone())));
+    let mut st = state::load(&a.record).map_err(with_m)?;
+    state::check_sequence(&st, &m, &inst.root).map_err(with_m)?;
+    procs::wait_until_clear(&inst.root, APPLY_WAIT_CLEAR).map_err(with_m)?;
+    stage::check_writable(&inst).map_err(with_m)?;
+    stage::verify_tree(&inst.staged_dir(), &m, true).map_err(with_m)?;
+    match switch::switch(&inst, &m, &mut |_| true) {
+        Ok(()) => {}
+        // The new version is in place; only the tidy-up is left for the next start.
+        Err(e) if e.code == "UPDATE_CLEANUP_FAILED" => {}
+        Err(e) => return Err(with_m(e)),
+    }
+    state::note_installed(&mut st, &m, &inst.root);
+    let _ = state::save(&a.record, &st);
+    drop(lock);
+    Ok(m)
+}
+
+/// Run the helper, record its one-line result for the launcher, and with
+/// `--start` start the launcher that is now in place (the new one after a
+/// switch, else the old one) after checking its SHA-256.
+fn apply_and_report(a: &ApplyArgs) -> (bool, String) {
+    let res = run_apply(a);
+    let (ok, line, wants) = match &res {
+        Ok(m) => (true, format!("OK {}", m.version), m.file(mbench_update::LAUNCHER_NAME).map(|f| vec![f.sha256]).unwrap_or_default()),
+        Err((r, m)) => {
+            let mut w = vec![a.launcher_sha256];
+            if let Some(f) = m.as_ref().and_then(|m| m.file(mbench_update::LAUNCHER_NAME)) {
+                w.push(f.sha256);
+            }
+            (false, format!("REFUSED {}: {}", r.code, r.text), w)
+        }
+    };
+    mbench_update::state::put_result(&a.record, &line);
+    if a.start {
+        let launcher = a.install.join(mbench_update::LAUNCHER_NAME);
+        for want in wants {
+            if mbench_update::launch::start_verified(&launcher, &[], &a.install, &want, true).is_ok() {
+                break;
+            }
+        }
+    }
+    (ok, line)
 }
 
 // ------------------------------------------------------------------------
@@ -2190,18 +2502,55 @@ fn main() -> ExitCode {
             println!("{HELP}");
             ExitCode::SUCCESS
         }
-        Parsed::UpdateCheck { json } => match run_check_with(BUILD_TAG, BUILD_VERSION, fetch_manifest_live) {
-            Ok(r) => {
-                for line in format_check_lines(&r, json) {
-                    println!("{line}");
+        Parsed::UpdateCheck { json } => {
+            let env = sys::host_env();
+            let res = record_dir_of(&env).and_then(|record| {
+                let install = std::env::current_exe().map_err(|_| mbench_update::Refusal::new("UPDATE_NOT_INSTALLED", "")).and_then(|exe| Install::of_helper(&exe));
+                run_signed_check_with(BUILD_VERSION, fetch_signed_live, &mbench_update::keys::trusted(), &record, install, || run_check_with(BUILD_TAG, BUILD_VERSION, fetch_manifest_live))
+            });
+            match res {
+                Ok(r) => {
+                    for line in format_signed_check(&r, json) {
+                        println!("{line}");
+                    }
+                    ExitCode::SUCCESS
                 }
-                ExitCode::SUCCESS
+                Err(r) => {
+                    println!("REFUSED {}: {}", r.code, r.text);
+                    ExitCode::from(3)
+                }
             }
-            Err(r) => {
-                println!("REFUSED {}: {}", r.code, r.text);
+        }
+        Parsed::UpdatePrepare => {
+            let env = sys::host_env();
+            let res = record_dir_of(&env).and_then(|record| {
+                let exe = std::env::current_exe().map_err(|_| Refusal { code: "UPDATE_NOT_INSTALLED", text: "This program could not find its own folder.".into() })?;
+                let inst = Install::of_helper(&exe).map_err(lib_refusal)?;
+                run_prepare_with(BUILD_VERSION, &inst, fetch_signed_live, fetch_update_zip_live, &mbench_update::keys::trusted(), &record)
+            });
+            match res {
+                Ok(s) => {
+                    for line in format_prepare_lines(&s) {
+                        println!("{line}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(r) => {
+                    println!("REFUSED {}: {}", r.code, r.text);
+                    ExitCode::from(3)
+                }
+            }
+        }
+        Parsed::UpdateApply(a) => {
+            let (ok, line) = apply_and_report(&a);
+            if ok {
+                println!("OK: {line}");
+                ExitCode::SUCCESS
+            } else {
+                println!("{line}");
                 ExitCode::from(3)
             }
-        },
+        }
         Parsed::UpdateDownload { out } => {
             let env = sys::host_env();
             let mut drive_ok = sys::drive_is_fixed;
@@ -3682,5 +4031,87 @@ mod tests {
         assert_eq!(std::fs::read_to_string(c.work.join("helper.exit")).unwrap(), "0");
         assert_eq!(c.exit, 0);
         assert_eq!(c.tokens, both);
+    }
+
+    // ------------------------------------------------ signed self-update (check, prepare, apply CLI)
+
+    fn signed(key: &mbench_update::sig::testkey::TestKey, seq: u64, version: &str) -> (Vec<u8>, Vec<u8>) {
+        let h = "ab".repeat(32);
+        let v = serde_json::json!({
+            "schema": "mbench-signed-update/1", "sequence": seq, "version": version, "build_tag": format!("v{version}"),
+            "published_at": "2026-12-20T12:00:00Z", "summary": "Fixes",
+            "zip": {"url": format!("https://github.com/Medusa-Bench/medusa-bench/releases/download/v{version}/MedusaBench-{version}-windows.zip"), "size": 10, "sha256": h},
+            "root": "MedusaBench",
+            "files": [{"path": "MedusaBench.exe", "size": 1, "sha256": h}, {"path": "app/mbench.exe", "size": 1, "sha256": h}, {"path": "app/mbench-fetch.exe", "size": 1, "sha256": h}]
+        });
+        let m = serde_json::to_vec(&v).unwrap();
+        let s = key.sign_file(&m);
+        (m, s)
+    }
+
+    fn no_legacy() -> Result<CheckResult, Refusal> {
+        panic!("the legacy manifest is read only after a 404")
+    }
+
+    #[test]
+    fn signed_check_verifies_before_parsing_and_reports_manual_installs() {
+        let key = mbench_update::sig::testkey::TestKey::generate();
+        let keys = [key.public.clone()];
+        let t = tk::temp();
+        let record = tk::mkdir(t.path(), "la").join("mbench").join("update");
+        let not_installed = || Err(mbench_update::Refusal::new("UPDATE_NOT_INSTALLED", ""));
+        let (m, s) = signed(&key, 4, "0.1.2");
+        let r = run_signed_check_with("0.1.1", || Ok((m.clone(), s.clone())), &keys, &record, not_installed(), no_legacy).unwrap();
+        assert!(r.available && r.manual == Some("UPDATE_NOT_INSTALLED") && r.sequence == 4);
+        let lines = format_signed_check(&r, false);
+        assert!(lines.contains(&"manual_reason: UPDATE_NOT_INSTALLED".to_string()) && lines.last().unwrap() == "OK: Update 0.1.2 is available.", "{lines:?}");
+        // Bad signature (another key) and a tampered byte: refused before parsing.
+        let other = mbench_update::sig::testkey::TestKey::generate();
+        let e = run_signed_check_with("0.1.1", || Ok((m.clone(), other.sign_file(&m))), &keys, &record, not_installed(), no_legacy).unwrap_err();
+        assert_eq!(e.code, "UPDATE_SIGNATURE_INVALID");
+        let mut bad = m.clone();
+        bad[5] ^= 1;
+        assert_eq!(run_signed_check_with("0.1.1", || Ok((bad.clone(), s.clone())), &keys, &record, not_installed(), no_legacy).unwrap_err().code, "UPDATE_SIGNATURE_INVALID");
+        // Not even JSON, but unsigned: still a signature refusal (never parsed).
+        assert_eq!(run_signed_check_with("0.1.1", || Ok((b"{{{".to_vec(), s.clone())), &keys, &record, not_installed(), no_legacy).unwrap_err().code, "UPDATE_SIGNATURE_INVALID");
+        // The real release keys do not accept a throwaway key's manifest.
+        assert_eq!(run_signed_check_with("0.1.1", || Ok((m.clone(), s.clone())), &mbench_update::keys::trusted(), &record, not_installed(), no_legacy).unwrap_err().code, "UPDATE_SIGNATURE_INVALID");
+        // Up to date, and an older (replayed) manifest after a newer one was seen.
+        let r = run_signed_check_with("0.1.2", || Ok((m.clone(), s.clone())), &keys, &record, not_installed(), no_legacy).unwrap();
+        assert!(!r.available && r.manual.is_none());
+        let (m3, s3) = signed(&key, 3, "0.1.3");
+        assert_eq!(run_signed_check_with("0.1.1", || Ok((m3.clone(), s3.clone())), &keys, &record, not_installed(), no_legacy).unwrap_err().code, "UPDATE_ROLLBACK");
+        // Network errors pass through; only a 404 reads the legacy manifest, as a manual update.
+        let net = || Err(Refusal { code: "FETCH_HTTP_FAILED", text: "The download could not complete (no response from the server).".into() });
+        assert_eq!(run_signed_check_with("0.1.1", net, &keys, &record, not_installed(), no_legacy).unwrap_err().code, "FETCH_HTTP_FAILED");
+        let missing = || Err(Refusal { code: "FETCH_HTTP_FAILED", text: "The download server answered with HTTP 404, not 200.".into() });
+        let url = test_zip_url("v0.1.2");
+        let legacy = || run_check_with("v0.1.1", "0.1.1", || Ok(manifest_bytes("v0.1.2", "0.1.2", true, Some((url.as_str(), 10, &"ab".repeat(32))), None)));
+        let r = run_signed_check_with("0.1.1", missing, &keys, &record, not_installed(), legacy).unwrap();
+        assert!(r.available && r.manual == Some("UPDATE_UNSIGNED"), "{r:?}");
+    }
+
+    #[test]
+    fn apply_cli_takes_each_option_once_with_plain_values() {
+        let h = "ab".repeat(32);
+        let ok = sargs(&["update", "apply", "--install", r"C:\Tools\MedusaBench", "--record", r"C:\Users\x\AppData\Local\mbench\update", "--manifest-sha256", &h, "--launcher-sha256", &h, "--wait-pid", "42", "--start"]);
+        match parse_cli(&ok) {
+            Ok(Parsed::UpdateApply(a)) => assert!(a.start && a.wait_pid == 42 && a.install.ends_with("MedusaBench")),
+            _ => panic!("apply args not parsed"),
+        }
+        assert!(matches!(parse_cli(&sargs(&["update", "prepare"])), Ok(Parsed::UpdatePrepare)));
+        assert!(parse_cli(&sargs(&["update", "prepare", "--url", "x"])).is_err());
+        for bad in [
+            vec!["update", "apply"],
+            vec!["update", "apply", "--install", r"relative\x", "--record", r"C:\r", "--manifest-sha256", &h, "--launcher-sha256", &h, "--wait-pid", "1"],
+            vec!["update", "apply", "--install", r"C:\a\..\b", "--record", r"C:\r", "--manifest-sha256", &h, "--launcher-sha256", &h, "--wait-pid", "1"],
+            vec!["update", "apply", "--install", r"\\server\share", "--record", r"C:\r", "--manifest-sha256", &h, "--launcher-sha256", &h, "--wait-pid", "1"],
+            vec!["update", "apply", "--install", r"C:\a", "--record", r"C:\r", "--manifest-sha256", "AB", "--launcher-sha256", &h, "--wait-pid", "1"],
+            vec!["update", "apply", "--install", r"C:\a", "--record", r"C:\r", "--manifest-sha256", &h, "--launcher-sha256", &h, "--wait-pid", "0"],
+            vec!["update", "apply", "--install", r"C:\a", "--install", r"C:\b", "--record", r"C:\r", "--manifest-sha256", &h, "--launcher-sha256", &h, "--wait-pid", "1"],
+            vec!["update", "apply", "--install", r"C:\a", "--record", r"C:\r", "--manifest-sha256", &h, "--launcher-sha256", &h, "--wait-pid", "1", "--url", "x"],
+        ] {
+            assert!(parse_cli(&sargs(&bad)).is_err(), "{bad:?}");
+        }
     }
 }

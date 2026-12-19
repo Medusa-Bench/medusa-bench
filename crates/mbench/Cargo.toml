@@ -28,6 +28,7 @@ mbench-setup = { version = "0.1.0", path = "../mbench-setup" }
 mbench-report = { version = "0.1.0", path = "../mbench-report" }
 mbench-submit = { version = "0.1.0", path = "../mbench-submit" }
 mbench-sweep = { version = "0.1.0", path = "../mbench-sweep" }
+mbench-update = { version = "0.1.0", path = "../mbench-update" }
 mbench-vicehook = { version = "0.1.0", path = "../mbench-vicehook" }
 serde_json = "1.0.157"
 mbench-runtime = { path = "../mbench-runtime" }
@@ -35,6 +36,8 @@ windows = { version = "0.101.0", features = ["Win32_System_LibraryLoader", "Win3
 
 [dev-dependencies]
 mbench-testkit = { path = "../mbench-testkit" }
+# Test-only throwaway signing keys and the in-memory zip writer (update tests).
+mbench-update = { path = "../mbench-update", features = ["testkit"] }
 tempfile = "3.27.0"
 # Test-only: `GenerateConsoleCtrlEvent` for the SEC5-5 CTRL_BREAK check.
 windows = { version = "0.101.0", features = ["Win32_System_Console", "Win32_Foundation", "Win32_System_ProcessStatus"] }

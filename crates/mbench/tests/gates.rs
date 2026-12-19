@@ -73,6 +73,13 @@ fn is_icon_build_script(p: &Path) -> bool {
     ends_with(p, &["mbench", "build.rs"]) || ends_with(p, &["mbench-ui", "build.rs"])
 }
 
+/// Self-update named edit (SR11): the one writer of `mbench-update` is
+/// `src/write.rs` (staging folder, journaled switch, update record). Every
+/// other file of the crate, its tests included, is gated.
+fn is_update_writer(p: &Path) -> bool {
+    ends_with(p, &["mbench-update", "src", "write.rs"])
+}
+
 fn is_setup_writer(p: &Path) -> bool {
     let comps: Vec<_> = p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     let n = comps.len();
@@ -121,7 +128,7 @@ fn write_patterns() -> Vec<String> {
 
 /// Gate violations in one source file (`path` decides the allowlist).
 fn write_violations(path: &Path, text: &str) -> Vec<String> {
-    if is_testkit(path) || is_out_module(path) || is_sweep_writer(path) || is_setup_writer(path) {
+    if is_testkit(path) || is_out_module(path) || is_sweep_writer(path) || is_setup_writer(path) || is_update_writer(path) {
         return Vec::new();
     }
     let pats = write_patterns();
@@ -472,7 +479,9 @@ fn process_violations(path: &Path, text: &str) -> Vec<String> {
     // mbench-ui/src/spawn.rs and nowhere else in that crate. G10 named edit: the
     // `mbench clip` ffmpeg spawn (PATH lookup, no shell) lives in mbench/src/clip.rs.
     // R31 S1 named edit: the icon resource build scripts run rc.exe.
-    if is_testkit(path) || is_test_file(path) || ends_with(path, &["mbench-presentmon", "src", "spawn.rs"]) || ends_with(path, &["mbench-sweep", "src", "spawn.rs"]) || ends_with(path, &["mbench-ui", "src", "spawn.rs"]) || is_clip_module(path) || is_overlay_burn_module(path) || is_icon_build_script(path) {
+    // Self-update named edit: the update's one start of a hash-checked
+    // program (the switch helper, the new launcher) lives in mbench-update/src/launch.rs.
+    if is_testkit(path) || is_test_file(path) || ends_with(path, &["mbench-update", "src", "launch.rs"]) || ends_with(path, &["mbench-presentmon", "src", "spawn.rs"]) || ends_with(path, &["mbench-sweep", "src", "spawn.rs"]) || ends_with(path, &["mbench-ui", "src", "spawn.rs"]) || is_clip_module(path) || is_overlay_burn_module(path) || is_icon_build_script(path) {
         return Vec::new();
     }
     let ps = pats(&[["Create", "Process"], ["std::process::", "Command"], ["Command", "::new"], ["Shell", "Execute"], ["Win", "Exec"]]);
@@ -945,7 +954,7 @@ fn lock_packages(lock: &str) -> std::collections::BTreeSet<String> {
 /// Install wizard named edit: `mbench-setup 0.1.0` added (path member, no new registry package).
 /// 0.1.1 named edit: the members carry the workspace version ([`WS_VERSION`]) instead of a fixed
 /// 0.1.0; the names, the no-source rule and every registry check are unchanged.
-const LOCK_MEMBER_NAMES: [&str; 8] = ["mbench-vicehook", "mbench-runtime", "mbench-pack", "mbench-sweep", "mbench-submit", "mbench-score", "mbench-ui", "mbench-setup"];
+const LOCK_MEMBER_NAMES: [&str; 9] = ["mbench-vicehook", "mbench-runtime", "mbench-pack", "mbench-sweep", "mbench-submit", "mbench-score", "mbench-ui", "mbench-setup", "mbench-update"];
 
 /// The workspace version now, and the one the S6 base lock was made at. Path packages (no
 /// `source =`) of the base at [`BASE_WS_VERSION`] are compared at [`WS_VERSION`], so a version
@@ -1860,6 +1869,25 @@ fn setup_write_apis_only_in_store() {
             assert!(!t.contains(&["remove", "_dir_all"].concat()), "{}", p.display());
         }
     }
+}
+
+/// Self-update named edits: only `mbench-update/src/write.rs` may use write
+/// APIs and only `mbench-update/src/launch.rs` may start a process; every
+/// other file of the crate (staging, switch, tests) stays gated.
+#[test]
+fn update_write_and_process_apis_only_in_their_one_file() {
+    let probe = ["let f = fs::Open", "Options::new().write(true).open(p);"].concat();
+    assert!(write_violations(Path::new("crates/mbench-update/src/write.rs"), &probe).is_empty());
+    for f in ["crates/mbench-update/src/stage.rs", "crates/mbench-update/src/switch.rs", "crates/mbench-update/src/launch.rs", "crates/mbench-update/tests/ps_tool.rs", "crates/mbench-update/src/x/write.rs", "crates/mbench-ui/src/write.rs"] {
+        assert!(!write_violations(Path::new(f), &probe).is_empty(), "{f}");
+    }
+    let spawn = ["let r = unsafe { Create", "ProcessW(a) };"].concat();
+    assert!(process_violations(Path::new("crates/mbench-update/src/launch.rs"), &spawn).is_empty());
+    for f in ["crates/mbench-update/src/stage.rs", "crates/mbench-update/src/switch.rs", "crates/mbench-update/src/write.rs", "crates/mbench-update/src/x/launch.rs"] {
+        assert!(!process_violations(Path::new(f), &spawn).is_empty(), "{f}");
+    }
+    let n = sources().iter().filter(|(p, _)| in_crate(p, "mbench-update") && is_src_file(p)).count();
+    assert!(n >= 10, "mbench-update sources not found ({n})");
 }
 
 /// The functions of `text` (`fn name(` at any indent) as (name, first line, last line).

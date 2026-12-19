@@ -178,8 +178,8 @@ pub struct SceneScore {
     pub low1_fps: Option<f64>,
     /// Base frame time p99 in ms, median over the same windows.
     pub p99_ms: Option<f64>,
-    /// G9: the scene's median fps (rendered when known) is within 5 % of a frame cap,
-    /// so the number may measure the cap and not the GPU (`CAP_LIMITED`).
+    /// G9: the scene's median fps (rendered when known) is within 5 % of a frame cap and its frame
+    /// times are cap-like tight, so the number may measure the cap and not the GPU (`CAP_LIMITED`).
     pub cap_limited: bool,
     /// S5: median rendered (base) average fps over the scene's PresentMon windows.
     pub rendered_fps: Option<f64>,
@@ -277,15 +277,38 @@ pub const FRAME_CAPS: [f64; 17] = [30.0, 48.0, 50.0, 60.0, 72.0, 75.0, 90.0, 100
 /// How close to a cap counts as capped.
 pub const CAP_TOLERANCE: f64 = 0.05;
 
-/// `CAP_LIMITED`: `fps` is within [`CAP_TOLERANCE`] of the run's active display
-/// refresh rate (when recorded) or, without it, of one of [`FRAME_CAPS`].
+/// Largest p95 / p50 frame-time ratio that still looks like a frame cap: at a cap the
+/// frames pile up on the cap's interval, so the slow 5 % sit close to the median frame.
+pub const CAP_SPREAD_MAX: f64 = 1.10;
+
+/// `fps` is within [`CAP_TOLERANCE`] of a frame cap: the run's active display refresh
+/// rate or one of its v-sync steps (rate / 2, / 3, / 4) when recorded, or one of
+/// [`FRAME_CAPS`]. Being near a cap alone is not enough for `CAP_LIMITED`; see
+/// [`cap_limited_scene`].
 pub fn cap_limited(fps: f64, refresh_hz: impl Into<Option<f64>>) -> bool {
     if !fps.is_finite() || fps <= 0.0 {
         return false;
     }
     let refresh_hz: Option<f64> = refresh_hz.into();
     let within = |c: f64| c.is_finite() && c > 0.0 && (fps - c).abs() <= c * CAP_TOLERANCE;
-    refresh_hz.is_some_and(within) || FRAME_CAPS.iter().any(|&c| within(c))
+    refresh_hz.is_some_and(|hz| (1..=4).any(|k| within(hz / k as f64))) || FRAME_CAPS.iter().any(|&c| within(c))
+}
+
+/// The frame times are as tight as a cap makes them: p95 / p50 at most [`CAP_SPREAD_MAX`].
+/// `None` without both percentiles.
+pub fn cap_like_spread(p50_ms: Option<f64>, p95_ms: Option<f64>) -> Option<bool> {
+    match (p50_ms, p95_ms) {
+        (Some(a), Some(b)) if a.is_finite() && b.is_finite() && a > 0.0 => Some(b / a <= CAP_SPREAD_MAX),
+        _ => None,
+    }
+}
+
+/// `CAP_LIMITED` for a scene: its fps is near a frame cap ([`cap_limited`]) AND its
+/// frame times are cap-like tight ([`cap_like_spread`]). A scene that only happens to
+/// average near a cap value (e.g. 47 fps with frames spread from 21 to 26 ms) is not
+/// capped. Without frame-time percentiles (no PresentMon) the fps test alone decides.
+pub fn cap_limited_scene(fps: f64, refresh_hz: Option<f64>, p50_ms: Option<f64>, p95_ms: Option<f64>) -> bool {
+    cap_limited(fps, refresh_hz) && cap_like_spread(p50_ms, p95_ms).unwrap_or(true)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -377,6 +400,11 @@ pub struct Card {
     pub resolution: Vec<String>,
     /// v0.2: crash classes found in the runs' logs (a crash keeps the scenes measured before it).
     pub crashes: Vec<crash::Crash>,
+    /// 0.1.2: positions that never count for the score (unscored "does it render"
+    /// scenes and stress scenes). A window exclusion there never changes the
+    /// verdict ([`Card::verdict`]). Not part of the card's JSON.
+    #[serde(skip)]
+    pub off_score_positions: Vec<u32>,
     /// A-22: the overlay state(s) of the runs (`true` = shown); empty when not recorded.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub overlay: Vec<bool>,
@@ -510,7 +538,78 @@ fn frame_gen_state(rc: Option<&record::RenderConfig>, fg_outputs: &[String]) -> 
     }
 }
 
+/// 0.1.2: why a card is not a valid run (see [`Card::verdict`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotValid {
+    /// No score was made (no scored scene was measured).
+    NoScore,
+    /// A scored scene was not measured (the card is partial); the 0-based positions.
+    Partial(Vec<u32>),
+    /// The game crashed during the run.
+    Crashed,
+    /// A check left out a window of a scored scene (`scene` = `None` for a whole-run code).
+    Excluded { scene: Option<u32>, code: String },
+}
+
+/// 0.1.2: the one verdict of a card. The results page, the share file's
+/// `validity` and the upload button all use this, so they never disagree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verdict {
+    pub valid: bool,
+    pub partial: bool,
+    /// Exclusion and crash codes that count against the run (`UPPER_SNAKE`,
+    /// sorted, deduplicated). Codes of unscored or stress scenes are not here.
+    pub codes: Vec<String>,
+    /// The first reason the run is not valid; `None` when valid.
+    pub why: Option<NotValid>,
+}
+
+impl Default for Verdict {
+    fn default() -> Self {
+        Verdict { valid: false, partial: false, codes: Vec::new(), why: Some(NotValid::NoScore) }
+    }
+}
+
+/// 0.1.2: the code that stands for an exclusion entry of a scored scene or
+/// of the whole run that is not a readable code (fail closed).
+pub const EXCLUSION_UNREADABLE: &str = "EXCLUSION_UNREADABLE";
+
+fn code_token(t: &str) -> bool {
+    !t.is_empty() && t.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
 impl Card {
+    /// 0.1.2: the verdict of this card. Valid = a score, not partial, no crash
+    /// and no exclusion code of a scored scene or of the whole run. A window
+    /// excluded in an unscored or stress scene (for example `DIRECTOR_BUDGET`
+    /// on the unscored check scene) never changes it.
+    pub fn verdict(&self) -> Verdict {
+        let mut counted: Vec<(Option<u32>, String)> = Vec::new();
+        for e in self.launches.iter().flat_map(|l| l.excluded.iter()) {
+            let (head, list) = e.split_once(": ").unwrap_or(("run", e.as_str()));
+            let scene = head.strip_prefix("scene ").and_then(|n| n.parse::<u32>().ok());
+            if scene.is_some_and(|n| self.off_score_positions.contains(&n)) {
+                continue;
+            }
+            // Fail closed: a non-empty exclusion token that is not a code still
+            // makes the run not valid (it is never silently skipped).
+            counted.extend(list.split(", ").filter(|t| !t.trim().is_empty()).map(|t| (scene, if code_token(t) { t.to_string() } else { EXCLUSION_UNREADABLE.to_string() })));
+        }
+        let mut codes: Vec<String> = counted.iter().map(|x| x.1.clone()).chain(self.crashes.iter().map(|x| x.code.to_string()).filter(|t| code_token(t))).collect();
+        codes.sort();
+        codes.dedup();
+        let why = if self.score.is_none() {
+            Some(NotValid::NoScore)
+        } else if self.partial {
+            Some(NotValid::Partial(self.missing_scenes.clone()))
+        } else if !self.crashes.is_empty() || !self.game_crashed.is_empty() {
+            Some(NotValid::Crashed)
+        } else {
+            counted.first().map(|(scene, code)| NotValid::Excluded { scene: *scene, code: code.clone() })
+        };
+        Verdict { valid: why.is_none() && codes.is_empty(), partial: self.partial, codes, why }
+    }
+
     /// cardfix: whether frame generation was on (`None` = unknown). The render config decides
     /// when the card has one (the source of the `Frame generation:` line and the k3 `fg=` token);
     /// an older card without one keeps the FGOutput fallback (`frame_gen_on`, `frame_gen`).
@@ -677,7 +776,7 @@ pub fn build_card(runs: &[RunInput], gpu: Option<GpuInfo>) -> Card {
                 noise: noise_tag(cv),
                 low1_fps,
                 p99_ms,
-                cap_limited: cap_limited(basis, refresh_hz),
+                cap_limited: cap_limited_scene(basis, refresh_hz, med_window(&pm_wins, *s, |w| w.p50_ms, r2), med_window(&pm_wins, *s, |w| w.p95_ms, r2)),
                 rendered_fps: (!rend.is_empty()).then(|| r1(basis)),
                 hitches_per_min: {
                     let w: Vec<&&pm::PmWindow> = pm_wins.iter().filter(|w| w.scene == *s).collect();
@@ -826,6 +925,7 @@ pub fn build_card(runs: &[RunInput], gpu: Option<GpuInfo>) -> Card {
             }
             v
         },
+        off_score_positions: stress.iter().chain(unscored.iter()).copied().collect(),
         quick: runs.iter().any(|r| r.meta.quick),
         overlay: {
             let mut v: Vec<bool> = Vec::new();
@@ -1282,7 +1382,7 @@ pub fn render_text(c: &Card) -> String {
     }
     let capped: Vec<String> = c.scenes.iter().filter(|s| s.cap_limited).map(|s| s.scene.to_string()).collect();
     if !capped.is_empty() {
-        o.push_str(&format!("CAP_LIMITED: scene {} (fps within 5% of a frame cap, so it may measure the cap, not the GPU)\n", capped.join(", ")));
+        o.push_str(&format!("CAP_LIMITED: scene {} (fps within 5% of a frame cap with steady frame times, so it may measure the cap, not the GPU)\n", capped.join(", ")));
     }
     for s in c.scenes.iter().chain(c.stress_scenes.iter()).chain(c.unscored_scenes.iter()) {
         if !s.warnings.is_empty() {
@@ -1486,5 +1586,25 @@ mod g9_tests {
         assert!(cap_limited(180.0 * 1.04, Some(180.0)) && cap_limited(180.0 * 0.96, Some(180.0)));
         assert!(!cap_limited(155.0, Some(133.0)));
         assert!(cap_limited(360.0 * 1.05, Some(360.0)));
+        // v-sync steps of the recorded rate count as caps.
+        assert!(cap_limited(72.0, Some(144.0)) && cap_limited(36.0, Some(144.0)) && !cap_limited(41.0, Some(144.0)));
+    }
+
+    /// The 2026-12-18/19 evidence: scenes averaging 29.6, 47.1, 48.3 and 52.4 fps sat near
+    /// the 30 / 48 / 50 fallback caps and were flagged although their frame times were
+    /// spread (p95 / p50 1.22 to 1.40). Only the 60 fps scene on the 60 Hz, 60 fps-limited
+    /// run (p50 16.70 ms, p95 17.78 ms) is really capped.
+    #[test]
+    fn cap_limited_needs_cap_like_tight_frame_times() {
+        assert!(!cap_limited_scene(29.6, Some(60.0), Some(33.11), Some(44.09)));
+        assert!(!cap_limited_scene(46.9, Some(60.0), Some(21.18), Some(25.77)));
+        assert!(!cap_limited_scene(48.3, Some(60.0), Some(20.63), Some(25.59)));
+        assert!(!cap_limited_scene(52.4, Some(60.0), Some(18.49), Some(25.86)));
+        assert!(cap_limited_scene(59.9, Some(60.0), Some(16.70), Some(17.78)));
+        // Tight but nowhere near a cap: not capped.
+        assert!(!cap_limited_scene(55.9, Some(60.0), Some(17.75), Some(19.70)));
+        // No frame-time percentiles: the fps test alone decides (as before).
+        assert!(cap_limited_scene(59.9, Some(60.0), None, None) && !cap_limited_scene(55.9, Some(60.0), None, None));
+        assert_eq!(cap_like_spread(Some(0.0), Some(1.0)), None);
     }
 }

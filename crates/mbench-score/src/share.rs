@@ -211,21 +211,6 @@ fn first(v: &[String]) -> Option<String> {
     v.first().cloned()
 }
 
-/// Exclusion and crash codes (`UPPER_SNAKE` tokens only), sorted and deduplicated.
-fn codes(c: &Card) -> Vec<String> {
-    let mut v: Vec<String> = c
-        .launches
-        .iter()
-        .flat_map(|l| l.excluded.iter())
-        .flat_map(|e| e.split_once(": ").map(|x| x.1).unwrap_or(e).split(", ").map(str::to_string).collect::<Vec<_>>())
-        .chain(c.crashes.iter().map(|x| x.code.to_string()))
-        .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'))
-        .collect();
-    v.sort();
-    v.dedup();
-    v
-}
-
 /// cardfix: the share key's last field. A k3 card key carries the render config's `fg=` token,
 /// and the share field says the same: `on` -> `fg`, `off` -> `nofg`, unknown (empty) -> empty.
 /// An older key (no render config) keeps the old field from `frame_gen_on`.
@@ -263,7 +248,8 @@ pub fn doc_frame_gen_state(d: &ShareDoc) -> Option<bool> {
 pub fn from_card(c: &Card, submission_id: &str) -> ShareDoc {
     let b = c.builds.first();
     let hw = c.hardware.clone().unwrap_or_default();
-    let codes = codes(c);
+    // 0.1.2: the card's own verdict (the same one the results page shows).
+    let verdict = c.verdict();
     let key = c.comparability.first().filter(|_| !c.personal).map(|k| {
         // v2 key: the card's key plus pack, resolution, runtime version and frame generation.
         // HUD round 1: a render-config card key (`k3|...`) bumps the share key to c3; old keys stay c2.
@@ -300,7 +286,7 @@ pub fn from_card(c: &Card, submission_id: &str) -> ShareDoc {
         // comparability key is null (never in a leaderboard group).
         settings: Settings { preset: if c.personal { Some(crate::record::PERSONAL_PRESET.into()) } else { first(&c.preset) }, console: first(&c.console), resolution: first(&c.resolution), frame_gen: c.frame_gen.clone(), frame_gen_on: c.frame_gen_on },
         result: ShareResult { score: c.score, score_basis: c.score_basis.into(), reference_fps: c.reference_fps, rendered_fps: c.rendered_fps, frame_gen_fps: c.frame_gen_fps, low1_fps: c.low1_fps, partial: c.partial, scenes: c.scenes.iter().map(scene).collect(), frame_gen_ratio: c.frame_gen_ratio, vram_headroom: c.vram_headroom.clone(), light_deltas: c.light_deltas.clone() },
-        validity: Validity { valid: c.score.is_some() && !c.partial && c.crashes.is_empty() && codes.is_empty(), codes, comparability_key: key, attestation: ATTESTATION.into() },
+        validity: Validity { valid: verdict.valid, codes: verdict.codes, comparability_key: key, attestation: ATTESTATION.into() },
         date: c.dates.first().map(|d| d.chars().take(10).collect()),
         personal: c.personal,
     }

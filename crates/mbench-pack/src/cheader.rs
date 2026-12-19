@@ -83,6 +83,7 @@ pub fn generate(m: &Manifest) -> String {
         ("LB_PLAN_EXPIRY_CAP_MS", plan::EXPIRY_CAP_MS),
         ("LB_PLAN_CLOCK_SKEW_MS", plan::CLOCK_SKEW_MS),
         ("LB_PLAN_MAX_SCENE", plan::MAX_SCENE as u64),
+        ("LB_PLAN_MAX_SEATS", plan::MAX_SEATS as u64),
         ("LB_PLAN_MAX_FRAME", plan::MAX_FRAME as u64),
         ("LB_PLAN_MAX_AT_MS", plan::MAX_AT_MS as u64),
         ("LB_PLAN_MAX_EVERY_FRAMES", plan::MAX_EVERY_FRAMES as u64),

@@ -310,6 +310,11 @@ pub const BUDGET_WINDOW_PPM: u64 = 10_000;
 /// sub-millisecond steps, never excludes a window.
 pub const BUDGET_SLOW_STEPS: u64 = 10;
 
+/// OL2: the most seated scenes (`SCENE <s> SEAT`) one log may hold (several
+/// drives in one launch); equals the plan's seat-record cap (`mbench_pack::plan::MAX_SEATS`,
+/// the Director's `LB_PLAN_MAX_SEATS`; the parity is tested in the `mbench` crate).
+pub const SEATS_MAX: u32 = 4;
+
 /// OL1: scene `x` seated the player (`SCENE <x> SEAT`) and closed clean
 /// (`TEARDOWN <x> 1`, no leftover): the scenes after it may follow.
 fn closed_seat(f: &DirectorFacts, x: u32) -> bool {
@@ -560,10 +565,11 @@ pub struct DirectorFacts {
     leftover: u64,
     #[serde(skip)]
     td_ok: u64,
-    /// OL1: the seated scene whose spawn came before the current `spawn_scene`
-    /// (a drive before combat in one launch), once closed with `TEARDOWN <s> 1`.
+    /// OL1/OL2: the seated scenes whose spawn came before the current
+    /// `spawn_scene` (drives before combat or before the next drive in one
+    /// launch), in log order, each closed with `TEARDOWN <s> 1`.
     #[serde(skip)]
-    seat_spawn_scene: Option<u32>,
+    seat_spawn_scenes: Vec<u32>,
     /// OL1: the scenes of the `SCENE <s> RESET` lines.
     #[serde(skip)]
     reset: u64,
@@ -760,13 +766,14 @@ fn line(f: &mut DirectorFacts, win: &mut Option<u32>, l: &str) -> Option<()> {
                 // R20 S2 (SECST-10): once per log, after the scene's TELEPORT,
                 // before its SETTLE, window and teardown; not after a skip.
                 "SPAWN" => {
-                    // OL1: a second spawn scene only after a seated spawn scene that closed clean (at most two).
-                    let again = f.seat_spawn_scene.is_none() && f.spawn_scene.is_some_and(|x| sc > x && closed_seat(f, x));
+                    // OL1/OL2: a later spawn scene only after a seated spawn scene that
+                    // closed clean; at most SEATS_MAX seated spawn scenes before the last.
+                    let again = (f.seat_spawn_scenes.len() as u32) < SEATS_MAX && f.spawn_scene.is_some_and(|x| sc > x && closed_seat(f, x));
                     if (f.spawn_scene.is_some() && !again) || f.teleported & bit == 0 || (f.settled | f.opened | f.torn_down | f.skipped) & bit != 0 || win.is_some() {
                         return None;
                     }
                     if again {
-                        f.seat_spawn_scene = f.spawn_scene;
+                        f.seat_spawn_scenes.extend(f.spawn_scene);
                     }
                     f.spawn_scene = Some(sc);
                     f.spawned |= bit;
@@ -778,8 +785,10 @@ fn line(f: &mut DirectorFacts, win: &mut Option<u32>, l: &str) -> Option<()> {
                 // R21 S4a (SECDR-6): once, after the scene's SPAWN, before its
                 // SETTLE, window, teardown and any skip.
                 "SEAT" => {
-                    // OL1: one seated scene per log.
-                    if f.spawned & bit == 0 || f.seat_step != 0 || (f.settled | f.opened | f.torn_down | f.skipped) & bit != 0 || win.is_some() {
+                    // OL2: up to SEATS_MAX seated scenes per log, each after every
+                    // earlier seated scene closed clean.
+                    let open_seat = (0..64u32).any(|x| f.seat_step & (1u64 << x) != 0 && !closed_seat(f, x));
+                    if f.spawned & bit == 0 || open_seat || f.seat_step.count_ones() >= SEATS_MAX || (f.settled | f.opened | f.torn_down | f.skipped) & bit != 0 || win.is_some() {
                         return None;
                     }
                     f.seat_step |= bit;
@@ -1416,7 +1425,7 @@ pub fn analyze(director: Result<Vec<u8>, LogStatus>, hook: Result<Vec<String>, F
     // R20 S2 (SECST-11): ViceHook spawn lines and the SPAWN_CRASH partial state.
     let mut partial = None;
     if let Ok(lines) = &hook {
-        let sp = spawn_hook(lines, d.as_ref().and_then(|f| f.spawn_scene), d.as_ref().and_then(|f| f.seat_spawn_scene));
+        let sp = spawn_hook(lines, d.as_ref().and_then(|f| f.spawn_scene), d.as_ref().map_or(&[][..], |f| &f.seat_spawn_scenes[..]));
         codes.extend(sp.codes.iter().copied());
         if sp.foreign {
             invalid.push("SPAWN_FOREIGN");
@@ -1452,21 +1461,18 @@ struct SpawnHook {
     codes: Vec<&'static str>,
 }
 
-fn spawn_hook(lines: &[String], spawn_scene: Option<u32>, seat_spawn_scene: Option<u32>) -> SpawnHook {
+fn spawn_hook(lines: &[String], spawn_scene: Option<u32>, seat_spawn_scenes: &[u32]) -> SpawnHook {
     let msg = |l: &str| if l.len() > 15 && l.as_bytes()[0] == b'[' { l[15..].to_string() } else { l.to_string() };
     let msgs: Vec<String> = lines.iter().map(|l| msg(l)).collect();
     let all: Vec<usize> = msgs.iter().enumerate().filter(|(_, m)| m.starts_with("lbench-director: SPAWN_GATE ")).map(|(i, _)| i).collect();
     let want = spawn_scene.map(|s| format!("lbench-director: SPAWN_GATE {s}"));
-    // OL1: an earlier seated spawn scene (the drive before combat) has exactly
-    // one gate, before every gate of the last spawn scene.
-    let early = seat_spawn_scene.map(|s| format!("lbench-director: SPAWN_GATE {s}"));
-    let (early_ok, gates) = match early.as_deref() {
-        Some(e) => match all.as_slice() {
-            [g0, rest @ ..] if msgs[*g0] == e && rest.iter().all(|i| msgs[*i] != e) => (true, rest.to_vec()),
-            _ => (false, all.clone()),
-        },
-        None => (true, all.clone()),
-    };
+    // OL1/OL2: every earlier seated spawn scene (each drive before combat or
+    // before the next drive) has exactly one gate, in log order, before every
+    // gate of the last spawn scene.
+    let early: Vec<String> = seat_spawn_scenes.iter().map(|s| format!("lbench-director: SPAWN_GATE {s}")).collect();
+    let k = early.len();
+    let early_ok = all.len() >= k && all[..k].iter().zip(&early).all(|(i, e)| msgs[*i] == *e) && all[k..].iter().all(|i| !early.contains(&msgs[*i]));
+    let gates: Vec<usize> = if early_ok { all[k..].to_vec() } else { all.clone() };
     // G2: one gate per spawn call; the combat scene makes up to 3, all for the spawn scene.
     let gate = match gates.as_slice() {
         [g, ..] if early_ok && gates.len() <= 3 && gates.iter().all(|i| want.as_deref() == Some(msgs[*i].as_str())) => Some(*g),

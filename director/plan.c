@@ -909,30 +909,39 @@ int lb_plan_policy(const lb_plan *p)
             }
         }
         /* R20 S3a (SECST-10): the vehicle spawns in the highest scene, up to
-         * LB_SPAWNS_MAX (G2). R21 S4a (SECDR-4): at most one seat record, with
-         * exactly one spawn in its scene. OL1 (ONE LAUNCH): the seat scene may
-         * lie below the highest scene (a drive before the combat scene); its
-         * one spawn is then the only spawn outside the highest scene. Every
-         * other spawn anywhere else is SPAWN_SCENE. */
+         * LB_SPAWNS_MAX (G2). R21 S4a (SECDR-4): a seat record has exactly one
+         * spawn in its scene. OL1 (ONE LAUNCH): a seat scene may lie below the
+         * highest scene (a drive before the combat scene); its one spawn is then
+         * a spawn outside the highest scene. OL2: at most LB_PLAN_MAX_SEATS seat
+         * records per plan, each in its own scene (several drives in one
+         * launch). Every other spawn anywhere else is SPAWN_SCENE. */
         {
-            uint32_t seats = 0, spawns_seat = 0, spawns_top = 0;
-            int32_t ss = -1;
+            uint8_t seat_in[LB_PLAN_MAX_SCENE];
+            uint32_t spawn_in[LB_PLAN_MAX_SCENE], points_in[LB_PLAN_MAX_SCENE];
+            uint32_t seats = 0, spawns_top = 0;
+            memset(seat_in, 0, sizeof seat_in);
+            memset(spawn_in, 0, sizeof spawn_in);
+            memset(points_in, 0, sizeof points_in);
             for (i = 0; i < p->count; i++) {
                 lb_record r;
                 lb_plan_record(p, i, &r);
                 if (r.kind == LB_PLAN_KIND_ACTION && is_action(r.index, "seat_vehicle")) {
-                    if (++seats > 1u) {
+                    /* The decoder bounds the scene; checked again before the index. */
+                    if (r.scene >= LB_PLAN_MAX_SCENE || seat_in[r.scene] || ++seats > LB_PLAN_MAX_SEATS) {
                         return LB_D_SPAWN_SCENE;
                     }
-                    ss = (int32_t)r.scene;
+                    seat_in[r.scene] = 1;
                 }
             }
             for (i = 0; i < p->count; i++) {
                 lb_record r;
                 lb_plan_record(p, i, &r);
                 if (r.kind == LB_PLAN_KIND_ACTION && is_action(r.index, "spawn_vehicle")) {
-                    if (ss >= 0 && (int32_t)r.scene == ss) {
-                        if (++spawns_seat > 1u) {
+                    if (r.scene >= LB_PLAN_MAX_SCENE) {
+                        return LB_D_SPAWN_SCENE;
+                    }
+                    if (seat_in[r.scene]) {
+                        if (++spawn_in[r.scene] > 1u) {
                             return LB_D_SPAWN_SCENE;
                         }
                     } else if (r.scene == top) {
@@ -944,22 +953,21 @@ int lb_plan_policy(const lb_plan *p)
                     }
                 }
             }
-            if (seats == 1u && spawns_seat != 1u) {
-                return LB_D_SPAWN_SCENE;
+            for (s = 0; s < LB_PLAN_MAX_SCENE; s++) {
+                if (seat_in[s] && spawn_in[s] != 1u) {
+                    return LB_D_SPAWN_SCENE;
+                }
             }
-            /* R21 S4b (SECDR-8): route points only with the seat, in its scene;
-             * at most LB_DRIVE_POINTS_MAX, candidates 0..LB_DRIVE_CAND_MAX-1
-             * (the decoder checks the cell domain). */
-            {
-                uint32_t points = 0;
-                for (i = 0; i < p->count; i++) {
-                    lb_record r;
-                    lb_plan_record(p, i, &r);
-                    if (r.kind == LB_PLAN_KIND_ACTION && is_action(r.index, "drive_point")) {
-                        points++;
-                        if (seats != 1u || (int32_t)r.scene != ss || points > LB_DRIVE_POINTS_MAX) {
-                            return LB_D_SPAWN_SCENE;
-                        }
+            /* R21 S4b (SECDR-8): route points only in a seat scene; at most
+             * LB_DRIVE_POINTS_MAX per seat scene (the Director's per-scene route
+             * table), candidates 0..LB_DRIVE_CAND_MAX-1 (the decoder checks the
+             * cell domain). */
+            for (i = 0; i < p->count; i++) {
+                lb_record r;
+                lb_plan_record(p, i, &r);
+                if (r.kind == LB_PLAN_KIND_ACTION && is_action(r.index, "drive_point")) {
+                    if (r.scene >= LB_PLAN_MAX_SCENE || !seat_in[r.scene] || ++points_in[r.scene] > LB_DRIVE_POINTS_MAX) {
+                        return LB_D_SPAWN_SCENE;
                     }
                 }
             }

@@ -9,7 +9,7 @@
 Website: [medusabench.com](https://medusabench.com) | Releases: [GitHub](https://github.com/Medusa-Bench/medusa-bench/releases) | Community server: [fluxer.gg/kppkPHaG](https://fluxer.gg/kppkPHaG)
 
 **Status: preview release (0.1).** Validated on one machine and one game build so far. Expect rough edges.
-
+Hi Koko :)
 ## What it is
 
 A frame-rate benchmark for an existing, unofficial build of a Windows game. It sends the game's camera

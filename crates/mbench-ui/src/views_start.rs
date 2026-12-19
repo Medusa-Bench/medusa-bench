@@ -106,20 +106,23 @@ impl App {
         }
     }
 
-    fn toggles(&self) -> Vec<(&'static str, String, bool, Act, &'static str, bool)> {
+    pub(super) fn toggles(&self) -> Vec<(&'static str, String, bool, Act, &'static str, bool)> {
         let mut toggles = vec![
             ("opt-pm", "Record frame times".into(), self.pm, Act::TogglePm, "Records every frame with PresentMon. Without it there are no 1 % lows or stutter counts.", true),
             ("opt-hud", format!("HUD over the game: {}", self.hud.label()), self.hud.on(), Act::CycleHud, "Click to change: Off, Strip, Advanced, Full. Live fps, 1% low, frame times, GPU, CPU and memory in a click-through panel. It never draws inside the game and is left out of scene stills.", true),
             ("opt-warm", if self.warm_done { "Warmed up".into() } else { "Warm up shaders first (runs the first part once, not scored)".into() }, self.warm && !self.warm_done, Act::ToggleWarm, "Plays the benchmark's first part once, unmeasured, so the game builds its shaders. That run is not scored and has no result; the benchmark follows.", !self.warm_done),
         ];
         // Explosions only has a fixed length; the Include Explosions toggle belongs to the v0.2 benchmark card.
+        // 0.1.3: City skyline has no explosions part, so there the box is shown unticked
+        // and disabled in its usual place (no layout jump); it used to stay active.
         if self.selected_pack() != Some(Pack::V02Fx) {
-            let tip = if self.variant.has_explosions_part() {
+            let has = self.variant.has_explosions_part();
+            let tip = if has {
                 "Adds the explosions part to the benchmark and shows the Explosions only test. Untick to skip it; some builds crash in it."
             } else {
-                "City skyline has no explosions part. The box still shows or hides the Explosions only test; some builds crash in it."
+                "City skyline has no explosions part. Pick Standard, Extended or Night to include it."
             };
-            toggles.push(("opt-fx", "Include Explosions".into(), self.fx, Act::ToggleFx, tip, true));
+            toggles.push(("opt-fx", "Include Explosions".into(), self.fx && has, Act::ToggleFx, tip, has));
         }
         toggles
     }
@@ -696,10 +699,12 @@ impl App {
 
     // ------------------------------------------------------------- running
 
-    fn run_test_label(&self) -> String {
-        let one = self.session_parts_at(self.chain_i);
-        let pack = if !one.is_empty() { one[0] } else { self.run.as_ref().map(|r| r.pack).or_else(|| self.chain.get(self.chain_i).copied()).unwrap_or(Pack::V02) };
-        self.test_label(pack)
+    /// The "Run:" fact: the test's own name (0.1.3). It used to be the label of
+    /// the session's first part, which is the test name only for Standard and
+    /// Extended (their first part is the flights pack); Night and City skyline
+    /// showed "Night flights" and "Skyline day".
+    pub(super) fn run_test_label(&self) -> String {
+        self.chain_choice.title().to_string()
     }
 
     fn run_setup_label(&self) -> String {

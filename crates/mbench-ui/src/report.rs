@@ -436,6 +436,82 @@ pub fn metric_warning_plain(code: &str) -> &'static str {
     }
 }
 
+/// 0.1.3: a render-config token in plain words: `on`/`off`/`auto` capitalised,
+/// known upscaler and frame generator names in their usual spelling, anything
+/// else as recorded; "Not reported" when the run did not record it.
+fn rc_word(t: Option<&str>) -> String {
+    let Some(t) = t else { return "Not reported".into() };
+    match t {
+        "on" => "On".into(),
+        "off" => "Off".into(),
+        "auto" => "Auto".into(),
+        "native" => "Native".into(),
+        "quality" => "Quality".into(),
+        "balanced" => "Balanced".into(),
+        "performance" => "Performance".into(),
+        "dlss" => "DLSS".into(),
+        "fsr" => "FSR".into(),
+        "fsr31" => "FSR 3.1".into(),
+        "xess" => "XeSS".into(),
+        "xefg" => "XeFG".into(),
+        "mvfg" => "MVFG".into(),
+        "dittosr" => "DittoSR".into(),
+        "ditto" => "Ditto".into(),
+        _ => t.to_string(),
+    }
+}
+
+/// 0.1.3: the frame generation state in plain words: "Off" when it was off
+/// (a generator chosen in the settings is not used then, so it is not shown),
+/// "On", with the factor and generator when recorded ("On (2x, XeFG)"), and
+/// "Not reported" when the run did not record the state.
+pub fn frame_gen_plain(rc: &mbench_score::render::RenderConfig) -> String {
+    match rc.frame_gen_on {
+        None => "Not reported".into(),
+        Some(false) => "Off".into(),
+        Some(true) => {
+            let extra: Vec<String> = [rc.frame_gen_factor.clone(), rc.frame_gen_generator.as_deref().map(|g| rc_word(Some(g)))].into_iter().flatten().collect();
+            if extra.is_empty() {
+                "On".into()
+            } else {
+                format!("On ({})", extra.join(", "))
+            }
+        }
+    }
+}
+
+/// 0.1.3: the Render config rows in plain words, for the Details card and the
+/// copied text. The render size is shown only when the run recorded it; with
+/// only the output size the row says so in words (it used to read
+/// `- > 2560x1440`), and frame generation reads `Off` instead of `off, xess`.
+pub fn render_config_rows(rc: &mbench_score::render::RenderConfig) -> Vec<(String, String)> {
+    let mut up = rc_word(rc.upscaler.as_deref());
+    if let Some(v) = &rc.upscaler_version {
+        up = if rc.upscaler.is_some() { format!("{up} {v}") } else { format!("version {v}") };
+    }
+    if let Some(o) = &rc.optiscaler_version {
+        up.push_str(&format!(" (OptiScaler {o})"));
+    }
+    let mut mode = rc_word(rc.mode.as_deref());
+    if let Some(r) = &rc.ratio {
+        mode.push_str(&format!(" (scale {r})"));
+    }
+    let res = match (&rc.internal, &rc.output) {
+        (Some(i), Some(o)) => format!("{i}, shown at {o}"),
+        (None, Some(o)) => format!("{o} output; render size not reported"),
+        (Some(i), None) => format!("{i}; output size not reported"),
+        (None, None) => "Not reported".into(),
+    };
+    vec![
+        ("Ray tracing".into(), rc_word(rc.rt.as_deref())),
+        ("Upscaler".into(), up),
+        ("Upscaler mode".into(), mode),
+        ("Render resolution".into(), res),
+        ("Frame generation".into(), frame_gen_plain(rc)),
+        ("Anti-Lag 2".into(), rc_word(rc.anti_lag.as_deref())),
+    ]
+}
+
 /// The Fixed-preset vs measured render config warning, when the observed render config
 /// contradicts the preset; `None` for old runs without a render config or when they match.
 pub fn preset_mismatch_text(preset: Option<&str>, rc: Option<&mbench_score::render::RenderConfig>) -> Option<String> {
@@ -564,6 +640,20 @@ pub fn missing_text(missing: &[u32], left_out: &[(u32, String)]) -> String {
     if parts.is_empty() { "some scenes are missing".to_string() } else { parts.join("; ") }
 }
 
+/// A scene as the notes name it: "Scene 2 (Flight 1)" with its plain label (0.1.3:
+/// was the table id, "Scene 2 (flight hwy)"), the unscored check scene "Check scene",
+/// "Scene N" when the pack table does not name it.
+fn note_scene(pack_id: &str, n: u32) -> String {
+    let label = scene_label(pack_id, n);
+    if label.is_empty() {
+        return format!("Scene {}", n + 1);
+    }
+    match crate::args::scene_plain(&scene_key(&label), n) {
+        p if p == "Check" => "Check scene".into(),
+        p => format!("Scene {} ({p})", n + 1),
+    }
+}
+
 fn warnings(c: &Card, pack_id: &str, have_pm: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut add = |s: String| {
@@ -577,20 +667,22 @@ fn warnings(c: &Card, pack_id: &str, have_pm: bool) -> Vec<String> {
     }
     // A-4: the card's memory budget fell inside a window.
     for s in c.scenes.iter().filter(|s| s.vram_drop) {
-        add(format!("VRAM drop in scene {} ({}): the card's memory budget fell 5 % or more during a window, so its fps may be lower for that reason", s.scene + 1, scene_label(pack_id, s.scene)));
+        let who = note_scene(pack_id, s.scene);
+        let who = who.strip_prefix("Scene ").map_or_else(|| who.replacen("Check", "check", 1), |r| format!("scene {r}"));
+        add(format!("VRAM drop in {who}: the card's memory budget fell 5 % or more during a window, so its fps may be lower for that reason"));
     }
     for l in &c.launches {
         for e in &l.excluded {
             let Some((head, codes)) = e.split_once(": ") else { continue };
             let who = match head.strip_prefix("scene ").and_then(|n| n.parse::<u32>().ok()) {
-                Some(n) => {
-                    let name = scene_label(pack_id, n);
-                    if name.is_empty() { format!("Scene {}", n + 1) } else { format!("Scene {} ({name})", n + 1) }
-                }
+                Some(n) => note_scene(pack_id, n),
                 None => "Run".to_string(),
             };
             for code in codes.split(", ").filter(|c| !c.is_empty()) {
-                add(format!("{who}: {}", plain_code(code)));
+                // 0.1.3: the same plain sentence as the "Notes from the run" card;
+                // the short phrase only for a code that card does not know
+                // (it used to print `director budget`).
+                add(format!("{who}: {}", run_end_note(code).unwrap_or_else(|| plain_code(code))));
             }
         }
     }
@@ -676,10 +768,10 @@ fn setup_lines(c: &Card, gpu_source: GpuSource) -> Vec<(String, String)> {
     add("Preset", c.preset.first().cloned());
     // smallfix item 6: the program the game ran as (a runtime's own engine exe).
     add(GAME_PROGRAM, (!c.engine_exe.is_empty()).then(|| c.engine_exe.join(", ")));
-    // cardfix: the render config's phrase (`off, fsr`), as the card's `Frame generation:` line;
+    // cardfix: the render config's phrase (0.1.3: in plain words, `Off`), as the card's `Frame generation:` line;
     // the layer's FGOutput label (a generator name, never on/off) only for a run without one.
     let fg_row = match &c.render_config {
-        Some(rc) => Some(rc.frame_gen_text().unwrap_or_else(|| "unknown".to_string())),
+        Some(rc) => Some(frame_gen_plain(rc)),
         None => c.frame_gen.clone().or_else(|| c.frame_gen_on.then(|| "on".to_string())),
     };
     add("Frame generation", fg_row);
@@ -1011,8 +1103,13 @@ fn adapter_gpu_from_dir(dir: &Path) -> Option<GpuInfo> {
 pub fn run_end_codes_of(text: &str) -> Vec<String> {
     let Some(line) = text.lines().rev().find(|l| l.contains("\"code\":\"RUN_END\"")) else { return Vec::new() };
     let codes = json_member_start(line, "attrs").and_then(|p| json_span_at(line, p)).and_then(|(attrs, _)| json_field_str(attrs, "codes")).unwrap_or_default();
+    note_codes(codes.split(','))
+}
+
+/// Code tokens only (upper case, digits, `_`, at most 48 bytes), first of each kept.
+fn note_codes<'a>(codes: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for c in codes.split(',').map(str::trim) {
+    for c in codes.map(str::trim) {
         let ok = !c.is_empty() && c.len() <= 48 && c.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
         if ok && !out.iter().any(|x| x == c) {
             out.push(c.to_string());
@@ -1021,8 +1118,16 @@ pub fn run_end_codes_of(text: &str) -> Vec<String> {
     out
 }
 
-/// The `RUN_END` codes for a run folder: its own run log, else (a session part) its launch folder's.
+/// The run's note codes for a run folder: a part of a one-launch run uses its own
+/// `pack-run.json` codes (0.1.3: only its own scenes' codes plus the launch's; its
+/// copied run log lists the whole launch's, which showed DIRECTOR_STALL on every
+/// part); else the `RUN_END` codes of its own run log, else its launch folder's.
 fn run_end_codes_for_dir(dir: &Path) -> Vec<String> {
+    if dir.join("session-part.json").is_file() {
+        if let Some(rec) = read_capped_text(&dir.join(mbench_score::record::FILE), 4 * 1024 * 1024).and_then(|t| mbench_score::record::PackRunRecord::parse(&t)) {
+            return note_codes(rec.codes.iter().map(String::as_str));
+        }
+    }
     let read = |d: &Path| read_capped_text(&d.join("lbench.log.jsonl"), 16 * 1024 * 1024);
     read(dir).or_else(|| session_launch_dir(dir).and_then(|b| read(&b))).map(|t| run_end_codes_of(&t)).unwrap_or_default()
 }
@@ -1377,7 +1482,8 @@ impl Report {
             o.push_str(&format!("Preset {preset}\n"));
         }
         if let Some(rc) = &self.render_config {
-            o.push_str(&format!("Render config: {}\n", rc.summary()));
+            let rows: Vec<String> = render_config_rows(rc).into_iter().map(|(k, v)| format!("{k} {v}")).collect();
+            o.push_str(&format!("Render config: {}\n", rows.join("; ")));
         }
         if self.quick {
             o.push_str("Run length: Standard benchmark (shortened)\n");
@@ -1585,6 +1691,59 @@ mod tests {
         assert!(!plain.setup.iter().any(|(k, _)| k == GAME_PROGRAM) && !plain.warnings.iter().any(|w| w.contains("ADAPTER_MISMATCH")));
     }
 
+    /// 0.1.3 fault: the Summary note read "Scene 1 (sanity spin): director
+    /// budget". It now uses the "Notes from the run" sentence and the label
+    /// "Check scene".
+    #[test]
+    fn excluded_scene_notes_use_the_run_note_sentence_and_check_label() {
+        let mut c = card();
+        c.pack_id = vec!["v02".into()];
+        c.launches[0].excluded = vec!["scene 0: DIRECTOR_BUDGET".into(), "scene 1: SOME_NEW_CODE".into()];
+        let r = from_card(&c, &[]);
+        let want = format!("Check scene: {}", run_end_note("DIRECTOR_BUDGET").unwrap());
+        assert!(r.warnings.contains(&want), "{:?}", r.warnings);
+        assert!(r.warnings.contains(&"Scene 2 (Flight 1): some new code".to_string()), "{:?}", r.warnings);
+        assert!(!r.warnings.iter().any(|w| w.contains("sanity spin") || w.contains("director budget")), "{:?}", r.warnings);
+    }
+
+    /// 0.1.3 fault: every part of a one-launch run showed the launch's whole code
+    /// list under "Notes from the run". A part reads its own record's codes.
+    #[test]
+    fn a_session_part_shows_only_its_own_run_notes() {
+        let t = mbench_testkit::temp();
+        let line = r#"{"t_ms":9,"attrs":{"codes":"DIRECTOR_STALL,PM_NOT_CAPTURED","status":"ok","valid":true},"code":"RUN_END","level":"INFO"}"#;
+        let rec = |codes: &[&str]| mbench_score::record::PackRunRecord::new("v02-drive", &"0".repeat(64), 1797255638490, Some(0)).with_codes(codes).to_json();
+        let part = mbench_testkit::mkdir(t.path(), "director-1797255638490-p2");
+        mbench_testkit::put(&part, "lbench.log.jsonl", format!("{line}\n"));
+        mbench_testkit::put(&part, "session-part.json", r#"{"schema":"mbench-session-part/1","launch_folder":"director-1797255638490","part":2,"of":2}"#);
+        mbench_testkit::put(&part, mbench_score::record::FILE, rec(&["PM_NOT_CAPTURED"]));
+        assert_eq!(run_end_codes_for_dir(&part), ["PM_NOT_CAPTURED"]);
+        // A single run keeps reading its run log.
+        let single = mbench_testkit::mkdir(t.path(), "director-1797255638491");
+        mbench_testkit::put(&single, "lbench.log.jsonl", format!("{line}\n"));
+        mbench_testkit::put(&single, mbench_score::record::FILE, rec(&["PM_NOT_CAPTURED"]));
+        assert_eq!(run_end_codes_for_dir(&single), ["DIRECTOR_STALL", "PM_NOT_CAPTURED"]);
+    }
+
+    /// 0.1.3 fault: summary notes named scenes by their table ids in brackets
+    /// ("Scene 2 (flight hwy)", "VRAM drop in scene 3 (flight city entry)").
+    #[test]
+    fn notes_name_scenes_by_plain_labels() {
+        let mut c = card();
+        c.pack_id = vec!["v02".into()];
+        c.launches[0].excluded = vec!["scene 1: WEATHER_UNVERIFIED".into()];
+        c.scenes[1].vram_drop = true;
+        c.scenes[0].vram_drop = true;
+        let r = from_card(&c, &[]);
+        assert!(r.warnings.iter().any(|w| w.starts_with("Scene 2 (Flight 1): ")), "{:?}", r.warnings);
+        assert!(r.warnings.iter().any(|w| w.starts_with("VRAM drop in scene 2 (Flight 1): ")), "{:?}", r.warnings);
+        assert!(r.warnings.iter().any(|w| w.starts_with("VRAM drop in check scene: ")), "{:?}", r.warnings);
+        for w in &r.warnings {
+            assert!(!w.contains("flight hwy") && !w.contains("sanity spin") && !w.contains("flight-"), "{w}");
+        }
+        assert_eq!(note_scene("nope", 4), "Scene 5");
+    }
+
     #[test]
     fn card_becomes_plain_report() {
         let pm = vec![PmWindow { scene: 0, low1_fps: 50.0, p99_ms: 25.0, avg_fps: None, displayed_avg_fps: None, hitch_50: None, secs: None, gpu_bound_pct: None, present_modes: vec![], p50_ms: None, p90_ms: None, p95_ms: None, p999_ms: None, min_frame_fps: None, pct_gt_33ms: None, pct_gt_50ms: None, low_1s_fps: None, low01_fps: None, longest_ms: None }];
@@ -1596,7 +1755,7 @@ mod tests {
         assert_eq!(r.series, vec![(0, 25.0, 20.0)]);
         assert_eq!(r.fp.pack.as_deref(), Some("abababababab"));
         assert_eq!(r.fp.game_build.as_deref(), Some("b3407"));
-        assert!(r.warnings.contains(&"Scene 2 (vista spin): weather not verified".to_string()), "{:?}", r.warnings);
+        assert!(r.warnings.contains(&"Scene 2 (Spin): The game did not confirm the weather the scene asked for. The result still counts.".to_string()), "{:?}", r.warnings);
         assert!(r.warnings.iter().any(|w| w.starts_with("Run: the scripted run was refused")));
         assert!(r.warnings.iter().any(|w| w.contains("Partial result: scene 3 ")));
         assert!(!r.warnings.iter().any(|w| w.contains("No frame-time")), "pm present");
@@ -2007,6 +2166,28 @@ mod tests {
         assert_eq!(metric_warnings_line(&[]), "Warnings: none");
     }
 
+    /// 0.1.3 fault: Details showed "Render resolution - > 2560x1440" and
+    /// "Frame generation off, xess". The rows are plain words now.
+    #[test]
+    fn render_config_rows_are_plain_words() {
+        use mbench_score::render::RenderConfig;
+        let rc = RenderConfig { output: Some("2560x1440".into()), frame_gen_on: Some(false), frame_gen_generator: Some("xess".into()), ..Default::default() };
+        let rows = render_config_rows(&rc);
+        let get = |k: &str| rows.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap();
+        assert_eq!(get("Render resolution"), "2560x1440 output; render size not reported");
+        assert_eq!(get("Frame generation"), "Off");
+        assert_eq!(get("Ray tracing"), "Not reported");
+        for (_, v) in &rows {
+            assert!(!v.contains("- >") && !v.contains("off,") && v != "-", "{v}");
+        }
+        let both = RenderConfig { internal: Some("1707x960".into()), output: Some("2560x1440".into()), frame_gen_on: Some(true), frame_gen_factor: Some("2x".into()), frame_gen_generator: Some("xefg".into()), ..Default::default() };
+        let rows = render_config_rows(&both);
+        assert!(rows.contains(&("Render resolution".into(), "1707x960, shown at 2560x1440".into())), "{rows:?}");
+        assert!(rows.contains(&("Frame generation".into(), "On (2x, XeFG)".into())), "{rows:?}");
+        assert_eq!(frame_gen_plain(&RenderConfig { frame_gen_on: Some(true), ..Default::default() }), "On");
+        assert_eq!(frame_gen_plain(&RenderConfig::default()), "Not reported");
+    }
+
     #[test]
     fn render_config_reaches_the_report_and_copy_text_while_old_reports_stay_clean() {
         let old = from_card(&card(), &[]);
@@ -2033,7 +2214,7 @@ mod tests {
         let r = from_card(&c, &[]);
         assert_eq!(r.render_config, c.render_config);
         let s = r.summary_text("New");
-        assert!(s.contains("Render config: Ray tracing on; Upscaler fsr31 4.1.2 (OptiScaler 0.9.5-final); Upscaler mode balanced; Render resolution - > 2560x1440; Frame generation on, 2x, xefg; Anti-Lag 2 off"), "{s}");
+        assert!(s.contains("Render config: Ray tracing On; Upscaler FSR 3.1 4.1.2 (OptiScaler 0.9.5-final); Upscaler mode Balanced; Render resolution 2560x1440 output; render size not reported; Frame generation On (2x, XeFG); Anti-Lag 2 Off"), "{s}");
         assert!(!s.contains('\\') && !s.contains(":/") && !s.contains("Users"), "{s}");
     }
 

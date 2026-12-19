@@ -382,17 +382,32 @@ impl Choice {
 
     /// An honest wall-time estimate of the one game launch: one game start (about 3.5 minutes
     /// with the world load and the exit) plus each part's scenes (their settle and window times
-    /// from the pack timelines, plus teleport, streaming and teardown); OL2 estimates, to be
-    /// corrected from live runs.
+    /// from the pack timelines, plus teleport, streaming and teardown). 0.1.3: corrected from
+    /// live 0.1.2 runs, Start click to results page: Extended with explosions 14.9 minutes,
+    /// Night with explosions 11.6, City skyline 17.0 (the explosions part adds about 2).
+    /// Standard keeps its estimate (no new measurement contradicts it).
+    /// [`Choice::duration`] as minutes, for the ETA shown before progress gives a rate
+    /// (0.1.3: the overlay showed "ETA --" for the whole first scene).
+    pub fn minutes(self, explosions: bool) -> u32 {
+        match (self, explosions) {
+            (Choice::Standard, true) | (Choice::Extended, true) => 15,
+            (Choice::Standard, false) | (Choice::Extended, false) => 13,
+            (Choice::Night, true) => 12,
+            (Choice::Night, false) => 10,
+            (Choice::Skyline, _) => 17,
+            (Choice::ExplosionsOnly, _) => 5,
+        }
+    }
+
     pub fn duration(self, explosions: bool) -> &'static str {
         match (self, explosions) {
             (Choice::Standard, true) => "About 15 minutes",
             (Choice::Standard, false) => "About 13 minutes",
-            (Choice::Extended, true) => "About 20 minutes",
-            (Choice::Extended, false) => "About 18 minutes",
-            (Choice::Night, true) => "About 15 minutes",
-            (Choice::Night, false) => "About 13 minutes",
-            (Choice::Skyline, _) => "About 18 minutes",
+            (Choice::Extended, true) => "About 15 minutes",
+            (Choice::Extended, false) => "About 13 minutes",
+            (Choice::Night, true) => "About 12 minutes",
+            (Choice::Night, false) => "About 10 minutes",
+            (Choice::Skyline, _) => "About 17 minutes",
             (Choice::ExplosionsOnly, _) => "About 5 minutes",
         }
     }
@@ -477,6 +492,44 @@ pub fn argv_session(parts: &[Pack], repo: &Path, presentmon: bool, fx_opt_in: bo
     }
     v.extend(setup.extra_args().into_iter().map(OsString::from));
     Some(Ok(v))
+}
+
+/// Maps a raw scene table name to a short display name (plain, no spoilers):
+/// "combat" reads "Close explosions", an unknown key "Scene N". 0.1.3: here (beside
+/// the scene table) so the running screen, the overlay and the notes share it.
+pub fn scene_plain(raw: &str, index: u32) -> String {
+    let key: String = raw.trim().to_ascii_lowercase().replace([' ', '_'], "-");
+    let name = match key.as_str() {
+        "sanity-spin" | "check" => "Check",
+        "flight-hwy" | "flight-highway" => "Flight 1",
+        "flight-city-entry" => "Flight 2",
+        "flight-low-square" => "Flight 3",
+        "drive" => "Drive",
+        "drive-highway-fast" => "Fast drive",
+        "drive-city" => "City drive",
+        "combat" | "fx-port" | "close-explosions" => "Close explosions",
+        "city-pan-1" => "City 1",
+        "city-pan-3" => "City 2",
+        "city-telephoto" => "City 3",
+        "night-pan-1" => "Night city 1",
+        "night-pan-3" => "Night city 2",
+        "night-city-telephoto" => "Night city 3",
+        "vista-static" => "Vista",
+        "vista-spin" => "Spin",
+        "town-dolly" => "Town",
+        "road-flight" => "Road",
+        "city-traffic" => "City traffic",
+        "city-heavy" => "City heavy",
+        "pan" | "dolly" | "flight" => {
+            return match key.as_str() {
+                "pan" => "Pan".to_string(),
+                "dolly" => "Dolly".to_string(),
+                _ => "Flight".to_string(),
+            }
+        }
+        _ => return format!("Scene {}", index + 1),
+    };
+    name.to_string()
 }
 
 /// The scene name of 1-based scene `n` of `pack`, or `""`.
@@ -767,6 +820,28 @@ mod tests {
         assert!(!v.contains(&"--spawn".to_string()) && !v.contains(&"--fx".to_string()));
         assert_eq!(argv(Pack::V02Fx, repo, false, false), Err(ArgsErr::FxNotOptedIn));
         assert_eq!(argv(Pack::V02NightFx, repo, false, false), Err(ArgsErr::FxNotOptedIn));
+    }
+
+    /// 0.1.3 fault: the estimates were too high against live runs (Extended with
+    /// explosions took 14.9 minutes, shown 20; Night 11.6, shown 15; City skyline 17.0,
+    /// shown 18). The shown values follow the measurements.
+    #[test]
+    fn durations_follow_the_live_runs() {
+        let want = [
+            (Choice::Standard, true, "About 15 minutes"),
+            (Choice::Standard, false, "About 13 minutes"),
+            (Choice::Extended, true, "About 15 minutes"),
+            (Choice::Extended, false, "About 13 minutes"),
+            (Choice::Night, true, "About 12 minutes"),
+            (Choice::Night, false, "About 10 minutes"),
+            (Choice::Skyline, true, "About 17 minutes"),
+            (Choice::Skyline, false, "About 17 minutes"),
+            (Choice::ExplosionsOnly, true, "About 5 minutes"),
+        ];
+        for (c, fx, d) in want {
+            assert_eq!(c.duration(fx), d, "{c:?} {fx}");
+            assert_eq!(format!("About {} minutes", c.minutes(fx)), d, "the ETA plan matches the shown estimate");
+        }
     }
 
     use super::*;

@@ -2,8 +2,9 @@
 //! The project's web addresses, as compile-time constants, and one way to
 //! open them in the default browser. Nothing here takes an address from a
 //! caller, a file or the network. The browser is started from `spawn.rs`
-//! (the only file allowed to start processes; the shell-execute API is
-//! forbidden crate-wide by `tests/gates.rs`).
+//! (the only file allowed to start processes), through the shell's "open"
+//! verb on a checked address; `tests/gates.rs` allows that one call there
+//! and nowhere else.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Link {

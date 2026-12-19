@@ -84,17 +84,114 @@ fn forbidden() -> Vec<String> {
     ])
 }
 
+/// 0.1.3 named edit: web pages open through the shell's "open" verb (the
+/// approval address given to explorer.exe opened the Documents folder). Only
+/// in spawn.rs, only these two exact lines: the import and the call with the
+/// literal "open" verb. Every other line naming that API still fails.
+fn named_open_verb_line(file: &str, line: &str) -> bool {
+    let import = ["use windows::Win32::UI::Shell::", "Shell", "ExecuteW;"].concat();
+    let call = ["let r = ", "Shell", "ExecuteW(None, w!(\"open\"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);"].concat();
+    file == "spawn.rs" && (line.trim() == import || line.trim() == call)
+}
+
+/// 0.1.3 follow-up: each named open-verb line occurs exactly once in spawn.rs,
+/// and the call sits inside `fn shell_open_web`, after its `web_url_ok` check.
+/// A second copy of either line, or a call anywhere else, is a violation.
+fn open_verb_placement(text: &str) -> Vec<String> {
+    let import = ["use windows::Win32::UI::Shell::", "Shell", "ExecuteW;"].concat();
+    let call = ["let r = ", "Shell", "ExecuteW(None, w!(\"open\"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);"].concat();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut bad = Vec::new();
+    let imports = lines.iter().filter(|l| l.trim() == import).count();
+    if imports != 1 {
+        bad.push(format!("open-verb import occurs {imports} times (must be once)"));
+    }
+    let calls: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.trim() == call).map(|(i, _)| i).collect();
+    if calls.len() != 1 {
+        bad.push(format!("open-verb call occurs {} times (must be once)", calls.len()));
+        return bad;
+    }
+    let c = calls[0];
+    let Some(f) = lines.iter().position(|l| l.starts_with("fn shell_open_web(")) else {
+        bad.push("no fn shell_open_web".to_string());
+        return bad;
+    };
+    let end = lines[f..].iter().position(|l| *l == "}").map(|e| f + e);
+    let inside = f < c && end.is_some_and(|e| c < e);
+    if !inside || !lines[f..c].iter().any(|l| l.trim() == "if !web_url_ok(url) {") {
+        bad.push(format!("open-verb call (line {}) is not inside fn shell_open_web after its web_url_ok check", c + 1));
+    }
+    bad
+}
+
+/// A minimal spawn.rs shape that passes [`open_verb_placement`], for its self-tests.
+fn open_verb_sample() -> String {
+    [
+        "fn shell_open_web(url: &str) -> bool {\n",
+        "    use windows::Win32::UI::Shell::", "Shell", "ExecuteW;\n",
+        "    if !web_url_ok(url) {\n        return false;\n    }\n",
+        "    unsafe {\n        let r = ", "Shell", "ExecuteW(None, w!(\"open\"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);\n    }\n",
+        "}\n",
+    ]
+    .concat()
+}
+
+fn open_verb_self_tests() {
+    let ok = open_verb_sample();
+    assert!(open_verb_placement(&ok).is_empty(), "{:?}", open_verb_placement(&ok));
+    let call = ok.lines().find(|l| l.contains("let r = ")).unwrap().to_string();
+    let import = ok.lines().find(|l| l.contains("use windows::Win32::UI::Shell::")).unwrap().to_string();
+    // A second copy of the call, in another function or the same one, fails.
+    assert!(!open_verb_placement(&format!("{ok}fn other() {{\n{call}\n}}\n")).is_empty());
+    assert!(!open_verb_placement(&ok.replacen(&call, &format!("{call}\n{call}"), 1)).is_empty());
+    // A second copy of the import fails.
+    assert!(!open_verb_placement(&format!("{import}\n{ok}")).is_empty());
+    // The call before the check, or with no check, fails.
+    let check = "    if !web_url_ok(url) {\n        return false;\n    }\n";
+    assert!(!open_verb_placement(&ok.replace(check, "")).is_empty());
+    let moved = ok.replace(check, "").replace("    }\n}\n", &format!("    }}\n{check}}}\n"));
+    assert!(!open_verb_placement(&moved).is_empty());
+    // The call only outside fn shell_open_web fails.
+    let outside = format!("{}fn other() {{\n{call}\n}}\n", ok.replace(&format!("{call}\n"), ""));
+    assert!(!open_verb_placement(&outside).is_empty());
+}
+
+fn forbidden_hits(file: &str, text: &str, ps: &[String]) -> Vec<String> {
+    let shell = ["Shell", "Execute"].concat();
+    let mut bad = Vec::new();
+    for (n, l) in code_lines(text) {
+        for p in ps {
+            if l.contains(p.as_str()) && !(*p == shell && named_open_verb_line(file, l)) {
+                bad.push(format!("{file}:{n}: {p}"));
+            }
+        }
+    }
+    bad
+}
+
 #[test]
 fn no_forbidden_api_in_any_source_line() {
     let ps = forbidden();
     let mut bad = Vec::new();
     for (f, t) in sources() {
-        bad.extend(hits(&f, &t, &ps));
+        bad.extend(forbidden_hits(&f, &t, &ps));
     }
     assert!(bad.is_empty(), "forbidden APIs:\n{}", bad.join("\n"));
     // The matcher fires.
-    assert!(!hits("x.rs", &["unsafe { SetForeground", "Window(h) };"].concat(), &ps).is_empty());
-    assert!(!hits("x.rs", &["let _ = child.ki", "ll();"].concat(), &ps).is_empty());
+    assert!(!forbidden_hits("x.rs", &["unsafe { SetForeground", "Window(h) };"].concat(), &ps).is_empty());
+    assert!(!forbidden_hits("x.rs", &["let _ = child.ki", "ll();"].concat(), &ps).is_empty());
+    // 0.1.3: the named open-verb lines pass only in spawn.rs and only with "open".
+    let call = ["        let r = ", "Shell", "ExecuteW(None, w!(\"open\"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);"].concat();
+    assert!(forbidden_hits("spawn.rs", &call, &ps).is_empty());
+    assert!(!forbidden_hits("ui.rs", &call, &ps).is_empty());
+    assert!(!forbidden_hits("spawn.rs", &call.replace("\"open\"", "\"edit\""), &ps).is_empty());
+    assert!(!forbidden_hits("spawn.rs", &call.replace("ExecuteW(", "ExecuteExW("), &ps).is_empty());
+    // Each named line exactly once, the call inside shell_open_web after its check.
+    let spawn: Vec<String> = sources().into_iter().filter(|(f, _)| f == "spawn.rs").map(|(_, t)| t).collect();
+    assert_eq!(spawn.len(), 1, "spawn.rs not found");
+    let placed = open_verb_placement(&spawn[0]);
+    assert!(placed.is_empty(), "{}", placed.join("\n"));
+    open_verb_self_tests();
 }
 
 /// SECUI-5: the game window is never written to. Window-changing calls live in

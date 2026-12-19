@@ -18,7 +18,8 @@ scored. `pack run` prints one card per part, each headed `=== PART i of N: <pack
 of all; not shown when the parts differ in run length, preset, score basis or settings mode).
 
 `pack-run.json` fields added without a schema change (older records simply lack them): `codes`, the run's final codes
-in order (the `codes:` line, so tools need not parse text; a part carries the codes of its whole launch), and
+in order (the `codes:` line, so tools need not parse text; since 0.1.3 a part carries the launch-wide codes and only the scene codes of its own scenes, from its sliced
+director log; the full list stays in the launch folder's run log), and
 `engine_exe`, the file name of the program the game ran as (`larp.exe`, or a launcher runtime's engine exe).
 
 Rules (a violation is refused with `SESSION_CHAIN` before any launch; run those packs one launch each):

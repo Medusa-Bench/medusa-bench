@@ -1242,7 +1242,7 @@ impl App {
         let bh = block.as_ref().map_or(0, |t| 8 + wrap_h(ui.cv, t, Font::regular(13), inner_w));
         // The manual way (path, upload page) only while no upload panel is open.
         // 0.1.2: the file the user saved (where they chose), never the run folder's own copy.
-        let path = self.saved_path.as_ref().filter(|_| idle).map(|p| p.display().to_string());
+        let path = self.saved_path.as_ref().filter(|_| idle).map(|p| if self.save_cancelled { format!("Saved earlier: {}", p.display()) } else { p.display().to_string() });
         let path_h = path.as_ref().map_or(0, |t| 8 + wrap_h(ui.cv, t, Font::medium(13), inner_w));
         let how = "To upload by hand: click Open upload page, click Browse on the page, paste the path into the file name box and press Enter.";
         let is_share = self.saved_path.as_ref().and_then(|p| p.extension()).is_some_and(|e| e.eq_ignore_ascii_case(mbench_score::share::EXT));
@@ -1333,7 +1333,8 @@ impl App {
             iy += 8;
             let mm = wrap_h(ui.cv, &msg, Font::regular(13), inner_w);
             let ok = msg.starts_with("Saved") || msg.starts_with("Results copied.") || msg.starts_with("Path copied.");
-            ui.text_wrap(Rc::new(ix, iy, inner_w, mm), &msg, Font::regular(13), if ok { th::OK } else { th::WARN });
+            let calm = msg == super::SAVE_CANCELLED_TEXT;
+            ui.text_wrap(Rc::new(ix, iy, inner_w, mm), &msg, Font::regular(13), if ok { th::OK } else if calm { th::DIM } else { th::WARN });
         }
         ui.pop_modal();
     }
@@ -1353,7 +1354,10 @@ impl App {
             UploadStage::Idle => return v,
             UploadStage::Consent => {
                 v.push(Row::Gap(14));
-                v.push(Row::Text("Upload this result to medusabench.com?".into(), Font::semibold(14), th::FG_TITLE));
+                let names: Vec<String> = self.upload_parts().into_iter().map(|(n, _)| n).collect();
+                v.push(Row::Text(crate::upload::consent_title(names.len()), Font::semibold(14), th::FG_TITLE));
+                v.push(Row::Gap(4));
+                v.push(Row::Text(crate::upload::consent_sent_line(&names), Font::regular(13), th::FG));
                 for line in crate::upload::CONSENT_LINES {
                     v.push(Row::Gap(4));
                     v.push(Row::Text(line.into(), Font::regular(13), th::FG));

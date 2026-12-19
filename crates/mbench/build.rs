@@ -17,7 +17,7 @@ const PREFERRED_SDK_VERSION: &str = "10.0.19041.0";
 /// The build tag compiled into a plain (non-release) build: `v` + the workspace version
 /// with an `-rc1` suffix (a test of mbench-fetch checks the prefix), so it is never taken for
 /// the release itself; release builds set `MBENCH_BUILD_TAG`.
-const DEFAULT_BUILD_TAG: &str = "v0.1.2-rc1";
+const DEFAULT_BUILD_TAG: &str = "v0.1.3-rc1";
 
 fn main() {
     emit_build_tag();

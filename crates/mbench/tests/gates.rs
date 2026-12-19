@@ -525,18 +525,92 @@ fn s5_14b_process_creation_only_in_spawn() {
 
 /// No elevation anywhere: in no source line (comments included) and no
 /// manifest. Case-insensitive.
+///
+/// 0.1.3 named edit: the launcher opens web pages with the shell's "open"
+/// verb (explorer.exe split the approval address at `=` and opened the
+/// Documents folder). In `mbench-ui/src/spawn.rs` only, exactly two lines may
+/// name that API: its import, and a call whose verb is the literal "open".
+/// Any other verb, form or file stays a violation (and the elevation verb is refused
+/// everywhere by the first pattern).
 fn elevation_violations(path: &Path, text: &str) -> Vec<String> {
     let ps: Vec<String> = pats(&[["ru", "nas"], ["Shell", "Execute"], ["restart_as", "_admin"], ["SeDebug", "Privilege"], ["AdjustToken", "Privileges"], ["requireAdmin", "istrator"]]).into_iter().map(|p| p.to_lowercase()).collect();
+    let shell = ["Shell", "Execute"].concat().to_lowercase();
+    let ui_spawn = ends_with(path, &["mbench-ui", "src", "spawn.rs"]);
+    let open_import = ["use windows::Win32::UI::Shell::", "Shell", "ExecuteW;"].concat();
+    let open_call = ["let r = ", "Shell", "ExecuteW(None, w!(\"open\"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);"].concat();
     let mut bad = Vec::new();
-    for (i, l) in text.lines().enumerate() {
-        let l = l.to_lowercase();
+    for (i, raw) in text.lines().enumerate() {
+        let l = raw.to_lowercase();
+        let named = ui_spawn && (raw.trim() == open_import || raw.trim() == open_call);
         for p in &ps {
-            if l.contains(p.as_str()) {
+            if l.contains(p.as_str()) && !(named && *p == shell) {
                 bad.push(format!("{}:{}: {p}", path.display(), i + 1));
             }
         }
     }
     bad
+}
+
+/// 0.1.3 follow-up: each named open-verb line occurs exactly once in spawn.rs,
+/// and the call sits inside `fn shell_open_web`, after its `web_url_ok` check.
+/// A second copy of either line, or a call anywhere else, is a violation.
+fn open_verb_placement(text: &str) -> Vec<String> {
+    let import = ["use windows::Win32::UI::Shell::", "Shell", "ExecuteW;"].concat();
+    let call = ["let r = ", "Shell", "ExecuteW(None, w!(\"open\"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);"].concat();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut bad = Vec::new();
+    let imports = lines.iter().filter(|l| l.trim() == import).count();
+    if imports != 1 {
+        bad.push(format!("open-verb import occurs {imports} times (must be once)"));
+    }
+    let calls: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.trim() == call).map(|(i, _)| i).collect();
+    if calls.len() != 1 {
+        bad.push(format!("open-verb call occurs {} times (must be once)", calls.len()));
+        return bad;
+    }
+    let c = calls[0];
+    let Some(f) = lines.iter().position(|l| l.starts_with("fn shell_open_web(")) else {
+        bad.push("no fn shell_open_web".to_string());
+        return bad;
+    };
+    let end = lines[f..].iter().position(|l| *l == "}").map(|e| f + e);
+    let inside = f < c && end.is_some_and(|e| c < e);
+    if !inside || !lines[f..c].iter().any(|l| l.trim() == "if !web_url_ok(url) {") {
+        bad.push(format!("open-verb call (line {}) is not inside fn shell_open_web after its web_url_ok check", c + 1));
+    }
+    bad
+}
+
+/// A minimal spawn.rs shape that passes [`open_verb_placement`], for its self-tests.
+fn open_verb_sample() -> String {
+    [
+        "fn shell_open_web(url: &str) -> bool {\n",
+        "    use windows::Win32::UI::Shell::", "Shell", "ExecuteW;\n",
+        "    if !web_url_ok(url) {\n        return false;\n    }\n",
+        "    unsafe {\n        let r = ", "Shell", "ExecuteW(None, w!(\"open\"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);\n    }\n",
+        "}\n",
+    ]
+    .concat()
+}
+
+fn open_verb_self_tests() {
+    let ok = open_verb_sample();
+    assert!(open_verb_placement(&ok).is_empty(), "{:?}", open_verb_placement(&ok));
+    let call = ok.lines().find(|l| l.contains("let r = ")).unwrap().to_string();
+    let import = ok.lines().find(|l| l.contains("use windows::Win32::UI::Shell::")).unwrap().to_string();
+    // A second copy of the call, in another function or the same one, fails.
+    assert!(!open_verb_placement(&format!("{ok}fn other() {{\n{call}\n}}\n")).is_empty());
+    assert!(!open_verb_placement(&ok.replacen(&call, &format!("{call}\n{call}"), 1)).is_empty());
+    // A second copy of the import fails.
+    assert!(!open_verb_placement(&format!("{import}\n{ok}")).is_empty());
+    // The call before the check, or with no check, fails.
+    let check = "    if !web_url_ok(url) {\n        return false;\n    }\n";
+    assert!(!open_verb_placement(&ok.replace(check, "")).is_empty());
+    let moved = ok.replace(check, "").replace("    }\n}\n", &format!("    }}\n{check}}}\n"));
+    assert!(!open_verb_placement(&moved).is_empty());
+    // The call only outside fn shell_open_web fails.
+    let outside = format!("{}fn other() {{\n{call}\n}}\n", ok.replace(&format!("{call}\n"), ""));
+    assert!(!open_verb_placement(&outside).is_empty());
 }
 
 /// Manifests and build inputs: every `Cargo.toml`, `*.manifest`, `*.rc` and
@@ -573,6 +647,24 @@ fn s5_14b_no_elevation() {
     assert!(!elevation_violations(f, &["// uses Shell", "ExecuteW"].concat()).is_empty());
     assert!(!elevation_violations(f, &["args.push(\"--restart_as", "_admin\");"].concat()).is_empty());
     assert!(!elevation_violations(Path::new("crates/mbench/mbench.manifest"), &["<requestedExecutionLevel level=\"requireAdmin", "istrator\"/>"].concat()).is_empty());
+    // 0.1.3 named edit: only the import and the "open" call, only in the launcher's spawn.rs.
+    let ui = Path::new("crates/mbench-ui/src/spawn.rs");
+    let import = ["    use windows::Win32::UI::Shell::", "Shell", "ExecuteW;"].concat();
+    let call = ["        let r = ", "Shell", "ExecuteW(None, w!(\"open\"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);"].concat();
+    assert!(elevation_violations(ui, &import).is_empty());
+    assert!(elevation_violations(ui, &call).is_empty());
+    assert!(!elevation_violations(ui, &call.replace("\"open\"", "\"ru\u{6e}as\"")).is_empty());
+    assert!(!elevation_violations(ui, &call.replace("\"open\"", "\"edit\"")).is_empty());
+    assert!(!elevation_violations(ui, &call.replace("ExecuteW(", "ExecuteExW(")).is_empty());
+    assert!(!elevation_violations(ui, &["// the Shell", "ExecuteW API"].concat()).is_empty());
+    assert!(!elevation_violations(Path::new("crates/mbench-ui/src/ui.rs"), &call).is_empty());
+    assert!(!elevation_violations(Path::new("crates/mbench/src/spawn.rs"), &call).is_empty());
+    // Each named line exactly once, the call inside shell_open_web after its check.
+    let spawn: Vec<String> = sources().into_iter().filter(|(p, _)| ends_with(p, &["mbench-ui", "src", "spawn.rs"])).map(|(_, t)| t).collect();
+    assert_eq!(spawn.len(), 1, "mbench-ui/src/spawn.rs not found");
+    let placed = open_verb_placement(&spawn[0]);
+    assert!(placed.is_empty(), "{}", placed.join("\n"));
+    open_verb_self_tests();
 }
 
 /// §4.2 forbidden PresentMon flags and foreign session names: nowhere in any

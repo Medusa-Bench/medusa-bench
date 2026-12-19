@@ -1020,26 +1020,45 @@ pub fn open_folder(dir: &Path) -> bool {
     if s.starts_with(r"\\") || mbench_vicehook::verify::check_path(dir).is_err() || !mbench_detect::fsread::is_plain_dir(dir) {
         return false;
     }
+    let Some(arg) = folder_arg(s) else { return false };
     let Some(sys) = system_dir() else { return false };
     // Explorer lives in the Windows folder, the parent of the system folder.
     let Some(win) = sys.parent() else { return false };
-    Command::new(win.join("explorer.exe")).arg(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().is_ok()
+    Command::new(win.join("explorer.exe")).raw_arg(arg).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().is_ok()
+}
+
+/// 0.1.3: Explorer's command line for a folder, always in quotes (as
+/// [`select_in_folder`] does): unquoted, Explorer splits a folder name at `,`
+/// or `=`. A path holding a quote is refused.
+fn folder_arg(s: &str) -> Option<String> {
+    (!s.contains('"')).then(|| format!("\"{s}\""))
 }
 
 /// Open one of the launcher's own fixed web addresses (`weblink`) in the
-/// default browser through the Windows folder's `explorer.exe`. Only a
-/// compile-time `https://` address with no spaces, quotes or query is taken.
+/// default browser. Only a compile-time `https://` address on one of the
+/// project's hosts is taken (see [`web_url_ok`]).
 pub fn open_web(url: &'static str) -> bool {
-    if !web_url_plain(url) {
-        return false;
-    }
-    let Some(sys) = system_dir() else { return false };
-    let Some(win) = sys.parent() else { return false };
-    Command::new(win.join("explorer.exe")).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().is_ok()
+    open_checked_web(url)
 }
 
-fn web_url_plain(url: &str) -> bool {
-    url.strip_prefix("https://").is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'/' | b'_')))
+/// The longest address the launcher hands to the browser, in bytes.
+const WEB_URL_MAX: usize = 512;
+
+/// The hosts the launcher ever opens in the browser.
+const WEB_HOSTS: [&str; 4] = ["medusabench.com", "github.com", "fluxer.gg", "ko-fi.com"];
+
+/// An address the launcher may hand to the browser: `https://`, a host from
+/// [`WEB_HOSTS`] (exact, lower case), then a path and an optional query made
+/// only of letters, digits and `. - _ / ? =`. No spaces, quotes, `&`, `#`,
+/// `@`, `%`, `..`, backslashes or control characters, and at most
+/// [`WEB_URL_MAX`] bytes.
+fn web_url_ok(url: &str) -> bool {
+    if url.len() > WEB_URL_MAX {
+        return false;
+    }
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let (host, tail) = rest.split_once('/').map_or((rest, ""), |(h, t)| (h, t));
+    WEB_HOSTS.contains(&host) && !tail.contains("..") && tail.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'/' | b'_' | b'?' | b'='))
 }
 
 /// Open the upload approval page for one approval code: the address is built
@@ -1060,15 +1079,48 @@ pub fn open_upload_result(url: &str) -> bool {
     open_checked_web(url)
 }
 
-/// Start the default browser on an address the two functions above checked.
-/// Tests never start a browser (the check result is returned).
+/// The one way the launcher opens a web page: the shell's "open" verb on a
+/// checked address, so Windows starts the default browser with it.
+///
+/// 0.1.3: this used to start `explorer.exe <url>`. Explorer reads `=` and `,`
+/// in its command line as switch separators, so the approval address
+/// (`/device?code=...`) reached it in pieces and it opened the Documents
+/// folder instead of the browser. The address is never given to cmd or
+/// explorer.exe now. Tests never start a browser (the check result is
+/// returned).
 fn open_checked_web(url: &str) -> bool {
+    if !web_url_ok(url) {
+        return false;
+    }
     if cfg!(test) {
         return true;
     }
-    let Some(sys) = system_dir() else { return false };
-    let Some(win) = sys.parent() else { return false };
-    Command::new(win.join("explorer.exe")).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().is_ok()
+    shell_open_web(url)
+}
+
+/// Hand a checked address to the default browser (the ignored live probe
+/// test calls it directly; everything else goes through the checks above).
+fn shell_open_web(url: &str) -> bool {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    if !web_url_ok(url) {
+        return false;
+    }
+    let wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: COM is initialised on this thread for the call (the shell may
+    // use it) and released after; `wide` is NUL-terminated and outlives the
+    // call; the other strings are static or null. The result is an
+    // HINSTANCE-typed code: above 32 means the shell accepted the address.
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let r = ShellExecuteW(None, w!("open"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        if init {
+            CoUninitialize();
+        }
+        r.0 as usize > 32
+    }
 }
 
 // ---------------------------------------------------------------- upload
@@ -1478,12 +1530,62 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn open_web_takes_only_plain_https_addresses() {
-        assert!(web_url_plain("https://medusabench.com/upload"));
-        assert!(web_url_plain("https://fluxer.gg/kppkPHaG"));
-        for bad in ["", "https://", "http://medusabench.com", "https://a.com/x?y", "https://a.com/\"x", "https://a b", "file:///C:/x", "https://a.com/x&calc"] {
-            assert!(!web_url_plain(bad), "{bad}");
+    fn open_web_takes_only_https_addresses_of_our_hosts() {
+        assert!(web_url_ok("https://medusabench.com/upload"));
+        assert!(web_url_ok("https://medusabench.com"));
+        assert!(web_url_ok("https://fluxer.gg/kppkPHaG"));
+        assert!(web_url_ok("https://medusabench.com/device?code=abcd2345"));
+        for l in [crate::weblink::Link::Upload, crate::weblink::Link::Site, crate::weblink::Link::Community, crate::weblink::Link::Repo, crate::weblink::Link::Releases] {
+            assert!(web_url_ok(crate::weblink::url(l)), "{l:?}");
+            assert!(open_web(crate::weblink::url(l)), "{l:?}");
         }
+        for bad in ["", "https://", "http://medusabench.com", "https://a.com/x?y", "https://medusabench.com/\"x", "https://medusabench.com/a b", "file:///C:/x", "https://medusabench.com/x&calc", "https://medusabench.com.evil.example/", "https://user@medusabench.com/", "https://MEDUSABENCH.com/", "https://medusabench.com/x#y", "https://medusabench.com/%2e", "https://medusabench.com/x\\y", "https://medusabench.com:444/", "https://medusabench.com/../x"] {
+            assert!(!web_url_ok(bad), "{bad}");
+            assert!(!open_web(Box::leak(bad.to_string().into_boxed_str())), "{bad}");
+            assert!(!shell_open_web(bad), "{bad}");
+        }
+        // At most 512 bytes.
+        let base = "https://medusabench.com/";
+        let at_max = format!("{base}{}", "a".repeat(WEB_URL_MAX - base.len()));
+        assert!(web_url_ok(&at_max));
+        let over = format!("{at_max}a");
+        assert!(!web_url_ok(&over) && !shell_open_web(&over));
+    }
+
+    /// 0.1.3 live probe (never runs by default; it starts the real default
+    /// browser): `cargo test -p mbench-ui --lib --locked -- --ignored
+    /// live_probe_opens_the_site_in_the_default_browser`.
+    #[test]
+    #[ignore = "opens the real default browser"]
+    fn live_probe_opens_the_site_in_the_default_browser() {
+        assert!(shell_open_web("https://medusabench.com/"), "the shell refused the site address");
+    }
+
+    /// 0.1.3 live probe for the faulty address shape (`/device?code=`): same
+    /// rules as above; run with `--ignored live_probe_opens_the_approval`.
+    #[test]
+    #[ignore = "opens the real default browser"]
+    fn live_probe_opens_the_approval_address_in_the_default_browser() {
+        let url = crate::upload::device_url("abcd2345").unwrap();
+        assert!(shell_open_web(&url), "the shell refused {url}");
+    }
+
+    /// 0.1.3 fault: "Approve in browser" opened the Documents folder because
+    /// the address went to explorer.exe, which splits its command line at
+    /// `=`. Browser addresses must go through the shell's open verb, never
+    /// through explorer.exe or cmd.
+    #[test]
+    fn web_pages_open_through_the_shell_never_explorer_or_cmd() {
+        let src = include_str!("spawn.rs");
+        let start = src.find("pub fn open_web(").unwrap();
+        let end = src.find("// ---------------------------------------------------------------- upload").unwrap();
+        let code: String = src[start..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        for bad in ["explorer.exe", "cmd.exe", "Command::new", "\"start\"", "rundll32"] {
+            assert!(!code.contains(bad), "{bad} in the browser-opening code");
+        }
+        assert!(code.contains("w!(\"open\")"));
+        // The approval page address is accepted as a whole.
+        assert!(open_upload_approval("abcd2345"));
     }
 
     #[test]
@@ -1491,6 +1593,18 @@ pub(crate) mod tests {
         assert!(!open_folder(Path::new(r"\\localhost\c$\Windows")));
         assert!(!open_folder(Path::new(r"C:\Windows\notepad.exe")));
         assert!(!open_folder(Path::new(r"C:\definitely\not\here")));
+    }
+
+    #[test]
+    fn open_folder_quotes_the_folder_for_explorer() {
+        // Explorer splits an unquoted name at `=` and `,`; the whole path goes in quotes.
+        assert_eq!(folder_arg(r"C:\runs\a=b,c").as_deref(), Some(r#""C:\runs\a=b,c""#));
+        assert_eq!(folder_arg(r"C:\runs\with space").as_deref(), Some(r#""C:\runs\with space""#));
+        assert_eq!(folder_arg(r#"C:\runs\a"b"#), None);
+        let src = include_str!("spawn.rs");
+        let start = src.find("pub fn open_folder(").unwrap();
+        let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
+        assert!(body.contains(".raw_arg(arg)") && !body.contains(".arg(dir)"), "{body}");
     }
 
     #[test]

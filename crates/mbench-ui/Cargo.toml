@@ -24,6 +24,7 @@ mbench-detect = { version = "0.1.0", path = "../mbench-detect" }
 mbench-runtime = { version = "0.1.0", path = "../mbench-runtime" }
 mbench-score = { version = "0.1.0", path = "../mbench-score" }
 mbench-sweep = { version = "0.1.0", path = "../mbench-sweep" }
+mbench-update = { version = "0.1.0", path = "../mbench-update" }
 mbench-vicehook = { version = "0.1.0", path = "../mbench-vicehook" }
 windows = { version = "0.101.0", features = [
     "Win32_Foundation",
@@ -44,5 +45,6 @@ windows = { version = "0.101.0", features = [
 
 [dev-dependencies]
 mbench-testkit = { path = "../mbench-testkit" }
+mbench-update = { path = "../mbench-update", features = ["testkit"] }
 # Test-only: the progress module of `mbench` is replayed against the fixtures.
 windows = { version = "0.101.0", features = ["Win32_System_Console"] }

@@ -257,7 +257,7 @@ function Invoke-Refusal([string]$Step, [string[]]$CliArgs, [string]$expectCode) 
 
 $pins = @(
     @{ Rel = 'vicehook\out\ViceHook.dll'; Size = [int64]1039872; Sha = '8e33f6193ec134f386ffcd88c6d2aa9bb9ae156afe7818697a034bce1580f78c' },
-    @{ Rel = 'director\out\lbench-director.asi'; Size = [int64]178176; Sha = 'bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee' },
+    @{ Rel = 'director\out\lbench-director.asi'; Size = [int64]178688; Sha = '2495376089470c5d2e780e958b3a70933b61bdbe7082ea1c67a53a47eb38cc69' },
     @{ Rel = 'presentmon\PresentMon-2.6.1-x64.exe'; Size = [int64]980320; Sha = '809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a' }
 )
 

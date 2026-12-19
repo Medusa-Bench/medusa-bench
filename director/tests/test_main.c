@@ -40,7 +40,7 @@ static int FAILS, PASSES;
 /* R23 find 3: the world restore natives a weather scene's teardown adds
  * (override, unfreeze, wind, time scale, clock pause). */
 #define WORLD_RESTORE_CALLS 5u
-#define MAX_FIX 64
+#define MAX_FIX 96
 typedef struct {
     char name[40];
     char expect[40];
@@ -93,7 +93,13 @@ static void load_fixtures(const char *path)
     }
     for (line = strtok_s(t, "\r\n", &save); line; line = strtok_s(NULL, "\r\n", &save)) {
         char *a, *b;
-        if (line[0] == '#' || NFIX >= MAX_FIX) {
+        if (line[0] == '#') {
+            continue;
+        }
+        if (NFIX >= MAX_FIX) {
+            /* OL2: never drop a fixture silently (the table was full at 64). */
+            printf("FAIL fixture table full: %.39s dropped\n", line);
+            FAILS++;
             continue;
         }
         a = strchr(line, '\t');
@@ -4795,6 +4801,107 @@ static void test_ol1_chain(const char *log_out)
           "OL1: HOST_LOST in the drive scene: stop, unseat, delete; scene 1 never starts");
 }
 
+/* ------------------------------------------------- OL2 several drives */
+
+/* OL2 (every launcher test in one launch): k seated drive scenes (scenes 0..k-1)
+ * then a spawn scene with two spawns (scene k, the highest), the chain-drive-
+ * drive-combat (k = 2) and chain-seat-four (k = 4) fixtures. Every drive gets the
+ * teardown OL1's single drive gets (stop, unseat, delete, wanted restore) before
+ * the next scene, which starts with SCENE <s> RESET right after its GATE; each
+ * scene counts its own vehicles. 1 when every check held. */
+/* OL2: one check of ol2_chain_run; a miss prints its line (diagnostics). */
+static int ol2_ok(int cond, int line)
+{
+    if (!cond) {
+        printf("OL2 detail: check at line %d missed\n", line);
+    }
+    return cond != 0;
+}
+
+static int ol2_chain_run(const char *name, int k, const char *log_out)
+{
+    int s, ok = 1;
+    char a[64], b[64], c[64], d[64];
+    setup(fix(name)->b, fix(name)->len);
+    M.wanted_max_read = 2;
+    steps(1);
+    ok &= ol2_ok(running() && mock_log_count("ARMED") == 1 && M.calls == 0, __LINE__);
+    run_to_end(16000000);
+    ok &= ol2_ok(lb_director_state() == LB_ST_DONE && lb_director_last_code() == 0 && mock_log_has(" END\n") && mock_log_count("SKIP") == 0 && mock_log_count("REFUSE") == 0, __LINE__);
+    for (s = 0; s <= k; s++) {
+        snprintf(a, sizeof a, " TEARDOWN %d 1\n", s);
+        snprintf(b, sizeof b, " SCENE %d SPAWN\n", s);
+        snprintf(c, sizeof c, "lbench-director: SPAWN_GATE %d\n", s);
+        ok &= ol2_ok(mock_log_has(a) && count_sub(M.log, b) == 1 && count_sub(M.hook_log, c) == (s < k ? 1 : 2), __LINE__);
+    }
+    for (s = 1; s <= k; s++) {
+        long td, gate, reset, pin, open;
+        snprintf(a, sizeof a, " TEARDOWN %d 1\n", s - 1);
+        snprintf(b, sizeof b, " SCENE %d GATE\n", s);
+        snprintf(c, sizeof c, " SCENE %d RESET\n", s);
+        snprintf(d, sizeof d, " SCENE %d PIN\n", s);
+        td = log_pos(a);
+        gate = log_pos(b);
+        reset = log_pos(c);
+        pin = log_pos(d);
+        snprintf(d, sizeof d, " SCENE %d MEASURE_OPEN\n", s);
+        open = log_pos(d);
+        ok &= ol2_ok(td >= 0 && td < gate && gate < reset && reset < pin && pin < open && count_sub(M.log, c) == 1, __LINE__);
+    }
+    ok &= ol2_ok(!mock_log_has(" SCENE 0 RESET\n") && count_sub(M.log, " RESET\n") == k, __LINE__);
+    /* Each drive seated, stopped and unseated once; the player out at the end. */
+    ok &= ol2_ok(mock_calls_of(LB_DN_VEH_SEAT) == (uint64_t)k && mock_calls_of(LB_DN_UNSEAT) == (uint64_t)k && M.stop_n == (uint32_t)k && !M.seated, __LINE__);
+    ok &= ol2_ok(count_sub(M.log, " SEAT\n") == k, __LINE__);
+    /* The wanted cap read and restored once per scene with a wanted record
+     * (every drive and the spawn scene; the read is in the call set of a plan
+     * with a seat). */
+    /* SET_MAX_WANTED_LEVEL is both the plan's set and the restore native: one
+     * set and one restore per such scene. */
+    ok &= ol2_ok(mock_calls_of(LB_DN_WANTED_GET_MAX) == (uint64_t)(k + 1) && mock_calls_of(LB_DN_WANTED_RESTORE) == (uint64_t)(2 * (k + 1)), __LINE__);
+    /* The mock tracks the newest vehicle only (an older one reads as gone): one
+     * delete per drive scene, one for the last scene; none left, none bad. */
+    ok &= ol2_ok(M.spawn_calls == (uint32_t)(k + 2) && mock_calls_of(LB_DN_VEH_DELETE) == (uint64_t)(k + 1) && mock_calls_of(LB_DN_VEH_MISSION) == (uint64_t)(k + 1) && !M.veh_exists && M.del_bad == 0, __LINE__);
+    ok &= ol2_ok(mock_last_call_of(LB_DN_UNSEAT) < M.spawn_at && !log_has_float(), __LINE__);
+    write_log(log_out);
+    if (log_out) {
+        char p[512];
+        FILE *f;
+        snprintf(p, sizeof p, "%s\\ViceHook.log", log_out);
+        f = fopen(p, "wb");
+        if (f) {
+            fputs("ViceHook 0.6.0 loaded\n", f);
+            fwrite(M.hook_log, 1, M.hook_log_len, f);
+            fclose(f);
+        }
+    }
+    return ok;
+}
+
+static void test_ol2_drives(const char *log_out)
+{
+    CHECK(ol2_chain_run("chain-drive-drive-combat", 2, log_out), "OL2: two drives then the spawn scene: each drive's own teardown, SCENE 1 RESET and SCENE 2 RESET once each after the clean teardown before them, one seat/stop/unseat/delete per drive, no leftover");
+    CHECK(ol2_chain_run("chain-seat-four", 4, NULL), "OL2: four drives (LB_PLAN_MAX_SEATS) then the spawn scene: four resets, four seats, stops, unseats and deletes, no leftover");
+    /* A HOST_LOST stop in the second drive tears it down once (stop, unseat,
+     * delete) and never reaches scene 2. */
+    setup(fix("chain-drive-drive-combat")->b, fix("chain-drive-drive-combat")->len);
+    steps(1);
+    if (run_until(" SCENE 1 MEASURE_OPEN\n", 8000000) && running()) {
+        mock_name_remove(EVENT_W);
+    }
+    run_to_end(8000000);
+    CHECK(lb_director_state() == LB_ST_DORMANT && mock_log_has(" REFUSE HOST_LOST\n") && mock_log_has(" SCENE 1 RESET\n") && !mock_log_has(" SCENE 2 GATE\n") && mock_calls_of(LB_DN_UNSEAT) == 2 && M.stop_n == 2 && M.spawn_calls == 2 && !M.veh_exists && !M.seated,
+          "OL2: HOST_LOST in the second drive: stop, unseat, delete; scene 2 never starts");
+    /* The run-time seat cap: with LB_PLAN_MAX_SEATS seats already counted after
+     * the first drive, the second drive's seat is refused (INTERNAL) before any
+     * seat native, and its vehicle is deleted in the stop's teardown. */
+    setup(fix("chain-drive-drive-combat")->b, fix("chain-drive-drive-combat")->len);
+    steps(1);
+    lb_director_test_set_seats(LB_PLAN_MAX_SEATS - 1u);
+    run_to_end(8000000);
+    CHECK(lb_director_state() == LB_ST_DORMANT && mock_log_has(" REFUSE INTERNAL\n") && mock_log_has(" SCENE 1 SPAWN\n") && count_sub(M.log, " SEAT\n") == 1 && mock_calls_of(LB_DN_VEH_SEAT) == 1 && mock_calls_of(LB_DN_UNSEAT) == 1 && !M.veh_exists && !M.seated && !mock_log_has(" SCENE 2 GATE\n"),
+          "OL2: a seat over LB_PLAN_MAX_SEATS at run time -> INTERNAL, no seat native, the scene's vehicle deleted, no later scene");
+}
+
 /* ---------------------------------------------------------------- 0.1.1 clamp_ms */
 
 /* 1 when the `prefix` WINDOW line ends in " qpc0_ms=<u> clamp_ms=<u>\n". */
@@ -4912,6 +5019,7 @@ int main(int argc, char **argv)
     test_crowd();
     test_guard();
     test_ol1_chain(argc > 14 ? argv[14] : NULL);
+    test_ol2_drives(argc > 15 ? argv[15] : NULL);
     test_env_cases(argv[2]);
     test_corpus(argv[3]);
     printf("director tests: %d pass, %d fail\n", PASSES, FAILS);

@@ -310,6 +310,36 @@ impl App {
         h + PAD
     }
 
+    /// small item 6: the run's `RUN_END` codes, one plain line each; an unknown code by its code only.
+    fn run_note_rows(r: &Report) -> Vec<String> {
+        r.run_end_codes.iter().map(|c| crate::report::run_end_note(c).map_or_else(|| c.clone(), |t| format!("{t} ({c})"))).collect()
+    }
+
+    fn run_notes_card_h(&self, ui: &Ui, r: &Report, iw: i32) -> i32 {
+        let rows = Self::run_note_rows(r);
+        if rows.is_empty() {
+            return 0;
+        }
+        PAD + 24 + 6 + rows.iter().map(|t| wrap_h(ui.cv, t, Font::regular(13), iw) + 8).sum::<i32>() + PAD
+    }
+
+    fn paint_run_notes_card(&self, ui: &mut Ui, x: i32, y: i32, sw: i32, r: &Report, iw: i32) -> i32 {
+        let h = self.run_notes_card_h(ui, r, iw);
+        let rect = Rc::new(x, y, sw, h);
+        card_box(ui, rect, th::SURFACE, th::LINE);
+        ui.record_container(rect, "details-run-notes");
+        let ix = x + PAD;
+        let mut iy = y + PAD;
+        ui.text_left(Rc::new(ix, iy, iw, line_h(15)), "Notes from the run", Font::semibold(15), th::FG_TITLE);
+        iy += 24 + 6;
+        for t in Self::run_note_rows(r) {
+            let th_ = wrap_h(ui.cv, &t, Font::regular(13), iw);
+            ui.text_wrap(Rc::new(ix, iy, iw, th_), &t, Font::regular(13), th::FG);
+            iy += th_ + 8;
+        }
+        y + h
+    }
+
     fn details_total(&self, ui: &Ui, sw: i32) -> i32 {
         let head = self.results_header_h(ui, sw);
         let mut h = 18 + head;
@@ -345,6 +375,10 @@ impl App {
         let rh = self.render_card_h(ui, r, iw);
         if rh > 0 {
             h += rh + 12;
+        }
+        let nh = self.run_notes_card_h(ui, r, iw);
+        if nh > 0 {
+            h += nh + 12;
         }
         h += self.hw_card_h(ui, r, &s.test_label, iw);
         if !self.result_note.is_empty() {
@@ -411,6 +445,9 @@ impl App {
             y = self.paint_stutter_card(ui, c.x, y, sw, r, iw) + 12;
             if self.render_card_h(ui, r, iw) > 0 {
                 y = self.paint_render_card(ui, c.x, y, sw, r, iw) + 12;
+            }
+            if self.run_notes_card_h(ui, r, iw) > 0 {
+                y = self.paint_run_notes_card(ui, c.x, y, sw, r, iw) + 12;
             }
             y = self.paint_hw_card(ui, c.x, y, sw, r, &s.test_label);
             if !self.result_note.is_empty() {
@@ -785,5 +822,25 @@ mod hud_tests {
         assert!(has(&det, "Run health") && has(&det, "Longest frame") && has(&det, "Made while loading"), "{det:?}");
         assert!(det.iter().filter(|t| t.as_str() == crate::report::NO_VALUE).count() >= 9, "dashes for every unrecorded number: {det:?}");
         assert!(!has(&det, "OptiScaler"), "{det:?}");
+    }
+
+    /// small item 6: the RUN_END codes are listed under Details (not Summary), one plain
+    /// sentence each; an unknown code is shown by its code only.
+    #[test]
+    fn details_lists_the_run_end_codes_as_notes_from_the_run() {
+        let line = r#"{"t_ms":9,"attrs":{"codes":"DIRECTOR_DRIFT,DIRECTOR_SPIKE,WEATHER_UNVERIFIED,SOME_NEW_CODE,bad code","status":"ok","valid":true},"code":"RUN_END","level":"INFO"}"#;
+        let codes = crate::report::run_end_codes_of(&format!("{{\"code\":\"RUN_START\"}}\n{line}\n"));
+        assert_eq!(codes, ["DIRECTOR_DRIFT", "DIRECTOR_SPIKE", "WEATHER_UNVERIFIED", "SOME_NEW_CODE"]);
+        assert!(crate::report::run_end_codes_of("{\"code\":\"RUN_START\"}").is_empty());
+        let mut r = report(false);
+        r.run_end_codes = codes;
+        let (sum, det) = draw(r);
+        assert!(has(&det, "Notes from the run"), "{det:?}");
+        assert!(has(&det, "The scene script took longer than usual on some steps. The result still counts. (DIRECTOR_DRIFT)"), "{det:?}");
+        assert!(has(&det, "unusually long step") && has(&det, "(WEATHER_UNVERIFIED)"), "{det:?}");
+        assert!(det.iter().any(|t| t == "SOME_NEW_CODE"), "unknown code by its code only: {det:?}");
+        assert!(!has(&sum, "Notes from the run"), "{sum:?}");
+        let (_, det) = draw(report(false));
+        assert!(!has(&det, "Notes from the run"), "no card without codes");
     }
 }

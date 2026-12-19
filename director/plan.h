@@ -13,7 +13,8 @@
 #include <wchar.h>
 #include "gen/manifest_1_0_2_1.h"
 
-/* R21 S4b (SECDR-8): route points per plan and route candidates per scene
+/* R21 S4b (SECDR-8): route points per seat scene (OL2: was per plan, which
+ * held one seat scene) and route candidates per scene
  * (crates/lbench-pack/src/pack.rs DRIVE_POINTS_MAX, DRIVE_CANDIDATES_MAX; the
  * candidate index cell is i32 0 7 in the manifest). */
 #define LB_DRIVE_POINTS_MAX 96u
@@ -118,8 +119,9 @@ int lb_budget_ok(const lb_plan *p);
 
 /* Director policy before any native (SECV14-6, -7; V1-4 spawn scope):
  * BUFFER_DISABLED, SPAWN_DISABLED (every spawn but R20 S3a's vehicle),
- * HANDLE_ORDER, CAM_COUNT, FX_SCENE, SPAWN_SCENE (R20 S3a: one vehicle
- * spawn, in the highest scene), then the call set's proofs
+ * HANDLE_ORDER, CAM_COUNT, FX_SCENE, SPAWN_SCENE (R20 S3a: vehicle spawns
+ * in the highest scene; OL2: up to LB_PLAN_MAX_SEATS seat scenes, each with
+ * exactly one spawn), then the call set's proofs
  * (PROOF_TOO_LOW). LB_D_OK or the code. The hook's spawn capability is
  * checked by the Director at arm (SPAWN_DISABLED). */
 int lb_plan_policy(const lb_plan *p);

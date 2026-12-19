@@ -367,6 +367,39 @@ pub fn put_state_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), OutErr
     })
 }
 
+/// 0.1.2: a file the user chose in the launcher's "Save as" dialog (any name the
+/// dialog allows, in a plain existing folder; an existing file there must be a
+/// plain file, and the dialog already asked before replacing it). The bytes go
+/// to a new side file first and are renamed over the final name, so a failure
+/// never leaves half a file.
+pub fn put_user_file(path: &Path, bytes: &[u8]) -> Result<(), OutErr> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { return Err(OutErr::BadName) };
+    if name.is_empty() || is_reserved_name(name) || bytes.len() > 16 * 1024 * 1024 || !plain_dir_not_reparse(dir) {
+        return Err(OutErr::BadName);
+    }
+    let (tmp, dst) = (dir.join(format!("{name}.mbench-part")), dir.join(name));
+    if exists_nofollow(&dst) && !is_plain_file(&dst) {
+        return Err(OutErr::BadName);
+    }
+    if exists_nofollow(&tmp) {
+        if !is_plain_file(&tmp) {
+            return Err(OutErr::BadName);
+        }
+        let _ = fs::remove_file(&tmp);
+    }
+    let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|_| OutErr::Io)?;
+    let written = f.write_all(bytes).and_then(|_| f.sync_all());
+    drop(f);
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err(OutErr::Io);
+    }
+    fs::rename(&tmp, &dst).map_err(|_| {
+        let _ = fs::remove_file(&tmp);
+        OutErr::Io
+    })
+}
+
 /// L2: delete one state file made by [`put_state_file`] (a plain file only).
 /// True when it is gone afterwards.
 pub fn drop_state_file(dir: &Path, name: &str) -> bool {

@@ -121,7 +121,11 @@
  * (GET_ENTITY_COORDS samples at least LB_VSETTLE_SAMPLE_MS apart) stays
  * under LB_VSETTLE_VZ m/s for LB_RESET_HOLD_MS, at most LB_RESET_MAX_MS from
  * SETTLE start (then the window opens as before). Per-plan budgets are never
- * reset. */
+ * reset. OL2: the same after each of up to LB_PLAN_MAX_SEATS seated scenes
+ * (several drives in one launch); a scene that is itself seated (the next
+ * drive) also starts with RESET; its z wait is bounded the same way (for a
+ * scene whose settle_min is at least LB_RESET_MAX_MS, as in every shipped
+ * drive and combat pack, it cannot move the window). */
 #define LB_RESET_HOLD_MS 1000u
 #define LB_RESET_MAX_MS 10000u
 /* R20 S2 / R21 (SECST-7, SECDR-11): the DRIVE <s> <u> bits (the analyzer's
@@ -268,6 +272,8 @@ void lb_director_reset(void);
 /* Test support (director/tests builds only). */
 void *lb_director_test_path_ptr(void);
 void lb_director_test_forget_camera(void);
+/* OL2: set the count of seat records issued since arming. */
+void lb_director_test_set_seats(uint32_t n);
 int lb_director_test_call(uint32_t dni);
 /* MO-4 (SECMO4-7): 1 iff any pre-window phase filter admits plan native `index`. */
 int lb_director_test_phase_admits(uint16_t index);

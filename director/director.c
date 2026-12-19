@@ -230,7 +230,10 @@ typedef struct {
     /* OL1: seat_scene: this scene has the seat record (seat_mark); reset_due:
      * a seated scene's teardown finished, the next scene starts with RESET;
      * reset_on: this scene waits for the player z settle before its window
-     * (rs_*: the hold's last sample, its QPC, the still time, a sample held). */
+     * (rs_*: the hold's last sample, its QPC, the still time, a sample held).
+     * OL2: seats_n: seat records issued since arming (at most
+     * LB_PLAN_MAX_SEATS; every seated scene gets the same teardown and reset). */
+    uint32_t seats_n;
     int seat_scene;
     int reset_due;
     int reset_on;
@@ -3655,7 +3658,9 @@ static int vsettle_step(uint64_t now)
 
 /* R21 S4a (SECDR-4): the scene's seat record, marked issued (the seat phase
  * issues it; an unissued one stops the first window step with INTERNAL).
- * 1 when the scene has one. */
+ * 1 when the scene has one; 0 when not; -1 (OL2) when it would be seat
+ * record LB_PLAN_MAX_SEATS + 1 of the launch (the arm-time policy refuses
+ * such a plan; checked again here, the caller stops with INTERNAL). */
 static int seat_mark(void)
 {
     uint32_t i;
@@ -3663,6 +3668,10 @@ static int seat_mark(void)
         lb_record r;
         lb_plan_record(&D.plan, i, &r);
         if (r.kind == LB_PLAN_KIND_ACTION && (int32_t)r.scene == D.scene && r.index == LB_IDX_SEAT_VEHICLE && !D.issued[i]) {
+            if (D.seats_n >= LB_PLAN_MAX_SEATS) {
+                return -1;
+            }
+            D.seats_n++;
             D.issued[i] = 1;
             D.veh_mode = (int)(uint32_t)r.cells[0]; /* i32 0 2 (decoder-checked) */
             D.seat_scene = 1; /* OL1 */
@@ -3935,7 +3944,8 @@ static void run_step(void)
         }
         line_scene("SCENE", D.scene, "GATE");
         /* OL1: every scene starts with no vehicle of its own (the previous
-         * teardown ran the delete sequence of each, or ended the launch). */
+         * teardown ran the delete sequence of each, or ended the launch).
+         * OL2: also after each of several seated scenes. */
         D.nveh = 0;
         D.veh_next = 0;
         D.veh[0] = 0;
@@ -3943,7 +3953,8 @@ static void run_step(void)
         D.seat_scene = 0;
         D.reset_on = 0;
         if (D.reset_due) {
-            /* OL1: the first scene after a seated scene that was not the last. */
+            /* OL1/OL2: the first scene after a seated scene that was not the
+             * last (a combat scene or the next drive). */
             D.reset_due = 0;
             D.reset_on = 1;
             D.rs_have = 0;
@@ -4088,10 +4099,19 @@ static void run_step(void)
             break;
         }
         /* R21 S4a (SECDR-6): a scene with the seat record seats the player
-         * in the spawned vehicle before the camera. */
-        if (D.veh_live && seat_mark()) {
-            enter(PH_SEAT);
-            break;
+         * in the spawned vehicle before the camera. OL2: never more than
+         * LB_PLAN_MAX_SEATS seats per launch (INTERNAL stop, which tears the
+         * scene's vehicle down). */
+        if (D.veh_live) {
+            int sm = seat_mark();
+            if (sm < 0) {
+                c = LB_D_INTERNAL;
+                break;
+            }
+            if (sm == 1) {
+                enter(PH_SEAT);
+                break;
+            }
         }
         c = stage_camera();
         break;
@@ -4292,6 +4312,12 @@ void *lb_director_test_path_ptr(void) { return &D.path; }
 void lb_director_test_forget_camera(void)
 {
     D.have_camera = 0;
+}
+
+/* OL2: the seat records issued since arming (the run-time seat cap test). */
+void lb_director_test_set_seats(uint32_t n)
+{
+    D.seats_n = n;
 }
 
 int lb_director_test_call(uint32_t dni)

@@ -97,6 +97,24 @@ fn pm_chip(status: PresentmonStatus) -> (String, BadgeKind) {
     }
 }
 
+/// small item 3: setup step 3 covers the benchmark tools and PresentMon with one
+/// state chip: "Installed" when both are, else the state of the one that needs
+/// attention (the worse one when both do), never two chips side by side.
+fn step3_chip(tools: &ToolsState, pm: PresentmonStatus) -> (String, BadgeKind) {
+    let rank = |k: BadgeKind| match k {
+        BadgeKind::Bad => 3,
+        BadgeKind::Warn => 2,
+        BadgeKind::Neutral => 1,
+        _ => 0,
+    };
+    let (t, p) = (tools_chip(tools), pm_chip(pm));
+    if rank(p.1) > rank(t.1) {
+        p
+    } else {
+        t
+    }
+}
+
 /// What the PresentMon online fallback offers in a card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PmOffer {
@@ -658,9 +676,7 @@ impl App {
         let inner_x = x + CARD_PAD;
         let inner_w = w - 2 * CARD_PAD;
         let mut iy = y + CARD_PAD;
-        let (tc, tk) = tools_chip(&self.sst.tools);
-        let (pc, pk) = pm_chip(self.pm_status());
-        let chips = if self.onb_step_done(2) { vec![("Done".into(), BadgeKind::Ok)] } else { vec![(tc, tk), (pc, pk)] };
+        let chips = if self.onb_step_done(2) { vec![("Done".into(), BadgeKind::Ok)] } else { vec![step3_chip(&self.sst.tools, self.pm_status())] };
         self.paint_onb_card_head(ui, inner_x, iy, inner_w, "3. Install the tools", &chips);
         iy += 26 + 4;
         let desc = self.onb_step3_desc();
@@ -1318,3 +1334,23 @@ fn act_id(a: &Act) -> &'static str {
     }
 }
 
+#[cfg(test)]
+mod step3_tests {
+    use super::*;
+
+    fn tools(status: ToolsStatus) -> ToolsState {
+        ToolsState { status, verified: status == ToolsStatus::Installed, reason: String::new(), problems: Vec::new() }
+    }
+
+    #[test]
+    fn setup_step3_shows_one_state_for_the_tools() {
+        let chip = |s, p| step3_chip(&tools(s), p).0;
+        assert_eq!(chip(ToolsStatus::OutOfDate, PresentmonStatus::Ok), "Out of date");
+        assert_eq!(chip(ToolsStatus::Installed, PresentmonStatus::Ok), "Installed");
+        assert_eq!(chip(ToolsStatus::Installed, PresentmonStatus::Missing), "Missing");
+        assert_eq!(chip(ToolsStatus::Installed, PresentmonStatus::Unknown), "Checking");
+        assert_eq!(chip(ToolsStatus::OutOfDate, PresentmonStatus::Wrong), "Wrong file");
+        assert_eq!(chip(ToolsStatus::Tampered, PresentmonStatus::Missing), "Changed");
+        assert_eq!(chip(ToolsStatus::Missing, PresentmonStatus::Missing), "Missing");
+    }
+}

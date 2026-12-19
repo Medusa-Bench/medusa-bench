@@ -365,11 +365,12 @@ fn director_fixtures() -> String {
         ("drive-veh-scene", "ARMED", Plan { records: dr.records.iter().filter(|r| r.scene == 2).map(|r| Record { scene: 0, ..r.clone() }).collect(), ..dr.clone() }),
         ("probe-veh-scene", "ARMED", Plan { records: pr.records.iter().filter(|r| r.scene == 2).map(|r| Record { scene: 0, ..r.clone() }).collect(), ..pr.clone() }),
         // OL1 (ONE LAUNCH): the drive scene (seated, scene 0) before a combat-like
-        // spawn scene (two spawns, scene 1, the highest) arms; a second seat, a spawn
-        // outside the seat and highest scenes, two spawns in the seat scene, or a
-        // route point outside the seat scene -> SPAWN_SCENE.
+        // spawn scene (two spawns, scene 1, the highest) arms; a spawn outside the
+        // seat and highest scenes, two spawns in the seat scene, or a route point
+        // outside the seat scene -> SPAWN_SCENE. OL2: a second seat scene (the
+        // drive, then a seat-only scene as the highest) now arms.
         ("chain-drive-combat", "ARMED", ol1_chain(&dr, &sp, |_, _| {})),
-        ("chain-seat-two", "SPAWN_SCENE", {
+        ("chain-seat-two", "ARMED", {
             let mut r: Vec<Record> = dr.records.iter().filter(|r| r.scene == 2).map(|r| Record { scene: 0, ..r.clone() }).collect();
             r.extend(st.records.iter().filter(|r| r.scene == 2).map(|r| Record { scene: 1, ..r.clone() }));
             Plan { records: r, ..dr.clone() }
@@ -389,6 +390,32 @@ fn director_fixtures() -> String {
             let i = r.iter().rposition(|x| x.index == point).unwrap();
             r[i].scene = 1;
         })),
+        // OL2 (every launcher test in one launch): k drive scenes (scenes 0..k-1, each
+        // seated with its one spawn and its route) before the combat-like spawn scene
+        // (two spawns, scene k): 2 and 4 drives arm; 5 (over LB_PLAN_MAX_SEATS) ->
+        // SPAWN_SCENE; a second spawn in the second drive scene, two seat records in one
+        // drive scene, or a route point in a scene without a seat -> SPAWN_SCENE; route
+        // points count per seat scene (96 in one scene and the drive's own in the next
+        // arm; 97 in one scene -> SPAWN_SCENE).
+        ("chain-drive-drive-combat", "ARMED", ol2_chain(&dr, &sp, 2, |_, _| {})),
+        ("chain-seat-four", "ARMED", ol2_chain(&dr, &sp, 4, |_, _| {})),
+        ("chain-seat-five", "SPAWN_SCENE", ol2_chain(&dr, &sp, 5, |_, _| {})),
+        ("chain-drives-two-spawns", "SPAWN_SCENE", ol2_chain(&dr, &sp, 2, |r, _| {
+            let i = r.iter().position(|x| x.scene == 1 && x.budget == mbench_pack::manifest::Budget::Spawn as u8).unwrap();
+            let extra = Record { at_frame: r[i].at_frame + 720, ..r[i].clone() };
+            r.insert(i + 1, extra);
+        })),
+        ("chain-drives-seat-twice", "SPAWN_SCENE", ol2_chain(&dr, &sp, 2, |r, _| {
+            let i = r.iter().position(|x| x.scene == 1 && act(x) == "seat_vehicle").unwrap();
+            let again = r[i].clone();
+            r.insert(i + 1, again);
+        })),
+        ("chain-drives-point-top", "SPAWN_SCENE", ol2_chain(&dr, &sp, 2, |r, point| {
+            let i = r.iter().rposition(|x| x.index == point).unwrap();
+            r[i].scene = 2;
+        })),
+        ("chain-drives-points-per-scene", "ARMED", ol2_chain(&dr, &sp, 2, |r, point| ol2_points(r, point, 96))),
+        ("chain-drives-points-over", "SPAWN_SCENE", ol2_chain(&dr, &sp, 2, |r, point| ol2_points(r, point, 97))),
         ("world", "ARMED", world.clone()),
         ("world-noprobe", "PROOF_TOO_LOW", Plan { probe_enabled: 0, ..world.clone() }),
         ("world-sterile", "ARMED", Plan { records: world_scene(1), ..world.clone() }),
@@ -494,6 +521,40 @@ fn combat_cam(m: &Manifest, fx: &mbench_pack::plan::Plan, attach_first: bool) ->
     r.push(mk("cam_point", 0, vec![0, xy(x, y + 20.0), f(z + 1.0)]));
     r.push(mk("weapon", 1000, vec![0, 0, 0, 1, 0, 0, 0, 0]));
     Plan { records: r, ..fx.clone() }
+}
+
+/// OL2: `k` copies of the drive-syn drive scene as scenes 0..k-1 (each seated, with
+/// its one spawn and its route), then the spawn-a spawn scene as scene k with a
+/// second spawn 3 s after the first (a combat-like scene); `edit` changes the
+/// records (it gets the `drive_point` index).
+fn ol2_chain(dr: &mbench_pack::plan::Plan, sp: &mbench_pack::plan::Plan, k: u16, edit: impl Fn(&mut Vec<mbench_pack::plan::Record>, u16)) -> mbench_pack::plan::Plan {
+    use mbench_pack::plan::{Plan, Record};
+    let m = m();
+    let idx = |a: &str| (0..m.table.len()).find(|&i| m.exec(i).is_some_and(|e| e.action == a)).unwrap() as u16;
+    let mut r: Vec<Record> = Vec::new();
+    for s in 0..k {
+        r.extend(dr.records.iter().filter(|r| r.scene == 2).map(|r| Record { scene: s, ..r.clone() }));
+    }
+    let mut c: Vec<Record> = sp.records.iter().filter(|r| r.scene == 2).map(|r| Record { scene: k, ..r.clone() }).collect();
+    let i = c.iter().position(|x| x.index == idx("spawn_vehicle")).unwrap();
+    let second = Record { at_frame: 720, ..c[i].clone() };
+    c.insert(i + 1, second);
+    r.extend(c);
+    edit(&mut r, idx("drive_point"));
+    Plan { records: r, ..dr.clone() }
+}
+
+/// OL2: scene 0's route grown to `n` points (copies of its last point, so the candidate
+/// stays contiguous); scene 1 keeps its own route (the plan holds more than 96 in all).
+fn ol2_points(r: &mut Vec<mbench_pack::plan::Record>, point: u16, n: usize) {
+    let last = r.iter().rposition(|x| x.scene == 0 && x.index == point).unwrap();
+    let have = r.iter().filter(|x| x.scene == 0 && x.index == point).count();
+    let copy = r[last].clone();
+    for _ in have..n {
+        r.insert(last + 1, copy.clone());
+    }
+    assert_eq!(r.iter().filter(|x| x.scene == 0 && x.index == point).count(), n);
+    assert!(r.iter().filter(|x| x.index == point).count() > 96, "more than 96 route points in the plan");
 }
 
 /// OL1: the drive-syn drive scene as scene 0, then the spawn-a spawn scene as

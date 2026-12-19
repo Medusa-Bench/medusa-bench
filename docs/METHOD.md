@@ -156,3 +156,9 @@ on the result. Version 2 adds, per scene, `gpu_bound_pct` (share of frames that 
 (median and largest people and vehicle counts near the player), and an explicit `personal` flag. Version 1 files
 are still read. The file never holds paths, user names, coordinates or save contents. The site validator and the
 viewer accept all three versions.
+
+`validity.valid` and `validity.codes` come from the card's one verdict (`Card::verdict`, also used by the results
+page and the launcher's Upload button): valid means a score, not partial, no crash, and no exclusion code on a
+scored scene or on the whole run. Exclusions of unscored or stress scenes (for example `DIRECTOR_BUDGET` on the
+"does it render" scene) are not listed and never make a file invalid; a scored scene that loses its window makes
+the part partial.

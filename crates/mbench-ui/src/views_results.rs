@@ -194,6 +194,12 @@ impl App {
                 if scope.partial() {
                     return (HistoryStatus::Partial, format!("Partial: {}", scope_detail()));
                 }
+                // 0.1.2: the card's one verdict (the share file says the same): a
+                // check that left out a scored scene's window makes it not valid.
+                if let Some(mbench_score::NotValid::Excluded { scene, code }) = r.verdict.why.as_ref() {
+                    let what = scene.map_or_else(|| "a check failed".to_string(), |n| format!("scene {} was left out", n + 1));
+                    return (HistoryStatus::Invalid, format!("Not valid: {what} ({})", crate::report::plain_code(code)));
+                }
                 let text = if s.status == Some(HistoryStatus::Valid) && !s.status_text.is_empty() { s.status_text.clone() } else { "All scenes measured".to_string() };
                 (HistoryStatus::Valid, text)
             }
@@ -235,6 +241,10 @@ impl App {
                 t.push_str(" No score was recorded.");
             }
             return (BannerKind::Bad, t, true);
+        }
+        if st == HistoryStatus::Invalid && r.score.is_some() {
+            let why = st_text.strip_prefix("Not valid: ").unwrap_or(&st_text);
+            return (BannerKind::Warn, format!("Not a valid run: {why}. The numbers are shown but cannot be uploaded."), false);
         }
         if st == HistoryStatus::Invalid || r.score.is_none() {
             let why = r.no_score.clone().unwrap_or_else(|| st_text.strip_prefix("No score: ").unwrap_or("no score was recorded").to_string());
@@ -985,14 +995,17 @@ impl App {
         }
         let mut ok = 0;
         let mut bad: Vec<String> = Vec::new();
-        let mut scenes = 0;
+        let (mut scenes, mut checks, mut stress) = (0, 0, 0);
         for p in &self.results {
             scenes += p.report.scenes.len();
+            checks += p.report.check_scenes;
+            stress += p.report.stress_scenes;
             let name = part_tab_label(&p.report.pack_id, &p.test_label);
             match self.part_status(p).0 {
                 HistoryStatus::Valid => ok += 1,
                 HistoryStatus::Partial => bad.push(format!("{name} partial")),
                 HistoryStatus::EndedEarly => bad.push(format!("{name} ended early")),
+                HistoryStatus::Invalid if p.report.score.is_some() => bad.push(format!("{name} not valid")),
                 HistoryStatus::Invalid => bad.push(format!("{name} has no score")),
             }
         }
@@ -1001,11 +1014,11 @@ impl App {
         }
         let total = self.results.len() + self.session_scope.missing.len();
         let notes = self.notes_suffix(&s.report);
-        let sw = if scenes == 1 { "scene" } else { "scenes" };
+        let counted = scene_counts(scenes, checks, stress);
         if bad.is_empty() {
-            (BannerKind::Ok, format!("Valid run. All {total} parts finished, {scenes} {sw} measured.{notes}"))
+            (BannerKind::Ok, format!("Valid run. All {total} parts finished: {counted} measured.{notes}"))
         } else {
-            (BannerKind::Warn, format!("Partial run: {ok} of {total} parts valid ({}). {scenes} {sw} measured.{notes}", bad.join(", ")))
+            (BannerKind::Warn, format!("Partial run: {ok} of {total} parts valid ({}). {counted} measured.{notes}", bad.join(", ")))
         }
     }
 
@@ -1127,7 +1140,7 @@ impl App {
         let sub = match self.shown.as_ref() {
             Some(s) => {
                 let ended = self.result_banner(s).2;
-                let mut t = format!("{} - {}", s.test_label, s.when);
+                let mut t = format!("{} - {}", s.header_label(), s.when);
                 if ended {
                     t.push_str(" - ended early");
                 }
@@ -1151,7 +1164,7 @@ impl App {
             ("Share result", Act::OpenShare, ButtonKind::Primary, s.dir.is_some()),
             ("Copy", Act::Copy, ButtonKind::Default, true),
             (primary.0, primary.1, ButtonKind::Default, true),
-            ("Open results folder", Act::Open, ButtonKind::Ghost, s.dir.is_some()),
+            ("Open run data folder", Act::Open, ButtonKind::Ghost, s.dir.is_some()),
         ]
     }
 
@@ -1219,21 +1232,26 @@ impl App {
             }
         });
         let rh = if result_line.is_some() { line_h(13) + 4 } else { 0 };
-        let parts_note = (self.results.len() > 1).then_some("Each part is shared as its own file. Pick another part in the parts table to share it.");
-        let ph = parts_note.map_or(0, |t| wrap_h(ui.cv, t, Font::regular(12), inner_w) + 4);
-        let can_export = self.shown.as_ref().is_some_and(|s| s.dir.is_some());
+        let parts_note = (self.results.len() > 1).then(|| format!("Upload sends all {} parts of this run together. Save share file and Save picture save the part shown; pick another part in the parts table to save it.", self.results.len()));
+        let ph = parts_note.as_ref().map_or(0, |t| wrap_h(ui.cv, t, Font::regular(12), inner_w) + 4);
+        let can_export = self.shown.as_ref().is_some_and(|s| s.dir.is_some()) && !self.save_busy && !self.running();
         let upload_off = self.upload_off();
         let idle = self.upload_stage == UploadStage::Idle;
+        // 0.1.2: a run that cannot be uploaded says why next to the disabled button, before any click.
+        let block = if upload_off || !idle { None } else { self.upload_block() };
+        let bh = block.as_ref().map_or(0, |t| 8 + wrap_h(ui.cv, t, Font::regular(13), inner_w));
         // The manual way (path, upload page) only while no upload panel is open.
-        let path = self.share_path.as_ref().filter(|_| idle).map(|p| p.display().to_string());
+        // 0.1.2: the file the user saved (where they chose), never the run folder's own copy.
+        let path = self.saved_path.as_ref().filter(|_| idle).map(|p| p.display().to_string());
         let path_h = path.as_ref().map_or(0, |t| 8 + wrap_h(ui.cv, t, Font::medium(13), inner_w));
         let how = "To upload by hand: click Open upload page, click Browse on the page, paste the path into the file name box and press Enter.";
-        let how_h = if path.is_some() { 8 + 36 + 8 + wrap_h(ui.cv, how, Font::regular(12), inner_w) } else { 0 };
+        let is_share = self.saved_path.as_ref().and_then(|p| p.extension()).is_some_and(|e| e.eq_ignore_ascii_case(mbench_score::share::EXT));
+        let how_h = if path.is_some() { 8 + 36 + if is_share { 8 + wrap_h(ui.cv, how, Font::regular(12), inner_w) } else { 0 } } else { 0 };
         let msg = self.share_msg.clone();
         let mh = if msg.is_empty() { 0 } else { 8 + wrap_h(ui.cv, &msg, Font::regular(13), inner_w) };
         let panel = self.upload_panel(upload_off);
         let panel_h = panel_height(ui, &panel, inner_w);
-        let h = 20 + 36 + 8 + ih + 8 + rh + ph + 12 + 36 + panel_h + path_h + how_h + mh + 20;
+        let h = 20 + 36 + 8 + ih + 8 + rh + ph + 12 + 36 + 8 + 36 + bh + panel_h + path_h + how_h + mh + 20;
         let x = (l.client.w - w) / 2;
         let y = ((l.client.h - h) / 2).max(12);
         let r = Rc::new(x, y, w, h);
@@ -1252,7 +1270,7 @@ impl App {
             ui.text_left(Rc::new(ix, iy, inner_w, line_h(13)), &line, Font::medium(13), th::FG);
             iy += line_h(13) + 4;
         }
-        if let Some(t) = parts_note {
+        if let Some(t) = parts_note.as_deref() {
             let th_ = wrap_h(ui.cv, t, Font::regular(12), inner_w);
             ui.text_wrap(Rc::new(ix, iy, inner_w, th_), t, Font::regular(12), th::FAINT);
             iy += th_ + 4;
@@ -1262,13 +1280,13 @@ impl App {
         if !upload_off {
             let label = "Upload to medusabench.com";
             let bw = (ui.measure(label, Font::medium(14)).0.ceil() as i32 + 36).max(110);
-            let can_upload = can_export && (idle || (self.upload_stage == UploadStage::Active && self.upload_view.done));
+            let can_upload = can_export && block.is_none() && (idle || (self.upload_stage == UploadStage::Active && self.upload_view.done));
             if ui.button(kit::id_of("share-upload"), Rc::new(bx, iy, bw, 36), label, if idle { ButtonKind::Primary } else { ButtonKind::Default }, ButtonSize::Md, can_upload) {
                 self.queue(Act::UploadBegin);
             }
             bx += bw + 8;
         }
-        let export_kind = if upload_off && self.share_path.is_none() { ButtonKind::Primary } else { ButtonKind::Default };
+        let export_kind = if upload_off && self.saved_path.is_none() { ButtonKind::Primary } else { ButtonKind::Default };
         if ui.button(kit::id_of("share-export"), Rc::new(bx, iy, 150, 36), "Save share file", export_kind, ButtonSize::Md, can_export) {
             self.queue(Act::ShareExport);
         }
@@ -1276,7 +1294,17 @@ impl App {
         if ui.button(kit::id_of("share-copy"), Rc::new(bx, iy, 132, 36), "Copy results", ButtonKind::Default, ButtonSize::Md, self.shown.is_some()) {
             self.queue(Act::Copy);
         }
+        iy += 36 + 8;
+        if ui.button(kit::id_of("share-picture"), Rc::new(ix, iy, 150, 36), "Save picture", ButtonKind::Default, ButtonSize::Md, can_export) {
+            self.queue(Act::SharePicture);
+        }
         iy += 36;
+        if let Some(t) = block.as_deref() {
+            iy += 8;
+            let bh2 = wrap_h(ui.cv, t, Font::regular(13), inner_w);
+            ui.text_wrap(Rc::new(ix, iy, inner_w, bh2), t, Font::regular(13), th::WARN);
+            iy += bh2;
+        }
         iy = paint_panel(self, ui, &panel, ix, iy, inner_w);
         if let Some(p) = path {
             iy += 8;
@@ -1289,14 +1317,17 @@ impl App {
             if ui.button(kit::id_of("share-open-folder"), Rc::new(ix + 128, iy, 128, 36), "Open folder", ButtonKind::Default, ButtonSize::Md, true) {
                 self.queue(Act::ShareOpenFolder);
             }
-            let open_kind = if upload_off { ButtonKind::Primary } else { ButtonKind::Default };
-            if ui.button(kit::id_of("share-open-upload"), Rc::new(ix + 264, iy, 172, 36), "Open upload page", open_kind, ButtonSize::Md, true) {
-                self.queue(Act::ShareOpenUpload);
+            iy += 36;
+            if is_share {
+                let open_kind = if upload_off { ButtonKind::Primary } else { ButtonKind::Default };
+                if ui.button(kit::id_of("share-open-upload"), Rc::new(ix + 264, iy - 36, 172, 36), "Open upload page", open_kind, ButtonSize::Md, true) {
+                    self.queue(Act::ShareOpenUpload);
+                }
+                iy += 8;
+                let hw = wrap_h(ui.cv, how, Font::regular(12), inner_w);
+                ui.text_wrap(Rc::new(ix, iy, inner_w, hw), how, Font::regular(12), th::DIM);
+                iy += hw;
             }
-            iy += 36 + 8;
-            let hw = wrap_h(ui.cv, how, Font::regular(12), inner_w);
-            ui.text_wrap(Rc::new(ix, iy, inner_w, hw), how, Font::regular(12), th::DIM);
-            iy += hw;
         }
         if !msg.is_empty() {
             iy += 8;
@@ -1382,6 +1413,8 @@ impl App {
         if p.done {
             let end = match &p.end {
                 Some(End::Ok) | None => None,
+                // 0.1.2: a validity refusal names the part and its reason when the launcher knows it.
+                Some(End::Refused(c)) if c == "UPLOAD_NOT_VALID" || c == "UPLOAD_PARTIAL" => Some((self.upload_block().unwrap_or_else(|| crate::upload::refusal_text(c).to_string()), th::WARN)),
                 Some(End::Refused(c)) => Some((crate::upload::refusal_text(c).to_string(), th::WARN)),
                 Some(End::Broken(t)) if p.approved && p.results.is_empty() => Some((format!("{t} {MAYBE_ON_SITE}"), th::WARN)),
                 Some(End::Broken(t)) => Some(((*t).to_string(), th::WARN)),
@@ -1460,6 +1493,26 @@ fn paint_panel(app: &App, ui: &mut Ui, rows: &[Row], x: i32, mut y: i32, w: i32)
 /// Notes shown as single lines on the summary; the rest are counted.
 const NOTE_LINES_MAX: usize = 3;
 
+/// small item 4: the measured scenes of a run in exact words: "5 scored scenes and 1 check
+/// scene" (scenes outside the score are named only when there are any).
+pub(super) fn scene_counts(scored: usize, checks: usize, stress: usize) -> String {
+    let n = |k: usize, what: &str| format!("{k} {what} scene{}", if k == 1 { "" } else { "s" });
+    let mut parts = vec![n(scored, "scored")];
+    if checks > 0 {
+        parts.push(n(checks, "check"));
+    }
+    if stress > 0 {
+        parts.push(n(stress, "stress"));
+    }
+    match parts.len() {
+        1 => parts.remove(0),
+        _ => {
+            let last = parts.pop().unwrap_or_default();
+            format!("{} and {last}", parts.join(", "))
+        }
+    }
+}
+
 pub(super) fn part_tab_label(pack_id: &str, fallback: &str) -> String {
     match pack_id {
         "v02" => "Flights".into(),
@@ -1476,5 +1529,18 @@ fn missing_part_label(pack_id: &str) -> String {
     match part_tab_label(pack_id, "") {
         s if s == "Part" => pack_id.to_string(),
         s => s,
+    }
+}
+
+#[cfg(test)]
+mod scene_count_tests {
+    use super::scene_counts;
+
+    #[test]
+    fn valid_banner_counts_scored_and_check_scenes_exactly() {
+        assert_eq!(scene_counts(5, 1, 0), "5 scored scenes and 1 check scene");
+        assert_eq!(scene_counts(1, 0, 0), "1 scored scene");
+        assert_eq!(scene_counts(4, 2, 1), "4 scored scenes, 2 check scenes and 1 stress scene");
+        assert_eq!(scene_counts(0, 1, 0), "0 scored scenes and 1 check scene");
     }
 }

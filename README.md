@@ -43,10 +43,15 @@ The executables are not code-signed yet, so Windows SmartScreen may warn on firs
 file matches the published asset; official builds come only from this repository's Releases page. Do not
 download builds from mirrors or repacks. See `SECURITY.md`.
 
-The launcher checks `https://medusabench.com/downloads/latest.json` once at startup for a newer build and
-shows the status under System -> This PC (set `MBENCH_NO_UPDATE_CHECK=1` to turn the check off). A
-downloaded update is saved as a zip only after its exact size and SHA-256 match; the launcher never
-replaces or extracts its own files.
+From 0.1.2 the launcher updates itself. It checks for a new version when it starts and again every six
+hours while it stays open (never during a benchmark run; set `MBENCH_NO_UPDATE_CHECK=1` to turn the
+checks off). When one exists, the bottom left of the window says so ("Update 0.1.3 available") with an
+**Update now** button: the launcher downloads the release zip from this repository's GitHub Releases,
+checks it against the signed update information, closes, swaps in the new version and opens again. Your
+results, settings and the benchmark copy are not touched, and the previous version is kept in the
+`.update\previous` folder inside the program folder. If Windows does not let your account change the
+program folder, the notice offers the releases page instead (nothing ever asks for administrator
+rights). How the update is verified: `SECURITY.md`. Launchers 0.1.1 and older update once by hand.
 
 ## Real gameplay, not a static spin
 
@@ -82,10 +87,10 @@ Screenshots show the Medusa Bench UI only. No game scenes.
 - It never touches your saves or settings without a verified backup first. It restores them after the
   run, also after a crash or an interrupted run.
 - Nothing is uploaded by default. The benchmark itself makes no network connection: no account, no
-  telemetry. The launcher asks `https://medusabench.com/downloads/latest.json` once at startup whether a
-  newer build exists (set `MBENCH_NO_UPDATE_CHECK=1` to turn this off); you can also check from System ->
-  This PC. It never replaces its own files: a downloaded update is saved as a zip only after its exact
-  size and SHA-256 match, for you to extract. A result is sent only when you choose Share and then
+  telemetry. The launcher asks `https://medusabench.com/downloads/update.json` at startup and every six
+  hours whether a newer version exists (set `MBENCH_NO_UPDATE_CHECK=1` to turn this off); you can also
+  check from System -> This PC. It installs an update only when you press Update now, and only after the
+  update information's signature, the zip's size and SHA-256 and every file in it match. A result is sent only when you choose Share and then
   approve it in your browser (`mbench-fetch upload`, below); set `MBENCH_NO_UPLOAD=1` to turn that off.
   Sharing as a text code or a file stays offline. The other download is the pinned PresentMon 2.6.1 helper when you install missing tools
   without a local bundle (or run `mbench-fetch` yourself).
@@ -146,14 +151,17 @@ change only an administrator makes, and it takes effect after signing out and ba
 
 1. Close the game and anything else that uses the GPU.
 2. Unzip the release zip into a new, empty folder and start `MedusaBench.exe` in its `MedusaBench` folder
-   (keep the `app` folder beside it). To update, unzip the new version into a new folder, or delete the
-   old folder first; do not unzip it over the old folder.
+   (keep the `app` folder beside it). Later versions install themselves from the launcher (Update now,
+   bottom left). To update by hand, unzip the new version into a new folder, or delete the old folder
+   first; do not unzip it over the old folder.
 3. Step 1: pick a test card and, under the benchmark card, Standard, Extended, Night or City skyline.
-   Standard (the default, every flight and a drive in one game launch) is about 15 minutes, Extended (every
-   flight and three drives) about 30, Night (flights and two drives at night) about 22, City skyline (slow
-   camera moves over the city, day and night) about 20, and Explosions only about 5. The explosions part is opt-in
-   (tick Include Explosions in step 3; City skyline has none) and may crash some game builds. Each test
-   compares only with runs of the same test.
+   Every test runs in one game launch: the game starts once and the parts follow each other. Standard (the
+   default, every flight and a drive) is about 15 minutes, Extended (every flight and three drives) about 20,
+   Night (flights and two drives at night) about 15, City skyline (slow camera moves over the city, day and
+   night) about 18, and Explosions only about 5 (estimates, with the explosions part; without it Standard,
+   Extended and Night take about 2 minutes less). The explosions part is opt-in (tick Include Explosions in step 3; City skyline has none)
+   and may crash some game builds. Each test compares only with runs of the same test. If a test cannot share
+   one launch on your setup, the launcher says so and runs its parts one launch each.
 4. Step 2: pick the setup (console, resolution, upscaler). The default is Series X, 1440p.
 5. Step 3: leave "Record frame times (PresentMon)" ticked and press Start benchmark. Frame-time capture
    needs Windows permission to read graphics timing events: your account must be in the built-in group
@@ -194,6 +202,13 @@ Everything stays on your PC. The results card and the share text (`LB1.` code) c
 codes, hashes and names only: no folder paths, no user name, no coordinates. They do include your GPU
 name, driver version and the settings you picked. Scene screenshots are saved into the run folder on your
 disk only; look at them before you share any.
+
+In the launcher, Share result has Save share file and Save picture. Both open the normal Windows "Save as"
+dialog (Downloads the first time, then the last folder you chose) with a name such as
+`MedusaBench-2026-12-19-1431-Standard.lbshare`; nothing is saved anywhere else you did not pick. "Open run
+data folder" on the results page opens the raw run data under `%LOCALAPPDATA%\mbench\runs`. Upload sends
+every part of a run together, and is offered only when every part is a valid run; otherwise the share
+window says which part and why.
 
 One thing is outside this project: the game itself may prepare a crash report after a crash. That is the
 game's own behaviour and Medusa Bench cannot turn it off.
@@ -242,7 +257,7 @@ different existing destination file (identical existing files are kept):
 | File | Size (bytes) | SHA-256 |
 |---|---:|---|
 | `ViceHook.dll` | 1,039,872 | `8e33f6193ec134f386ffcd88c6d2aa9bb9ae156afe7818697a034bce1580f78c` |
-| `lbench-director.asi` | 178,176 | `bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee` |
+| `lbench-director.asi` | 178,688 | `2495376089470c5d2e780e958b3a70933b61bdbe7082ea1c67a53a47eb38cc69` |
 | `PresentMon-2.6.1-x64.exe` | 980,320 | `809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a` |
 
 When no bundle is shipped, `mbench-fetch.exe` (built from the same crate as `mbench.exe`) can fetch the
@@ -261,15 +276,22 @@ Updates use the same helper:
 
 ```powershell
 mbench-fetch update check [--json]
-mbench-fetch update download [--out <dir/file>]
+mbench-fetch update prepare
+mbench-fetch update download [--out <dir/file>]     # legacy: save the zip only
 ```
 
-`update check` reads the static manifest `https://medusabench.com/downloads/latest.json`
-(`mbench-update/1`) and compares its `build_tag` with this build's compile-time tag
-(`MBENCH_BUILD_TAG`, default `v0.1.0-rc1`). `update download` fetches the published release zip only
-from an allowlisted HTTPS host, verifies the manifest's exact size and SHA-256, and saves it to
-`%LOCALAPPDATA%\mbench\updates\medusa-bench-<build_tag>.zip` (or `--out`). It never runs, extracts or
-replaces any program file. The zip is accepted only from the GitHub release of this repository.
+`update check` reads the signed manifest `https://medusabench.com/downloads/update.json`
+(`mbench-signed-update/1`) and its detached signature `update.json.sig`, verifies the signature over the
+exact bytes with one of the two release public keys compiled into the program, then compares the
+manifest's `version` with this build's. Only when the site has no signed manifest (HTTP 404) does it read
+the older `latest.json`, and then offers the update as a manual download only. `update prepare`
+downloads the zip named by the signed manifest (only a GitHub release asset of this repository for that
+tag), checks its signed size and SHA-256, checks every entry against the signed file list and extracts
+it into `.update\staged` inside the program folder; nothing in use is replaced. The launcher then starts
+`update apply` from a private copy of the new, hash-checked helper; it waits until the launcher and
+every program of the folder has exited (and no game runs), re-checks every file and swaps the folders
+with a journal, so an interrupted swap is finished or undone at the next start. The design and its
+checks: `SECURITY.md` ("How updates are verified").
 
 Sharing a result online uses the same helper, and only on request:
 
@@ -278,7 +300,8 @@ mbench-fetch upload --file <result.lbshare> [--file <result.lbshare> ...]   # 1 
 ```
 
 Each file must be a plain `.lbshare` in your runs folder (no links), at most 65,536 bytes, and must pass
-the share checker (valid, not partial) and the privacy self-test. The helper asks `medusabench.com` for
+the share checker (valid, not partial) and the privacy self-test. "Valid" is the same verdict the results
+page shows: a check that leaves out a window of the unscored scene does not count against it. The helper asks `medusabench.com` for
 an upload session that lists the SHA-256 of each file, prints `CODE <code> <seconds>`, and sends nothing
 until you approve that code at `https://medusabench.com/device?code=<code>`. Then it sends each file
 once and prints `RESULT <n> <new|existing> <link>`. Delete tokens are saved in
@@ -291,7 +314,13 @@ To package a release and write the static manifest after the code is built:
 ```powershell
 tools\release\make-release.ps1 -Tag v0.2.0-rc1
 tools\release\make-manifest.ps1 -ZipPath dist\MedusaBench-0.2.0-rc1-windows.zip -Version 0.2.0-rc1 -BuildTag v0.2.0-rc1
+pwsh tools\release\make-update-manifest.ps1 -ZipPath dist\MedusaBench-0.2.0-windows.zip -Sequence 2 -Version 0.2.0 -KeyFile <private key PEM> -OutDir <folder>
 ```
+
+`make-update-manifest.ps1` (PowerShell 7) writes the signed `update.json` and `update.json.sig` for the
+self-update: the zip's URL, size and SHA-256, every file inside it, and a `-Sequence` number that must be
+higher than every one published before. It reads the private key file once and never prints it; it
+shows only the public key id.
 
 `make-release.ps1` assembles the one-program release layout into `MedusaBench-<version>-windows.zip` (the tag without the `v`, e.g. `MedusaBench-0.1.0-windows.zip`) and writes
 `SHA256SUMS` beside it. `make-manifest.ps1` writes the update manifest `latest.json` (pass `-OutFile`;

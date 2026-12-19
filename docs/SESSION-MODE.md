@@ -24,11 +24,19 @@ in order (the `codes:` line, so tools need not parse text; a part carries the co
 Rules (a violation is refused with `SESSION_CHAIN` before any launch; run those packs one launch each):
 
 - every pack is compiled under the same `--probe` step, and the same preset;
-- `--fx` applies to the LAST pack only; `--spawn` to the last pack and (OL1) to an earlier drive pack. A pack with
+- `--fx` applies to the LAST pack only; `--spawn` to the last pack and (OL1) to every earlier drive pack. A pack with
   an fx scene (explosions, combat) or a vehicle spawn must be last: the Director allows those only in the plan's
-  highest scene, except (OL1) one seated drive scene, which may come earlier;
-- at most one pack with the seated vehicle (a drive) per launch;
+  highest scene, except (OL1, OL2) the seated drive scenes, which may come earlier (each with exactly one seat
+  record and exactly one vehicle spawn, both in that scene);
+- (OL2) at most 4 packs with the seated vehicle (drives) per launch: the plan's seat cap (`MAX_SEATS` in
+  `mbench-pack` `plan.rs`, `LB_PLAN_MAX_SEATS` in the Director's generated header; the host policy, the Director's
+  arm-time policy and its run-time seat count all refuse a fifth); at most 96 route points per seated scene;
 - the whole plan must fit the Director's plan file: 128 KiB = 1091 records (was 64 KiB = 545), at most 64 scenes.
+
+A launch that is refused for any of these reasons (`SESSION_CHAIN`, always before any nonce, arm event, plan write or
+game start; a part that does not compile under the shared step, or a chained plan the host's copy of the Director
+policy refuses, is `SESSION_CHAIN` too) makes the launcher run the same parts one launch each and say so ("These parts
+cannot share one launch here. Starting them one by one...").
 
 Which real packs chain today:
 
@@ -37,13 +45,14 @@ Which real packs chain today:
 | camera-path packs under one step (e.g. `test\motion-pan` + `test\motion-dolly` under `vs-motion` or `vs-combat`) | yes | same step, no fx/spawn |
 | camera-path pack then `v02-combat` under `vs-combat` (`--fx --spawn`) | yes, if it fits | combat is last; the camera pack must be small |
 | `v02` (flights) then `v02-combat` under `vs-combat` (`--fx --spawn`) | yes | 544 + 72 = 616 of the 1091 records a plan holds |
-| `v02-drive`, `v02-drive-city`, `v02-drive-fast` with each other | no | each owns the plan's single seated-vehicle scene |
+| `v02-drive`, `v02-drive-fast`, `v02-drive-city` with each other (`vs-drive` or `vs-full`) | yes (OL2) | up to 4 seated scenes; a reset after each that is not last |
 | `v02`, then `v02-drive`, then `v02-combat` under `vs-full` (`--fx --spawn`, also `--quick`) | yes (OL1) | 544 + 55 + 72 = 671 records (quick 583); one reset after the drive |
 | `v02`, then `v02-drive`, then `v02-explosions` under `vs-full` (`--fx --spawn`) | yes (OL1, the launcher's Standard) | 544 + 55 + 71 = 670 records; one reset after the drive |
-| `v02-sky-day-core` then `v02-sky-night-core` under `vs-full` | yes (416 records) | the launcher still runs City skyline one launch per pack, as the packs were recorded |
-| `v02-night-flight`, `v02-night-highway-drive`, `v02-night-city-drive` | no | two drives; the launcher runs Night one launch per pack |
+| `v02`, `v02-drive`, `v02-drive-fast`, `v02-drive-city`, then `v02-explosions` under `vs-full` (`--fx --spawn`) | yes (OL2, the launcher's Extended) | 544 + 55 + 89 + 105 + 71 = 864 of 1091 records (103,808 of 131,072 bytes), 8 scenes; resets after each of the three drives; without explosions 793 |
+| `v02-night-flight`, `v02-night-highway-drive`, `v02-night-city-drive`, then `v02-fx-combat-cam` under `vs-full` (`--fx --spawn`) | yes (OL2, the launcher's Night) | 456 + 55 + 108 + 71 = 690 records, 6 scenes; resets after both drives; without explosions 619 |
+| `v02-sky-day-core` then `v02-sky-night-core` under `v01` (or `vs-full`, the same records) | yes (OL2, the launcher's City skyline) | 416 records; no drive, no fx, no reset |
+| five drives in one launch | no | over the 4 seated-vehicle scenes a plan allows |
 | drive pack + `v02` or `v02-combat` under their own steps | no | the drives need `vs-drive`; flights need `v01`, combat `vs-combat`: use `vs-full` |
-| two drives in one launch (e.g. `v02-drive` + `v02-drive-fast`) | no | each owns the plan's one seated-vehicle scene |
 | `v02-combat` before another pack | no | the fx scene must be last |
 
 `v02` + `v02-combat` in one launch (`mbench pack run --session v02 v02-combat --probe vs-combat --fx --spawn`) became
@@ -83,7 +92,35 @@ weather restored, invincibility undone; a leftover vehicle or a failed unseat en
 combat scene logs `SCENE <s> RESET`, pins its own clock and weather, streams and settles as every scene does, and its
 window waits until the player's z speed stays under 0.2 m/s for 1 s (at most 10 s). Fires and explosions only
 exist in the last scene; per-plan budgets are never reset. Since 0.1.1 the launcher runs the Standard benchmark
-(about 15 minutes, never shortened: `v02`, `v02-drive` and, when included, `v02-explosions`) this way, and one launch
-per part for Extended (about 30 minutes: three drives), Night (about 22 minutes: two night drives) and City skyline
-(about 20 minutes). Explosions only (`v02-explosions`, about 5 minutes) is one pack and one launch. Only the optional
-unmeasured warm-up launch passes `--quick`.
+(about 15 minutes, never shortened: `v02`, `v02-drive` and, when included, `v02-explosions`) this way. Only the
+optional unmeasured warm-up launch passes `--quick`.
+
+## Every launcher test in one launch: several drives (OL2)
+
+Since 0.1.2 every launcher test is ONE game launch (`--max-launches 1`):
+
+```
+Standard      mbench pack run --session v02 v02-drive [v02-explosions] --probe vs-full --max-launches 1 --max-wall-minutes 60|90 [--presentmon] [--fx] --spawn
+Extended      mbench pack run --session v02 v02-drive v02-drive-fast v02-drive-city [v02-explosions] --probe vs-full --max-launches 1 --max-wall-minutes 120|150 [--presentmon] [--fx] --spawn
+Night         mbench pack run --session v02-night-flight v02-night-highway-drive v02-night-city-drive [v02-fx-combat-cam] --probe vs-full --max-launches 1 --max-wall-minutes 90|120 [--presentmon] [--fx] --spawn
+City skyline  mbench pack run --session v02-sky-day-core v02-sky-night-core --probe v01 --max-launches 1 --max-wall-minutes 60 [--presentmon]
+```
+
+(the launcher passes full pack folders, the setup flags, `--overlay` and, for a runner, `--runtime`). A session whose
+parts all share one probe step runs under that step (City skyline: `v01`, so its plan can hold no spawn or fx native);
+otherwise under `vs-full`. Explosions only stays one pack, one launch.
+
+The plan may now hold up to 4 seated-vehicle scenes (OL2). Each gets exactly the teardown and reset the single drive
+of OL1 gets: the vehicle stopped and frozen, the player out (normal exit, else the bounded unseat and its fallback),
+the vehicle deleted and confirmed gone, the wanted cap, density cap and world restored, invincibility undone; then the
+next scene (a drive or the explosions scene) logs `SCENE <s> RESET`, pins its own clock and weather and waits for the
+player's z settle (at most 10 s from SETTLE start; every shipped drive and explosions scene has a settle minimum of
+10 s, so this wait cannot move its window). A failed seat, a failed unseat or a vehicle left over still ends the whole
+launch after that scene's teardown, as before; the parts after it then have no result (run that test again). The
+explosions scene stays the plan's last scene. Bound checks (each refuses with `SPAWN_SCENE`, the plan never arms):
+at most `LB_PLAN_MAX_SEATS` (4) seat records, never two in one scene, exactly one vehicle spawn in each seat scene,
+spawns elsewhere only in the highest scene (at most 3 there), route points only in a seat scene and at most 96 per seat
+scene (the Director's per-scene route table; was per plan when a plan held one seat). The Director also counts the
+seats it issues and stops with `INTERNAL` (the scene's vehicle deleted) before a fifth. Per-plan budgets (spawns,
+fires, explosions) are unchanged and never reset.
+

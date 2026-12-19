@@ -178,7 +178,7 @@ impl App {
     }
 
     fn start_actions_layout(&self, _ui: &Ui, sw: i32) -> (Vec<i32>, Vec<(i32, i32)>, i32) {
-        let widths = vec![200, 176, 214];
+        let widths = vec![200, 196, 214];
         let (pos, h) = flow(&widths, sw, 10, 8, 44);
         (widths, pos, h)
     }
@@ -309,19 +309,9 @@ impl App {
         let notices = self.save_notice_h(ui, sw) + perm_extra + self.warn_card_h(ui, sw) + self.error_card_h(ui, sw) + self.msg_card_h(ui, sw) + self.consent_card_h(ui, sw) + 12;
         let bottom_pad = CONTENT_PAD_BOTTOM;
         let top_pad = CONTENT_PAD_TOP;
-        top_pad + page_h + 10 + self.update_notice_h() + cfg_extra + 20 + 6 + card_h + 14 + run_h + 14 + 20 + 6 + setup_h + 12 + 20 + 6 + opt_h + 14 + act_h + reason_h + 12 + notices + bottom_pad + 8
+        top_pad + page_h + 10 + cfg_extra + 20 + 6 + card_h + 14 + run_h + 14 + 20 + 6 + setup_h + 12 + 20 + 6 + opt_h + 14 + act_h + reason_h + 12 + notices + bottom_pad + 8
     }
 
-    /// The update notice line ("Update available: ...") when the startup check found one.
-    pub(super) fn update_notice_text(&self) -> Option<String> {
-        let a = self.update_answer.as_ref().filter(|a| a.ok && a.available)?;
-        Some(format!("Update available: {} (this build is {}).", a.latest, a.current))
-    }
-
-    /// Height of the update notice row plus its gap (0 when there is no update).
-    fn update_notice_h(&self) -> i32 {
-        if self.update_notice_text().is_some() { 40 + 10 } else { 0 }
-    }
 
     fn start_page_head_h(&self, ui: &Ui, sw: i32) -> i32 {
         let (_, _, block_w) = self.runs_on_parts(ui);
@@ -360,16 +350,6 @@ impl App {
                 self.queue(Act::Nav(Dest::Setup));
             }
             y += self.start_page_head_h(ui, cw) + 10;
-            // A calm one-line update notice; the button opens the Data card (System > This PC).
-            if let Some(t) = self.update_notice_text() {
-                let r = Rc::new(c.x, y, cw, 40);
-                card_box(ui, r, th::SURFACE, th::LINE);
-                ui.text_left(Rc::new(c.x + 14, y, (cw - 14 - 130 - 14).max(80), 40), &t, Font::regular(13), th::FG);
-                if ui.button(kit::id_of("start-update"), Rc::new(r.right() - 10 - 120, y + 5, 120, 30), "See update", ButtonKind::Ghost, ButtonSize::Sm, true) {
-                    self.queue(Act::OpenUpdate);
-                }
-                y += self.update_notice_h();
-            }
             if self.sst.config_error.is_some() {
                 let ch = self.config_card_h(ui, cw);
                 self.paint_config_card(ui, c.x, y, cw, "start-config-open");
@@ -535,7 +515,7 @@ impl App {
             if ui.button(kit::id_of("start-run"), Rc::new(c.x + apos[0].0, y + apos[0].1, aw[0], 44), "Start benchmark", ButtonKind::Primary, ButtonSize::Lg, start_en) {
                 self.queue(Act::Run);
             }
-            if ui.button(kit::id_of("start-open-folder"), Rc::new(c.x + apos[1].0, y + apos[1].1 + 4, aw[1], 36), "Open results folder", ButtonKind::Default, ButtonSize::Md, true) {
+            if ui.button(kit::id_of("start-open-folder"), Rc::new(c.x + apos[1].0, y + apos[1].1 + 4, aw[1], 36), "Open run data folder", ButtonKind::Default, ButtonSize::Md, true) {
                 self.queue(Act::Open);
             }
             let rec_label = if self.recovering { "Recovering..." } else { "Recover an interrupted run" };

@@ -2369,7 +2369,7 @@ if ($Runtime) {
 $marker = Join-Path $runsRoot 'vh-armed.json'
 # FIX-5 (FIX5-D1): the pinned Director sha256 (= pin.rs DIRECTOR_ASI_SHA256, checked by the probes). It only
 # authorizes the ViceHook shadow-copy delete; it is never an input to install, launch or trust decisions.
-$vhDirectorPin = 'bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee'
+$vhDirectorPin = '2495376089470c5d2e780e958b3a70933b61bdbe7082ea1c67a53a47eb38cc69'
 $realLocalAppData = $env:LOCALAPPDATA
 if (($null -eq $realLocalAppData) -or ($realLocalAppData -cnotmatch '^[A-Za-z]:\\')) { throw 'refused: LOCALAPPDATA is not an absolute drive path' }
 $storeName = Get-StoreDirName -LocalAppData $realLocalAppData
@@ -2426,6 +2426,8 @@ if ($useRunnerGameDir) {
 }
 $titleFull = [IO.Path]::GetFullPath($title)
 $vhStateExitCodes = @()
+# small item 5: the game was still running at the end and this script closed it (taskkill /F gives exit code 1).
+$endedByTool = $false
 $date = Get-Date -Format 'yyyy-MM-dd'
 $out = Join-Path (Join-Path $runsRoot $date) $Name
 $inDir = Join-Path $runsRoot 'input'
@@ -3215,6 +3217,7 @@ try {
     # Step 2: kill as before.
     try {
         if ($p -and -not $p.HasExited) {
+            $endedByTool = $true
             & taskkill.exe /PID $p.Id /T /F | Out-Null
             Start-Sleep -Seconds 5
         }
@@ -3336,6 +3339,7 @@ try {
         name = $Name; started = $startedAt.ToString('s'); stop_reason = $reason
         preset = $(if ($Preset) { $Preset } else { $null }); preset_restored = $presetRestored
         exit_code = $(if ($p -and $p.HasExited) { $p.ExitCode } else { $null })
+        ended_by_tool = $endedByTool
         total_s = [Math]::Round($total); world_reached_s = $(if ($worldAt) { [Math]::Round($worldAt) } else { $null })
         soak_s = $(if ($worldAt) { [Math]::Round($total - $worldAt) } else { 0 })
         meter_windows = $windows; world_windows = $worldFps.Count; world_median_fps = $median

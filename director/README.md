@@ -285,6 +285,15 @@ dumps; fx is the final launch of a night; save backup/restore; test copy only.
   launch) is the reset; the scene pins its own clock and weather, and its window
   opens only after the player's z speed stayed under 0.2 m/s for 1 s (at most
   10 s from `SETTLE`). Per-plan budgets (explosions, fires, spawns) are never reset.
+- OL2 (every launcher test in one launch): up to `LB_PLAN_MAX_SEATS` (4) seat
+  records per plan, each in its own scene with exactly one spawn; route points
+  only in a seat scene, at most `LB_DRIVE_POINTS_MAX` (96) per seat scene; a
+  fifth seat, two seats in one scene, a seat scene without exactly one spawn or
+  a 97th route point in one scene is `SPAWN_SCENE` at arm. Every seated scene
+  gets the teardown and reset above, and the scene after each (the next drive or
+  the last scene) logs `SCENE <s> RESET`. The Director also counts the seats it
+  issues; a fifth (never in an armed plan) stops the run with `INTERNAL` before
+  any seat native, and the stop's teardown deletes the scene's vehicle.
 - Residual: the player's on-foot state is not read back (no seat native exists;
   `IS_PED_ON_FOOT` is outside the approved set); the spawn scene teleports and
   freezes the player before the spawn.

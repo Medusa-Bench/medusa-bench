@@ -126,9 +126,26 @@ pub fn console_display() -> DisplayPower {
     DisplayPower::from_value((v != NONE).then_some(v))
 }
 
+/// Whether this process runs in a Windows Remote Desktop (RDP) session
+/// (`GetSystemMetrics(SM_REMOTESESSION)`). There the game draws for the remote
+/// connection, not on this PC's own screen and graphics card, so a run cannot
+/// be measured. Capture-based remote tools (which show the real screen) are
+/// not RDP sessions and read `false`.
+pub fn remote_session() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
+    // SAFETY: a plain metric query with a constant index.
+    unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The live Remote Desktop reader answers (the host decides which) and never panics.
+    #[test]
+    fn live_remote_session_reader_answers() {
+        println!("remote desktop session: {}", remote_session());
+    }
 
     #[test]
     fn only_the_documented_off_value_is_off() {

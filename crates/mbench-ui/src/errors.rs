@@ -513,6 +513,14 @@ mod uiwire_tests {
         assert!(include_str!("../../mbench/src/director_run.rs").contains(&format!("DISPLAY_OFF_MESSAGE: &str = \"{}\";", e.what)));
     }
 
+    /// REMOTE_DESKTOP is a known card with the pack run's refusal sentence word for word.
+    #[test]
+    fn remote_desktop_has_its_card() {
+        let e = lookup("REMOTE_DESKTOP");
+        assert!(e.known && !e.recover);
+        assert!(include_str!("../../mbench/src/director_run.rs").contains(&format!("REMOTE_DESKTOP_MESSAGE: &str = \"{}\";", e.what)));
+    }
+
     /// Item 3c: every code of attach::ALL_CODES has a known catalogue entry, and
     /// every ATTACH_* entry says attach::sentence() word for word.
     #[test]
@@ -756,6 +764,8 @@ pub fn smallfix_entry(code: &str) -> Option<Entry> {
         // G-2: the screen is off (pack run and attach refuse before the launch or the
         // countdown; a no-frame capture with the screen off leads with it).
         "DISPLAY_OFF" => e("The screen is off", "The screen is off, so no frames can be measured. Turn the screen on and start again.", "Turn the screen on (move the mouse or press a key), keep it on during the run, then press Start again.", false),
+        // The pack run refuses before the launch when started from a Remote Desktop (RDP) session.
+        "REMOTE_DESKTOP" => e("Remote Desktop is connected", "Remote Desktop is connected, so the game cannot be measured on this PC's graphics card. Use a remote tool that shows the real screen, or run it at the PC.", "Disconnect Remote Desktop and start the run at the PC, or connect with a remote tool that shows the real screen, then press Start again.", false),
         // Review fix 5: a warning only (the run log's adapter check); the score and validity are unchanged.
         "ADAPTER_MISMATCH" => e("The game used a different graphics card", "The game rendered on a different graphics adapter than the one recorded for this PC. The result still counts.", "Check that the game runs on the graphics card you want to measure, then run the benchmark again.", false),
         _ => return None,

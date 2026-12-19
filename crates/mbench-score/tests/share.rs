@@ -306,3 +306,59 @@ fn launcher_id_from_family_and_version() {
     keys.sort_unstable();
     assert_eq!(keys, ["backend", "commit", "family", "gpu_line", "launcher", "version"]);
 }
+
+/// 0.1.2 regression (owner report, synthetic data): a one-launch part whose
+/// unscored check scene 0 lost its window to `DIRECTOR_BUDGET` while the scored
+/// scenes 1-3 are fine. The card is valid, and the share file says the same
+/// (it used to say `valid: false, codes: [DIRECTOR_BUDGET]`).
+fn budget_case(excluded_scene: u32, code: &str) -> mbench_score::Card {
+    use mbench_score::window::{RunWindows, WindowFps};
+    let win = |scene: u32, fps: f64, ex: Vec<String>| WindowFps { scene, lines: 40, fps_mean: Some(fps), fps_min: Some(fps - 5.0), ms_per_frame_mean: Some(1000.0 / fps), included: ex.is_empty(), exclusions: ex, crowd: None, vram_drop: false, vram_headroom: None };
+    let windows = (0..4).map(|s| win(s, 40.0 + f64::from(s), if s == excluded_scene { vec![code.to_string()] } else { Vec::new() })).collect();
+    let rw = RunWindows { windows, run_exclusions: Vec::new(), armed_scenes: Some(4), game_build: Some(1), skipped: Vec::new() };
+    let meta = mbench_score::RunMeta { unscored_positions: vec![0], pack_sha256: Some("a".repeat(64)), ..Default::default() };
+    build_card(&[RunInput { label: "director-1-p1".into(), result: Ok(rw), meta }], None)
+}
+
+#[test]
+fn an_unscored_scene_exclusion_never_makes_the_share_invalid() {
+    for code in ["DIRECTOR_BUDGET", "COUNTER_DISAGREE"] {
+        let card = budget_case(0, code);
+        let v = card.verdict();
+        assert!(v.valid && !v.partial && v.codes.is_empty() && v.why.is_none(), "{code}: {v:?}");
+        let doc = share::from_card(&card, "0123456789abcdef0123456789abcdef");
+        assert!(doc.validity.valid && doc.validity.codes.is_empty(), "{code}: {:?}", doc.validity);
+        assert_eq!(doc.validity.valid, v.valid, "one verdict");
+        assert!(!doc.result.partial);
+    }
+}
+
+#[test]
+fn a_scored_scene_exclusion_still_makes_the_part_partial_and_not_valid() {
+    for code in ["DIRECTOR_BUDGET", "COUNTER_DISAGREE"] {
+        let card = budget_case(2, code);
+        let v = card.verdict();
+        assert!(!v.valid && v.partial && v.why == Some(mbench_score::NotValid::Partial(vec![2])), "{code}: {v:?}");
+        assert_eq!(v.codes, vec![code.to_string()]);
+        let doc = share::from_card(&card, "0123456789abcdef0123456789abcdef");
+        assert!(!doc.validity.valid && doc.result.partial && doc.validity.codes == vec![code.to_string()], "{code}: {:?}", doc.validity);
+    }
+}
+
+/// I5 (update security verification): an exclusion entry of a scored scene or
+/// of the whole run that is not an upper-case code makes the result not valid
+/// (fail closed); the same entry on the unscored scene still never counts.
+#[test]
+fn an_unreadable_exclusion_on_a_scored_scene_or_the_run_fails_closed() {
+    assert!(budget_case(0, "DIRECTOR_BUDGET").verdict().valid, "the base case is valid");
+    for (entry, valid) in [("scene 2: budget hit", false), ("run: lower_case", false), ("scene 3: OK_CODE, ???", false), ("scene 0: budget hit", true), ("scene 2: ", true)] {
+        let mut card = budget_case(0, "DIRECTOR_BUDGET");
+        card.launches[0].excluded.push(entry.to_string());
+        let v = card.verdict();
+        assert_eq!(v.valid, valid, "{entry}: {v:?}");
+        if !valid {
+            assert!(v.codes.iter().any(|c| c == mbench_score::EXCLUSION_UNREADABLE), "{entry}: {v:?}");
+            assert!(!share::from_card(&card, "0123456789abcdef0123456789abcdef").validity.valid, "{entry}: one verdict");
+        }
+    }
+}

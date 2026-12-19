@@ -25,8 +25,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassExW, SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowPos, ShowWindow, HTTRANSPARENT, HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE,
-    SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassExW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, HTTRANSPARENT, HWND_TOPMOST, LWA_ALPHA, MA_NOACTIVATE,
+    SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::Win32::Graphics::Gdi::SetWindowRgn;
@@ -141,9 +141,6 @@ pub struct Overlay {
     content: Content,
     /// (width, height) of the rounded window region currently set, in pixels.
     region: (i32, i32),
-    /// Whether WDA_EXCLUDEFROMCAPTURE has been applied (keeps the strip out of
-    /// scene screenshots; retried on show for Windows builds where create fails).
-    affinity_set: bool,
 }
 
 /// Corner radius in pixels for a DPI (96 = 100 %; 0 means unknown/96).
@@ -241,11 +238,10 @@ impl Overlay {
             RegisterClassExW(&wc);
             let hwnd = CreateWindowExW(EX_STYLE, class, w!(""), STYLE, 0, 0, WIDTH, HEIGHT, None, None, Some(inst.into()), None).ok()?;
             SetLayeredWindowAttributes(hwnd, COLORREF(0), ALPHA, LWA_ALPHA).ok()?;
-            // e4: keep the strip out of screen captures (scene screenshots and
-            // stills use BitBlt + CAPTUREBLT); normal on-screen behaviour,
-            // click-through and topmost placement are unchanged.
-            let affinity_set = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_ok();
-            Some(Overlay { hwnd, shown: false, follow: Follow::new(), content: Content::default(), region: (0, 0), affinity_set })
+            // No display affinity: the strip must show in screen recordings,
+            // streams and remote-desktop tools. It can therefore also appear in
+            // a scene still's corner (mbench-sweep shot.rs pins this).
+            Some(Overlay { hwnd, shown: false, follow: Follow::new(), content: Content::default(), region: (0, 0) })
         }
     }
 
@@ -276,9 +272,6 @@ impl Overlay {
         PAINT_DPI.with(|c| c.set(dpi));
         // SAFETY: positions, shapes and shows this process's own window without activation.
         unsafe {
-            if !self.affinity_set {
-                self.affinity_set = SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE).is_ok();
-            }
             if size_changed {
                 set_round_region(self.hwnd, ww, hh, dpi);
                 self.region = (ww, hh);
@@ -389,13 +382,16 @@ mod tests {
     }
 
     #[test]
-    fn a_live_window_is_excluded_from_capture() {
-        use windows::Win32::UI::WindowsAndMessaging::GetWindowDisplayAffinity;
-        let o = Overlay::create().expect("overlay");
-        let mut aff = 0u32;
+    fn a_live_window_is_not_hidden_from_screen_capture() {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowDisplayAffinity, WDA_NONE};
+        let mut o = Overlay::create().expect("overlay");
+        let game = RECT { left: 100, top: 100, right: 900, bottom: 700 };
+        o.show(&game, HudLevel::Strip, &sample());
+        let mut aff = u32::MAX;
         // SAFETY: query on this process's own overlay window.
         unsafe { GetWindowDisplayAffinity(o.hwnd, &mut aff).expect("display affinity") };
-        assert_eq!(aff, WDA_EXCLUDEFROMCAPTURE.0, "scene screenshots must never capture the overlay strip");
+        assert_eq!(aff, WDA_NONE.0, "recordings, streams and remote-desktop tools must see the overlay strip");
+        o.hide();
     }
 
     #[test]

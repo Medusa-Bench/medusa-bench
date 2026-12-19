@@ -58,7 +58,7 @@ if not exist "%LB_EXE%" echo REFUSED: mbench.exe missing& exit /b 10
 set "LB_DIR=%LB_REPO%\director"
 if not exist "%LB_DIR%\director.c" echo REFUSED: no director sources& exit /b 10
 
-mkdir "%LB_ROOT%" "%LB_ROOT%\src" "%LB_ROOT%\src\gen" "%LB_ROOT%\src\tests" "%LB_ROOT%\x64" "%LB_ROOT%\x86" "%LB_ROOT%\tmp" "%LB_ROOT%\corpus" "%LB_ROOT%\alog" "%LB_ROOT%\alog-stall" "%LB_ROOT%\alog-motion" "%LB_ROOT%\alog-world" "%LB_ROOT%\alog-drive" "%LB_ROOT%\alog-route" "%LB_ROOT%\alog-probe" "%LB_ROOT%\alog-chain" || exit /b 15
+mkdir "%LB_ROOT%" "%LB_ROOT%\src" "%LB_ROOT%\src\gen" "%LB_ROOT%\src\tests" "%LB_ROOT%\x64" "%LB_ROOT%\x86" "%LB_ROOT%\tmp" "%LB_ROOT%\corpus" "%LB_ROOT%\alog" "%LB_ROOT%\alog-stall" "%LB_ROOT%\alog-motion" "%LB_ROOT%\alog-world" "%LB_ROOT%\alog-drive" "%LB_ROOT%\alog-route" "%LB_ROOT%\alog-probe" "%LB_ROOT%\alog-chain" "%LB_ROOT%\alog-chain2" || exit /b 15
 copy /y "%LB_DIR%\*.c" "%LB_ROOT%\src\" >nul || exit /b 15
 copy /y "%LB_DIR%\*.h" "%LB_ROOT%\src\" >nul || exit /b 15
 copy /y "%LB_DIR%\gen\*.h" "%LB_ROOT%\src\gen\" >nul || exit /b 15
@@ -124,7 +124,7 @@ copy /y x64\img_stub_g.dll "%T%\jnout\images\larp-image-00000000000000f1.dll" >n
 copy /y x64\img_stub_g.dll "%T%\Ldup\cache\images\larp-image-00000000000000d2.dll" >nul || exit /b 15
 copy /y x64\img_stub_g.dll "%T%\dupout\cache\images\larp-image-00000000000000d2.dll" >nul || exit /b 15
 echo RUN x64 director_tests
-x64\director_tests.exe %LB_ARGS% alog alog-stall alog-motion alog-world alog-drive alog-route alog-probe alog-chain || (echo FAILED: x64 director_tests& exit /b 18)
+x64\director_tests.exe %LB_ARGS% alog alog-stall alog-motion alog-world alog-drive alog-route alog-probe alog-chain alog-chain2 || (echo FAILED: x64 director_tests& exit /b 18)
 echo RUN x64 director_os_tests
 x64\director_os_tests.exe "%T%" || (echo FAILED: x64 director_os_tests& exit /b 18)
 endlocal
@@ -198,6 +198,12 @@ if errorlevel 1 type "%LB_ROOT%\tmp\analyze-chain.json"& echo FAILED: analyze-di
 "%LB_SYS%\findstr.exe" /l /c:"\"invalid\": []" "%LB_ROOT%\tmp\analyze-chain.json" >nul || (type "%LB_ROOT%\tmp\analyze-chain.json"& echo FAILED: analyze-director: chain run invalid& exit /b 18)
 "%LB_SYS%\findstr.exe" /l /c:"\"window_exclusions\": []" "%LB_ROOT%\tmp\analyze-chain.json" >nul || (type "%LB_ROOT%\tmp\analyze-chain.json"& echo FAILED: analyze-director: chain window excluded& exit /b 18)
 echo CHECK analyze-director accepts the C-written one-launch chain log: valid, nothing excluded
+rem OL2: two drives in one launch (two seated scenes, a RESET after each, then the spawn scene): valid, nothing excluded
+"%LB_EXE%" analyze-director --dir "%LB_ROOT%\alog-chain2" --marker-held --json > "%LB_ROOT%\tmp\analyze-chain2.json" 2>&1
+if errorlevel 1 type "%LB_ROOT%\tmp\analyze-chain2.json"& echo FAILED: analyze-director refused the C-written two-drive chain log& exit /b 18
+"%LB_SYS%\findstr.exe" /l /c:"\"invalid\": []" "%LB_ROOT%\tmp\analyze-chain2.json" >nul || (type "%LB_ROOT%\tmp\analyze-chain2.json"& echo FAILED: analyze-director: two-drive chain run invalid& exit /b 18)
+"%LB_SYS%\findstr.exe" /l /c:"\"window_exclusions\": []" "%LB_ROOT%\tmp\analyze-chain2.json" >nul || (type "%LB_ROOT%\tmp\analyze-chain2.json"& echo FAILED: analyze-director: two-drive chain window excluded& exit /b 18)
+echo CHECK analyze-director accepts the C-written two-drive one-launch chain log: valid, nothing excluded
 
 rem ---- x86 ASan harness (same suite; zero ASan reports = exit 0)
 setlocal

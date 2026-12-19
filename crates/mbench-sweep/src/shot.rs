@@ -334,112 +334,91 @@ mod tests {
         }
     }
 
-    /// e4: a layered, topmost, click-through overlay window that carries
-    /// `WDA_EXCLUDEFROMCAPTURE` is visible on the desktop but never appears in
-    /// the `BitBlt` + `CAPTUREBLT` scene-screenshot path; the underlying window
-    /// shows through in the overlap. The control capture before the affinity is
-    /// set proves the synthetic overlay is otherwise captured.
+    /// The launcher's progress strip carries no display affinity (so screen
+    /// recorders and remote-desktop tools show it). This pins what that means
+    /// for the scene shots: a layered, topmost, click-through window without
+    /// affinity over the photographed area IS in the picture (plain `SRCCOPY`
+    /// without `CAPTUREBLT` was tried as a way to leave it out and still
+    /// captured it on Windows 11 with the compositor on), so the strip can
+    /// show in a still's corner. A normal window on top is captured too.
     #[test]
-    fn a_layered_topmost_window_excluded_from_capture_does_not_appear_in_a_shot() {
+    fn a_layered_topmost_window_without_affinity_appears_in_a_shot() {
         use windows::core::w;
-        use windows::Win32::Foundation::{COLORREF, HWND, LPARAM as WLPARAM, LRESULT, RECT as WRECT, WPARAM as WWPARAM};
+        use windows::Win32::Foundation::{COLORREF, LPARAM as WLPARAM, LRESULT, RECT as WRECT, WPARAM as WWPARAM};
         use windows::Win32::Graphics::Gdi::{CreateSolidBrush, InvalidateRect, UpdateWindow};
+        use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
         use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, GetWindowDisplayAffinity, GetWindowRect, RegisterClassW, SetLayeredWindowAttributes, SetWindowDisplayAffinity, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE,
-            WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, SW_SHOWNA, LWA_ALPHA,
+            CreateWindowExW, DestroyWindow, GetWindowDisplayAffinity, GetWindowRect, RegisterClassW, SetLayeredWindowAttributes, ShowWindow, LWA_ALPHA, SW_SHOWNA, WDA_NONE, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_LAYERED,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
         };
         unsafe extern "system" fn test_proc(h: HWND, m: u32, w: WWPARAM, l: WLPARAM) -> LRESULT {
             // SAFETY: default handling for the test's own windows.
             unsafe { windows::Win32::UI::WindowsAndMessaging::DefWindowProcW(h, m, w, l) }
         }
-        let blue = unsafe { CreateSolidBrush(COLORREF(0x00FF_0000)) };
-        let red = unsafe { CreateSolidBrush(COLORREF(0x0000_00FF)) };
-        let (base, overlay) = unsafe {
-            let base_cls = w!("MedusaS4TestBase");
-            let wc_base = WNDCLASSW { lpfnWndProc: Some(test_proc), hInstance: windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap().into(), lpszClassName: base_cls, hbrBackground: blue, ..Default::default() };
-            let _ = RegisterClassW(&wc_base);
-            let ovl_cls = w!("MedusaS4TestOverlay");
-            let wc_ovl = WNDCLASSW { lpfnWndProc: Some(test_proc), hInstance: windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap().into(), lpszClassName: ovl_cls, hbrBackground: red, ..Default::default() };
-            let _ = RegisterClassW(&wc_ovl);
-            let topmost = WINDOW_EX_STYLE(WS_EX_TOPMOST.0);
-            let base = CreateWindowExW(topmost, base_cls, w!("base"), WS_POPUP, 80, 80, 360, 240, None, None, None, None).expect("base window");
-            let ex = WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_LAYERED.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
-            let overlay = CreateWindowExW(ex, ovl_cls, w!("overlay"), WS_POPUP, 130, 115, 170, 100, None, None, None, None).expect("overlay window");
-            let _ = SetLayeredWindowAttributes(overlay, COLORREF(0), 255, LWA_ALPHA);
-            for h in [base, overlay] {
-                let _ = ShowWindow(h, SW_SHOWNA);
-                let _ = InvalidateRect(Some(h), None, true);
-                let _ = UpdateWindow(h);
-            }
-            pump(150);
-            (base, overlay)
-        };
-        let mut cr = WRECT::default();
-        let mut origin = POINT { x: 0, y: 0 };
-        let mut or = WRECT::default();
-        // SAFETY: queries on this test's own windows.
+        let red = |p: (u8, u8, u8)| u16::from(p.0) > u16::from(p.2) + 80;
+        // SAFETY: creates, shows, queries and destroys this test's own windows and brushes.
         unsafe {
-            GetClientRect(base, &mut cr).expect("client rect");
-            assert!(ClientToScreen(base, &mut origin).as_bool());
-            GetWindowRect(overlay, &mut or).expect("overlay rect");
-        }
-        let (w, h) = ((cr.right - cr.left) as u32, (cr.bottom - cr.top) as u32);
-        let ox = (or.left - origin.x) as u32 + 20;
-        let oy = (or.top - origin.y) as u32 + 20;
-        assert!(ox < w && oy < h, "overlay inside the captured client area");
-        let pixel = |img: &Rgb| -> (u8, u8, u8) {
-            let i = ((oy * img.w + ox) * 3) as usize;
-            (img.px[i], img.px[i + 1], img.px[i + 2])
-        };
-        // Control: on a session where the desktop can be captured, the red
-        // overlay must be visible before the affinity is set. A headless /
-        // non-interactive session returns no screen image at all; there the
-        // test checks the affinity contract instead (and the live overlay test
-        // in mbench-ui checks the overlay window itself).
-        let mut interactive = false;
-        let mut control_red = false;
-        for _ in 0..10 {
-            pump(60);
-            if let Some(img) = capture_screen_rect(origin, w, h) {
-                interactive = true;
-                let p = pixel(&img);
-                if p.0 > p.2 + 80 {
-                    control_red = true;
-                    break;
+            // Physical pixels on this thread, so window and capture coordinates
+            // agree on a scaled display (the app itself is DPI aware).
+            let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let blue_b = CreateSolidBrush(COLORREF(0x00FF_0000));
+            let red_b = CreateSolidBrush(COLORREF(0x0000_00FF));
+            let inst = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap().into();
+            let (base_cls, top_cls) = (w!("MedusaShotTestBase"), w!("MedusaShotTestTop"));
+            let _ = RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(test_proc), hInstance: inst, lpszClassName: base_cls, hbrBackground: blue_b, ..Default::default() });
+            let _ = RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(test_proc), hInstance: inst, lpszClassName: top_cls, hbrBackground: red_b, ..Default::default() });
+            for layered in [true, false] {
+                let base = CreateWindowExW(WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0), base_cls, w!("base"), WS_POPUP, 80, 80, 360, 240, None, None, None, None).expect("base window");
+                let ex = if layered { WS_EX_TOPMOST.0 | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 } else { WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 };
+                let top = CreateWindowExW(WINDOW_EX_STYLE(ex), top_cls, w!("top"), WS_POPUP, 130, 115, 170, 100, None, None, None, None).expect("top window");
+                if layered {
+                    let _ = SetLayeredWindowAttributes(top, COLORREF(0), 255, LWA_ALPHA);
+                    let mut aff = u32::MAX;
+                    GetWindowDisplayAffinity(top, &mut aff).expect("display affinity");
+                    assert_eq!(aff, WDA_NONE.0, "no display affinity on the layered window");
                 }
-            }
-        }
-        if interactive {
-            assert!(control_red, "synthetic layered topmost overlay must be visible in the control capture");
-        } else {
-            eprintln!("note: screen capture unavailable in this session; asserting the display affinity contract");
-        }
-        // SAFETY: this test's own overlay window.
-        unsafe { SetWindowDisplayAffinity(overlay, WDA_EXCLUDEFROMCAPTURE).expect("WDA_EXCLUDEFROMCAPTURE on the overlay window") };
-        let mut aff = 0u32;
-        // SAFETY: query on this test's own overlay window.
-        unsafe { GetWindowDisplayAffinity(overlay, &mut aff).expect("display affinity") };
-        assert_eq!(aff, WDA_EXCLUDEFROMCAPTURE.0, "the overlay window carries WDA_EXCLUDEFROMCAPTURE");
-        if interactive {
-            let mut excluded = None;
-            for _ in 0..20 {
-                pump(60);
-                if let Some(img) = capture_screen_rect(origin, w, h) {
-                    let p = pixel(&img);
-                    if p.2 > p.0 + 80 {
-                        excluded = Some(p);
-                        break;
+                for h in [base, top] {
+                    let _ = ShowWindow(h, SW_SHOWNA);
+                    let _ = InvalidateRect(Some(h), None, true);
+                    let _ = UpdateWindow(h);
+                }
+                pump(150);
+                let mut cr = WRECT::default();
+                let mut origin = POINT { x: 0, y: 0 };
+                let mut or = WRECT::default();
+                GetClientRect(base, &mut cr).expect("client rect");
+                assert!(ClientToScreen(base, &mut origin).as_bool());
+                GetWindowRect(top, &mut or).expect("top rect");
+                let (w, h) = ((cr.right - cr.left) as u32, (cr.bottom - cr.top) as u32);
+                let (ox, oy) = ((or.left - origin.x) as u32 + 20, (or.top - origin.y) as u32 + 20);
+                assert!(ox < w && oy < h, "top window inside the captured client area");
+                // A headless / non-interactive session returns no screen image
+                // at all; there only the affinity contract above is checked.
+                let mut interactive = false;
+                let mut seen = None;
+                for _ in 0..20 {
+                    pump(60);
+                    if let Some(img) = capture_screen_rect(origin, w, h) {
+                        interactive = true;
+                        let i = ((oy * img.w + ox) * 3) as usize;
+                        let p = (img.px[i], img.px[i + 1], img.px[i + 2]);
+                        seen = Some(p);
+                        if red(p) {
+                            break;
+                        }
                     }
                 }
+                let _ = DestroyWindow(top);
+                let _ = DestroyWindow(base);
+                if interactive {
+                    let p = seen.unwrap();
+                    assert!(red(p), "layered={layered}: the window on top is in the shot: {p:?}");
+                } else {
+                    eprintln!("note: screen capture unavailable in this session; asserting the display affinity contract");
+                }
             }
-            assert!(excluded.is_some(), "with WDA_EXCLUDEFROMCAPTURE the underlying window's pixels must be captured in the overlay rectangle");
-        }
-        // SAFETY: destroys this test's own windows and brushes.
-        unsafe {
-            let _ = DestroyWindow(overlay);
-            let _ = DestroyWindow(base);
-            let _ = DeleteObject(blue.into());
-            let _ = DeleteObject(red.into());
+            let _ = DeleteObject(blue_b.into());
+            let _ = DeleteObject(red_b.into());
         }
     }
 }

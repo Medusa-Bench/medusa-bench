@@ -208,15 +208,18 @@ fn sr11_gate_unchanged_since_the_v1_7a_base() {
     let now = std::fs::read_to_string(workspace().join("crates/mbench/tests/gates.rs")).unwrap();
     for f in FNS {
         if f == "write_violations" {
-            // Install wizard named edit: exactly one more exemption, `mbench-setup/src/store.rs`
-            // (`is_setup_writer`, checked below); the rest of the function is byte-identical.
-            let want = fn_text(&base, f).replace("|| is_sweep_writer(path) {", "|| is_sweep_writer(path) || is_setup_writer(path) {");
-            assert_eq!(fn_text(&now, f), want, "{f} changed since 54f117c beyond the setup exemption");
+            // Install wizard named edit: one more exemption, `mbench-setup/src/store.rs`
+            // (`is_setup_writer`); self-update named edit: one more, `mbench-update/src/write.rs`
+            // (`is_update_writer`); both checked below; the rest of the function is byte-identical.
+            let want = fn_text(&base, f).replace("|| is_sweep_writer(path) {", "|| is_sweep_writer(path) || is_setup_writer(path) || is_update_writer(path) {");
+            assert_eq!(fn_text(&now, f), want, "{f} changed since 54f117c beyond the setup and update exemptions");
             continue;
         }
         assert_eq!(fn_text(&now, f), fn_text(&base, f), "{f} changed since 54f117c");
     }
     let w = fn_text(&now, "is_setup_writer");
     assert!(w.contains("\"mbench-setup\"") && w.contains("\"store.rs\"") && !w.contains("submit"));
+    let u = fn_text(&now, "is_update_writer");
+    assert!(u.contains(r#"ends_with(p, &["mbench-update", "src", "write.rs"])"#) && !u.contains("submit"), "{u}");
     assert!(!fn_text(&now, "write_violations").contains("submit"));
 }

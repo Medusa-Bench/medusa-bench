@@ -553,3 +553,11 @@ pub fn protected_local_temp() -> TempDir {
     protect(t.path());
     t
 }
+
+/// A visible skip note: written straight to the process's stderr, which the
+/// test harness does not capture, so `cargo test` shows it even when the test
+/// passes. Use it whenever a test cannot run a part on this PC.
+pub fn skipped(why: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "SKIPPED (test part did not run): {why}");
+}

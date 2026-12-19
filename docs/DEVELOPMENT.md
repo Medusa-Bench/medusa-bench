@@ -90,7 +90,7 @@ present; extra or repeated codes are allowed). Both are read-only; unset, the te
 beside `mbench.exe`, or `--bundle <dir>`):
 
 - `ViceHook.dll` — size 1,039,872, SHA-256 `8e33f6193ec134f386ffcd88c6d2aa9bb9ae156afe7818697a034bce1580f78c`
-- `lbench-director.asi` — size 178,176, SHA-256 `bfa66432060662451eb461ca559fe290c49f91ce645d5c2f987187ec0d5ee0ee`
+- `lbench-director.asi` — size 178,688, SHA-256 `2495376089470c5d2e780e958b3a70933b61bdbe7082ea1c67a53a47eb38cc69`
 - `PresentMon-2.6.1-x64.exe` — size 980,320, SHA-256 `809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a`
 
 The Rust constants live in `crates/mbench-vicehook/src/pin.rs` and `crates/mbench-presentmon/src/pin.rs`.

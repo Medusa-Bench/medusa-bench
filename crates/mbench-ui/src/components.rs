@@ -173,9 +173,9 @@ impl App {
     pub(super) fn skipped_notice_text(&self) -> String {
         let n = self.hist_skipped;
         if n == 1 {
-            "1 run folder could not be read (missing or damaged run record) and is not listed. Open the results folder to see what is there.".to_string()
+            "1 run folder could not be read (missing or damaged run record) and is not listed. Open the run data folder to see what is there.".to_string()
         } else {
-            format!("{n} run folders could not be read (missing or damaged run record) and are not listed. Open the results folder to see what is there.")
+            format!("{n} run folders could not be read (missing or damaged run record) and are not listed. Open the run data folder to see what is there.")
         }
     }
 
@@ -193,7 +193,7 @@ impl App {
         let th_ = wrap_h(ui.cv, &t, Font::regular(13), iw);
         ui.text_wrap(Rc::new(ix, iy, iw, th_), &t, Font::regular(13), th::FG);
         iy += th_ + 10;
-        if ui.button(kit::id_of("hist-skipped-open"), Rc::new(ix, iy, 176, 32), "Open results folder", ButtonKind::Default, ButtonSize::Sm, true) {
+        if ui.button(kit::id_of("hist-skipped-open"), Rc::new(ix, iy, 176, 32), "Open run data folder", ButtonKind::Default, ButtonSize::Sm, true) {
             self.queue(Act::OpenRuns);
         }
     }
@@ -246,7 +246,14 @@ impl App {
         ui.cv.fill_rect(Rc::new(l.footer.x, l.footer.y, l.footer.w, 1), th::LINE);
         let ver = format!("Medusa Bench v{}", env!("CARGO_PKG_VERSION"));
         ui.text_left(l.foot_version, &ver, Font::regular(12), th::FAINT);
-        ui.text_left(l.foot_summary, &self.footer_summary(), Font::regular(12), th::FAINT);
+        // The update notice sits right beside the version (bottom left) and
+        // takes the summary's place while there is something to say.
+        let n = self.update_notice();
+        if n.phase == crate::update_notice::Phase::Hidden {
+            ui.text_left(l.foot_summary, &self.footer_summary(), Font::regular(12), th::FAINT);
+        } else {
+            self.paint_update_notice(ui, l.foot_summary, &n);
+        }
         if self.running() {
             let r = l.foot_status;
             let (pct, stage, eta) = match self.view.as_ref() {
@@ -268,6 +275,40 @@ impl App {
             ui.text_right(eta_r, &format!("ETA {eta}"), Font::regular(12), th::DIM);
         } else {
             ui.text_right(l.foot_status, "Idle", Font::regular(12), th::DIM);
+        }
+    }
+
+    /// The bottom-left update notice: a small dot, the short words (the
+    /// detail sentence as their tooltip) and the one button.
+    fn paint_update_notice(&self, ui: &mut Ui, r: Rc, n: &crate::update_notice::Notice) {
+        use crate::update_notice::Phase;
+        let (dot, color) = match n.phase {
+            Phase::Available | Phase::Ready => (Some(th::ACCENT), th::FG),
+            Phase::Downloading | Phase::Restarting => (Some(th::DIM), th::FG),
+            Phase::Failed => (Some(th::BAD), th::FG),
+            Phase::Updated => (Some(th::OK), th::DIM),
+            Phase::Manual => (Some(th::ACCENT), th::FG),
+            Phase::Off | Phase::Hidden => (None, th::FAINT),
+        };
+        let mut x = r.x;
+        if let Some(c) = dot {
+            ui.cv.fill_round_rect(Rc::new(x, r.y + r.h / 2 - 3, 6, 6), 3.0, c);
+            x += 12;
+        }
+        let font = Font::medium(12);
+        let tw = (ui.measure(&n.text, font).0.ceil() as i32 + 4).min((r.right() - x).max(0));
+        let tr = Rc::new(x, r.y, tw, r.h);
+        ui.text_left(tr, &n.text, font, color);
+        if !n.detail.is_empty() {
+            ui.tip(tr, n.detail.clone());
+        }
+        x += tw + 10;
+        if let Some((id, label, action)) = n.button {
+            let bw = (ui.measure(label, Font::medium(12)).0.ceil() as i32 + 24).min((r.right() - x).max(0));
+            let kind = if matches!(action, crate::update_notice::Action::OpenReleases) { ButtonKind::Default } else { ButtonKind::Primary };
+            if bw > 0 && ui.button(kit::id_of(id), Rc::new(x, r.y + (r.h - 24) / 2, bw, 24), label, kind, ButtonSize::Sm, true) {
+                self.queue(super::views_system::notice_act(action));
+            }
         }
     }
 

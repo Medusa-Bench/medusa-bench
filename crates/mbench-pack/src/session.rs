@@ -6,19 +6,20 @@
 //! key), its own scene numbers and its own validity.
 //!
 //! What can chain (see `docs/SESSION-MODE.md`): packs compiled under the same probe
-//! step and preset, none of them carrying the plan's one fx or vehicle-spawn
-//! scene except the LAST one (the Director only allows those in the highest
-//! scene). Under `vs-combat` (paths + one last combat scene) that is e.g. camera-path
+//! step and preset, none of them carrying the plan's fx or combat-spawn scene
+//! except the LAST one (the Director only allows those in the highest scene).
+//! Under `vs-combat` (paths + one last combat scene) that is e.g. camera-path
 //! packs followed by `v02-combat`.
-//! The drive packs each own the plan's single seated-vehicle scene, so they
-//! never chain with each other. OL1 (ONE LAUNCH): under `vs-full` (the union of
-//! `v01`, `vs-drive` and `vs-combat`) one drive pack may sit before the last
-//! pack: `v02`, then `v02-drive`, then `v02-combat` in one launch. The Director
-//! then resets between the drive and the next part (the drive scene's own
-//! teardown: stop, unseat, vehicle delete, wanted/density/world restores; then
-//! the next scene's `SCENE <s> RESET`, its clock and weather pin and a player
-//! z-speed settle before its window). The plan file is capped at 128 KiB (1091
-//! records): the full `v02` flights (544) chain with `v02-combat`.
+//! OL1 (ONE LAUNCH): under `vs-full` (the union of `v01`, `vs-drive` and
+//! `vs-combat`) a drive pack may sit before the last pack: `v02`, then
+//! `v02-drive`, then `v02-combat` in one launch. OL2: up to [`MAX_SEATED`]
+//! drive packs (each with its one seated-vehicle scene and that scene's one
+//! vehicle spawn) may share a launch, e.g. `v02`, three drives, then
+//! `v02-explosions`. The Director then resets after every seated scene that is
+//! not the plan's last (the seated scene's own teardown: stop, unseat, vehicle
+//! delete, wanted/density/world restores; then the next scene's `SCENE <s>
+//! RESET`, its clock and weather pin and a player z-speed settle before its
+//! window). The plan file is capped at 128 KiB (1091 records) and 64 scenes.
 
 use crate::error::{err, Code, PackErr};
 use crate::pack::{Compiled, SceneSummary};
@@ -29,6 +30,9 @@ use sha2::{Digest, Sha256};
 
 /// Most packs in one session.
 pub const MAX_PARTS: usize = 8;
+/// OL2: most drive parts (seated-vehicle scenes) in one session: the plan's
+/// seat-record cap ([`crate::plan::MAX_SEATS`], the Director's `LB_PLAN_MAX_SEATS`).
+pub const MAX_SEATED: usize = crate::plan::MAX_SEATS;
 
 /// Where one pack sits in the chained plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,15 +52,20 @@ pub struct PartSpan {
 pub struct Chained {
     pub compiled: Compiled,
     pub parts: Vec<PartSpan>,
-    /// OL1: the chained scenes the Director starts with a reset (`SCENE <s>
-    /// RESET`): the scene right after the seated-vehicle scene of a drive part
-    /// that is not last. Empty for every chain without such a part.
+    /// OL1/OL2: the chained scenes the Director starts with a reset (`SCENE <s>
+    /// RESET`): the scene right after the seated-vehicle scene of every drive
+    /// part that is not last, in order. Empty for every chain without such a part.
     pub resets: Vec<u16>,
+}
+
+/// The part's action records of one action.
+fn actions<'a>(p: &'a Compiled, m: &'a Manifest, action: &'a str) -> impl Iterator<Item = &'a crate::plan::Record> + 'a {
+    p.records.iter().filter(move |r| r.kind == crate::plan::KIND_ACTION && m.exec(r.index as usize).is_some_and(|e| e.action == action))
 }
 
 /// OL1: the scene of a part's seat record (the seated-vehicle scene), if any.
 fn seat_scene(p: &Compiled, m: &Manifest) -> Option<u16> {
-    p.records.iter().find(|r| r.kind == crate::plan::KIND_ACTION && m.exec(r.index as usize).is_some_and(|e| e.action == "seat_vehicle")).map(|r| r.scene)
+    actions(p, m, "seat_vehicle").next().map(|r| r.scene)
 }
 
 fn refuse<T>(detail: impl Into<String>) -> Result<T, PackErr> {
@@ -81,16 +90,22 @@ pub fn chain(parts: Vec<Compiled>, m: &Manifest) -> Result<Chained, PackErr> {
         if p.preset != first.preset {
             return refuse(format!("{} needs a different preset than {}; run it in its own launch", p.pack_id, first.pack_id));
         }
-        // OL1: a drive part (its one spawn is the seated vehicle, no fx) may sit
-        // before the last part; the Director resets after its seated scene.
-        let seated_only = seat_scene(p, m).is_some() && p.fx_scene.is_none();
-        if i != last && (p.fx_scene.is_some() || (p.spawn_scene.is_some() && !seated_only)) {
+        // OL1/OL2: a drive part may sit before the last part: exactly one seat
+        // record, exactly one vehicle spawn, both in the seated scene, no fx. The
+        // Director resets after its seated scene.
+        let seats = actions(p, m, "seat_vehicle").count();
+        let seat = seat_scene(p, m);
+        let seated_only = seats == 1 && p.fx_scene.is_none() && p.spawn_scene == seat && actions(p, m, "spawn_vehicle").count() == 1 && actions(p, m, "spawn_vehicle").all(|r| Some(r.scene) == seat);
+        if seats > 1 {
+            return refuse(format!("{} has more than one seated-vehicle scene; run it in its own launch", p.pack_id));
+        }
+        if i != last && (p.fx_scene.is_some() || ((p.spawn_scene.is_some() || seats > 0) && !seated_only)) {
             return refuse(format!("{} has an fx or vehicle-spawn scene, which must be the plan's last scene; put it last or run it in its own launch", p.pack_id));
         }
     }
     let seated: Vec<&Compiled> = parts.iter().filter(|p| seat_scene(p, m).is_some()).collect();
-    if seated.len() > 1 {
-        return refuse(format!("{} and {} each own the plan's one seated-vehicle scene; run them in separate launches", seated[0].pack_id, seated[1].pack_id));
+    if seated.len() > MAX_SEATED {
+        return refuse(format!("{} drive parts exceed the {MAX_SEATED} seated-vehicle scenes a launch allows; run them in separate launches", seated.len()));
     }
     let total: usize = parts.iter().map(|p| p.scenes.len()).sum();
     if total > MAX_SCENE as usize {
@@ -110,7 +125,7 @@ pub fn chain(parts: Vec<Compiled>, m: &Manifest) -> Result<Chained, PackErr> {
     let mut resets = Vec::new();
     for (i, p) in parts.iter().enumerate() {
         let off = scenes.len() as u16;
-        // OL1: the next part's first scene after a seated part that is not last.
+        // OL1/OL2: the scene after the seated scene of every part that is not last.
         if i != last {
             if let Some(s) = seat_scene(p, m) {
                 resets.push(off + s + 1);

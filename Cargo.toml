@@ -16,6 +16,7 @@ members = [
     "crates/mbench-setup",
     "crates/mbench-submit",
     "crates/mbench-score",
+    "crates/mbench-update",
     "crates/mbench",
     "crates/mbench-ui",
     "crates/mbench-testkit",
@@ -40,6 +41,7 @@ default-members = [
     "crates/mbench-setup",
     "crates/mbench-submit",
     "crates/mbench-score",
+    "crates/mbench-update",
     "crates/mbench",
     "crates/mbench-ui",
     "crates/mbench-testkit",
@@ -47,7 +49,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false

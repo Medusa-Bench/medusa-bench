@@ -37,6 +37,10 @@ pub const CLOCK_SKEW_MS: u64 = 60_000;
 pub const EXPIRY_MARGIN_MS: u64 = 600_000;
 /// Record field limits.
 pub const MAX_SCENE: u16 = 64;
+/// OL2 (every launcher test in one launch): seat records (seated-vehicle
+/// scenes) per plan, each in its own scene with exactly one vehicle spawn.
+/// The Director (`LB_PLAN_MAX_SEATS`) and the host policy refuse more.
+pub const MAX_SEATS: usize = 4;
 pub const MAX_FRAME: u32 = 216_000;
 pub const MAX_AT_MS: u32 = 3_600_000;
 pub const MAX_EVERY_FRAMES: u16 = 1;

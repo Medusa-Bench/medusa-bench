@@ -99,6 +99,18 @@ pub fn start_dir(state: Option<&Path>) -> Option<PathBuf> {
     state.and_then(last_dir).or_else(downloads_dir)
 }
 
+/// 0.1.3: the dialog's "Save as type" entry (name, pattern) for a save of
+/// `ext`: only the kind being saved, so the dialog lists and adds that kind's
+/// extension (the user can still type another one in the name). `None` for an
+/// extension the launcher never saves.
+pub fn file_type(ext: &str) -> Option<(&'static str, &'static str)> {
+    match ext {
+        "png" => Some(("PNG picture (*.png)", "*.png")),
+        e if e == mbench_score::share::EXT => Some(("Medusa Bench share file (*.lbshare)", "*.lbshare")),
+        _ => None,
+    }
+}
+
 /// Ask where to save with the Windows "Save as" dialog owned by `owner` (the
 /// launcher's window), starting in `start` with the file name `name` (made
 /// unique there). `None` when the user cancels or no dialog is available.
@@ -106,6 +118,7 @@ pub fn ask_save_path(owner: isize, start: Option<&Path>, name: &str, ext: &str) 
     use windows::core::HSTRING;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FileSaveDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, FOS_NOREADONLYRETURN, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH};
     let name = start.map_or_else(|| name.to_string(), |d| unused_name(d, name));
     // SAFETY: COM is initialised on this thread for the whole call and released at the end;
@@ -120,6 +133,12 @@ pub fn ask_save_path(owner: isize, start: Option<&Path>, name: &str, ext: &str) 
                 if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(d.as_os_str()), None) {
                     let _ = dlg.SetFolder(&item);
                 }
+            }
+            // 0.1.3: "Save as type" was empty; it now names the kind being saved.
+            let kind = file_type(ext).map(|(n, p)| (HSTRING::from(n), HSTRING::from(p)));
+            if let Some((n, p)) = &kind {
+                let _ = dlg.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: windows::core::PCWSTR(n.as_ptr()), pszSpec: windows::core::PCWSTR(p.as_ptr()) }]);
+                let _ = dlg.SetFileTypeIndex(1);
             }
             let _ = dlg.SetFileName(&HSTRING::from(name.as_str()));
             let _ = dlg.SetDefaultExtension(&HSTRING::from(ext));
@@ -158,6 +177,16 @@ mod tests {
         assert_eq!(default_name("", "", None, "lbshare"), "MedusaBench.lbshare");
         let n = default_name("2026-12-19 14:31", "a/b\\c:d*e?f\"g<h>i|j", None, "png");
         assert!(!n.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']), "{n}");
+    }
+
+    /// 0.1.3 fault: the Save-as dialog's "Save as type" box was empty.
+    #[test]
+    fn the_save_dialog_names_the_file_type_being_saved() {
+        assert_eq!(file_type(mbench_score::share::EXT), Some(("Medusa Bench share file (*.lbshare)", "*.lbshare")));
+        assert_eq!(file_type("png"), Some(("PNG picture (*.png)", "*.png")));
+        assert_eq!(file_type("exe"), None);
+        let src = include_str!("savefile.rs");
+        assert!(src.contains("dlg.SetFileTypes(") && src.contains("dlg.SetDefaultExtension("));
     }
 
     #[test]

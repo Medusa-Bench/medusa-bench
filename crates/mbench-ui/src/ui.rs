@@ -106,6 +106,10 @@ fn wheel_step(delta: i16) -> f32 {
 }
 const TICK_MS: u32 = 500;
 
+/// 0.1.3: the share window's line after a cancelled "Save as" that follows an
+/// earlier save (the earlier file stays listed as "Saved earlier").
+const SAVE_CANCELLED_TEXT: &str = "Save cancelled. Nothing new was saved.";
+
 /// What an action does. Kept as a plain value the widget code queues and the
 /// window applies after the frame's paint pass.
 #[allow(dead_code)]
@@ -677,6 +681,9 @@ struct App {
     share_path: Option<PathBuf>,
     /// 0.1.2: the file the user last saved through the "Save as" dialog.
     saved_path: Option<PathBuf>,
+    /// 0.1.3: the last "Save as" dialog was cancelled after an earlier save:
+    /// the earlier file stays listed, labelled "Saved earlier".
+    save_cancelled: bool,
     /// 0.1.2: a "Save as" dialog is open (one at a time).
     save_busy: bool,
     /// 0.1.2: the dialog worker's answer: what was saved, the bytes, the chosen path.
@@ -802,17 +809,6 @@ impl App {
     /// The choice Start runs: the v0.2 card's variant, or Explosions only.
     fn selected_choice(&self) -> Option<Choice> {
         self.selected_pack().map(|p| if p == Pack::V02 { self.variant } else { Choice::ExplosionsOnly })
-    }
-
-    /// User-facing name of `pack`: the flights pack is named by its choice (Standard or
-    /// Extended benchmark; the running chain's while a run is going), every other pack by
-    /// its short name.
-    fn test_label(&self, pack: Pack) -> String {
-        let choice = if self.running() { self.chain_choice } else { self.variant };
-        match pack {
-            Pack::V02 if matches!(choice, Choice::Standard | Choice::Extended) => choice.title().to_string(),
-            p => p.short().to_string(),
-        }
     }
 
     /// P1-6: re-read the token's frame-capture permission (read-only, never
@@ -1837,6 +1833,16 @@ impl App {
         }
     }
 
+    /// 0.1.3: the running test's planned length in seconds (its shown estimate),
+    /// for the ETA before progress gives a rate; `None` with a warm-up lead.
+    fn run_plan_s(&self) -> Option<u64> {
+        if self.warm_lead {
+            return None;
+        }
+        let fx = self.session.iter().chain(self.chain.iter()).any(|p| p.is_fx());
+        Some(u64::from(self.chain_choice.minutes(fx)) * 60)
+    }
+
     fn session_parts_at(&self, i: usize) -> &[Pack] {
         if !self.session.is_empty() && i + 1 == self.chain.len() {
             &self.session
@@ -2091,8 +2097,9 @@ impl App {
         self.share_msg.clear();
         // 0.1.2: every part of a one-launch run goes in the one upload.
         let mut files: Vec<PathBuf> = Vec::new();
-        let many = self.share_parts().len() > 1;
-        for (name, dir) in self.share_parts().iter().map(|p| (views_results::part_tab_label(&p.report.pack_id, &p.test_label), p.dir.clone().unwrap_or_default())).collect::<Vec<_>>() {
+        let parts = self.upload_parts();
+        let many = parts.len() > 1;
+        for (name, dir) in parts {
             match export_lbshare(&self.host.env, &dir) {
                 Ok((f, _)) => files.push(f),
                 Err(e) => {
@@ -2126,6 +2133,12 @@ impl App {
 
     /// 0.1.2: the parts one Share/Upload covers: every part of a one-launch
     /// run, else the result shown.
+    /// What an upload sends: one result file per part, as (part name, run
+    /// folder), in order. The consent text and the upload both use this list.
+    pub(crate) fn upload_parts(&self) -> Vec<(String, PathBuf)> {
+        self.share_parts().iter().map(|p| (views_results::part_tab_label(&p.report.pack_id, &p.test_label), p.dir.clone().unwrap_or_default())).collect()
+    }
+
     fn share_parts(&self) -> Vec<&Shown> {
         if self.results.len() > 1 {
             self.results.iter().collect()
@@ -2208,7 +2221,16 @@ impl App {
     /// Open folder, which selects the file). A cancelled dialog changes nothing.
     fn finish_save(&mut self, a: SaveAnswer) {
         self.save_busy = false;
-        let Some(path) = a.chosen else { return };
+        // 0.1.3: Cancel after an earlier save keeps that file listed, labelled
+        // as the earlier save, with one calm line; with no earlier save it
+        // changes nothing (it used to show the earlier path with no word).
+        let Some(path) = a.chosen else {
+            if self.saved_path.is_some() {
+                self.save_cancelled = true;
+                self.share_msg = SAVE_CANCELLED_TEXT.into();
+            }
+            return;
+        };
         if crate::savefile::write_chosen(&path, &a.bytes).is_err() {
             self.share_msg = "Could not save the file there. Pick another folder and try again.".into();
             return;
@@ -2218,6 +2240,7 @@ impl App {
         }
         self.share_msg = format!("Saved to {}. Nothing was sent anywhere.", path.display());
         self.saved_path = Some(path);
+        self.save_cancelled = false;
     }
 
     fn share_export(&mut self) {
@@ -3162,6 +3185,7 @@ impl App {
                 self.share_msg.clear();
                 self.share_path = None;
                 self.saved_path = None;
+                self.save_cancelled = false;
                 // Each window session asks for consent again; a running upload stays shown.
                 if !self.upload_busy() {
                     self.upload_reset();
@@ -3698,13 +3722,7 @@ impl App {
         });
         let elapsed_for_view = if !one.is_empty() || self.chain.len() > 1 { total_elapsed } else { elapsed };
         if !one.is_empty() {
-            v.scene_text = match part {
-                Some((i, j, m)) => {
-                    let n = args::scene_name(one[i], j);
-                    format!("Part {}/{}: {}   Scene {j}/{m}{}{n}", i + 1, one.len(), one[i].short(), if n.is_empty() { "" } else { " " })
-                }
-                None => format!("One launch: {}", one.iter().map(|p| p.short()).collect::<Vec<_>>().join(", ")),
-            };
+            v.scene_text = view::session_scene_text(&one, part);
         } else if self.chain.len() > 1 {
             v.scene_text = if self.warm_lead && self.chain_i == 0 {
                 format!("Warm-up, not scored ({}). The benchmark follows.", if v.scene_text.is_empty() { pack.short().to_string() } else { v.scene_text })
@@ -3717,6 +3735,9 @@ impl App {
         let part_state = view::PartState::of(progress.as_ref().map(|p| p.stage));
         let scene_key = progress.as_ref().map_or((None, None), |p| p.scene);
         let chain_pos = (self.chain_i, self.chain.len());
+        // 0.1.3: the ETA from the start, from the test's planned length (not for a warm-up lead).
+        let plan_s = self.run_plan_s();
+        self.progress_smooth.set_plan(plan_s);
         let (overall_s, scene_s, eta_s) = self.progress_smooth.update(overall, scene_key, v.scene_pct, elapsed_for_view, part_state, chain_pos);
         v.overall_pct = overall_s;
         v.scene_pct = scene_s;
@@ -3762,7 +3783,7 @@ impl App {
                         Some(p) if !one.is_empty() => (format!("Part {}/{}   {}", part.map_or(1, |x| x.0 + 1), one.len(), view::overlay_line_fmt(p, view_scene_pct, &view_eta, elapsed_for_view)), strip_pct),
                         Some(p) if self.chain.len() > 1 => (format!("Part {}/{}   {}", self.chain_i + 1, self.chain.len(), view::overlay_line_fmt(p, view_scene_pct, &view_eta, elapsed_for_view)), strip_pct),
                         Some(p) => (view::overlay_line_fmt(p, view_scene_pct, &view_eta, elapsed_for_view), strip_pct),
-                        None => (format!("Starting the game   ETA --   elapsed {}", view::mmss(elapsed)), 0),
+                        None => (format!("Starting the game   ETA {}   elapsed {}", view::planned_eta(plan_s, elapsed_for_view), view::mmss(elapsed_for_view)), 0),
                     };
                     let detail = overlay::detail(&overlay::DetailInput {
                         line: &line,
@@ -4332,6 +4353,7 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
         share_msg: String::new(),
         share_path: None,
         saved_path: None,
+        save_cancelled: false,
         save_busy: false,
         save_slot: Arc::new(Mutex::new(None)),
         #[cfg(test)]
@@ -5489,9 +5511,9 @@ mod tests {
             app.fx = true;
             for (v, title, meta) in [
                 (Choice::Standard, "Standard benchmark", "About 15 minutes"),
-                (Choice::Extended, "Extended benchmark", "About 20 minutes"),
-                (Choice::Night, "Night benchmark", "About 15 minutes"),
-                (Choice::Skyline, "City skyline", "About 18 minutes"),
+                (Choice::Extended, "Extended benchmark", "About 15 minutes"),
+                (Choice::Night, "Night benchmark", "About 12 minutes"),
+                (Choice::Skyline, "City skyline", "About 17 minutes"),
             ] {
                 app.variant = v;
                 assert_eq!(app.card_info(Pack::V02), (title.to_string(), v.about(true).to_string(), meta));
@@ -7963,9 +7985,9 @@ mod tests {
             frame(app, 1120, 1400);
             assert!(hit_named(app, "opt-quick").is_none(), "Quick mode checkbox is gone");
             for (i, (v, title, meta)) in [
-                (Choice::Extended, "Extended benchmark", "About 20 minutes"),
-                (Choice::Night, "Night benchmark", "About 15 minutes"),
-                (Choice::Skyline, "City skyline", "About 18 minutes"),
+                (Choice::Extended, "Extended benchmark", "About 15 minutes"),
+                (Choice::Night, "Night benchmark", "About 12 minutes"),
+                (Choice::Skyline, "City skyline", "About 17 minutes"),
             ]
             .into_iter()
             .enumerate()
@@ -8515,6 +8537,54 @@ mod tests {
         });
     }
 
+    /// 0.1.3 fault: "Include Explosions" stayed active for City skyline, which has
+    /// no explosions part. It is shown disabled and unticked in the same place.
+    #[test]
+    fn include_explosions_is_disabled_in_place_for_city_skyline() {
+        with_app(|app| {
+            app.offered = args::offered_with(true, |_| true);
+            app.card = CARD_V02;
+            app.fx = true;
+            app.variant = Choice::Standard;
+            let label_at = |app: &App| app.last_frame.borrow().texts.iter().find(|t| t.text == "Include Explosions").map(|t| t.rect);
+            frame(app, 1120, 1400);
+            assert!(hit_named(app, "opt-fx").is_some(), "active on Standard");
+            let on = label_at(app).expect("label on Standard");
+            app.variant = Choice::Skyline;
+            frame(app, 1120, 1400);
+            assert!(hit_named(app, "opt-fx").is_none(), "not clickable for City skyline");
+            let sky = label_at(app).expect("label kept for City skyline");
+            assert_eq!(on, sky, "no layout jump");
+            let t = app.toggles().into_iter().find(|t| t.0 == "opt-fx").unwrap();
+            assert!(!t.2 && !t.5, "unticked and disabled: {:?}", (t.2, t.5));
+            let _ = tap_named(app, "opt-fx", 1120, 1400);
+            assert!(app.fx, "a click changes nothing; the choice for the other tests is kept");
+            app.variant = Choice::Night;
+            let t = app.toggles().into_iter().find(|t| t.0 == "opt-fx").unwrap();
+            assert!(t.2 && t.5);
+        });
+    }
+
+    /// 0.1.3 fault: the running screen's "Run:" showed the first part's name for
+    /// Night and City skyline but the test name for Extended. Always the test name.
+    #[test]
+    fn running_run_fact_is_always_the_test_name() {
+        with_app(|app| {
+            for c in [Choice::Standard, Choice::Extended, Choice::Night, Choice::Skyline, Choice::ExplosionsOnly] {
+                for fx in [false, true] {
+                    let parts = c.parts(fx);
+                    app.chain_choice = c;
+                    app.session = if parts.len() > 1 { parts.clone() } else { Vec::new() };
+                    app.chain = if parts.len() > 1 { vec![parts[0]] } else { parts.clone() };
+                    app.chain_i = 0;
+                    assert_eq!(app.run_test_label(), c.title(), "{c:?} {fx}");
+                }
+            }
+            app.session.clear();
+            app.chain.clear();
+        });
+    }
+
     #[test]
     fn details_render_config_block_shows_for_new_runs_and_old_runs_stay_clean() {
         with_app(|app| {
@@ -8549,17 +8619,19 @@ mod tests {
                 "Render config",
                 "Ray tracing",
                 "Upscaler",
-                "fsr31 4.1.2 (OptiScaler 0.9.5-final)",
+                "FSR 3.1 4.1.2 (OptiScaler 0.9.5-final)",
                 "Upscaler mode",
-                "balanced",
+                "Balanced",
                 "Render resolution",
-                "- > 2560x1440",
+                "2560x1440 output; render size not reported",
                 "Frame generation",
-                "on, 2x, xefg",
+                "On (2x, XeFG)",
                 "Anti-Lag 2",
             ] {
                 assert!(all.contains(want), "missing {want:?} in {all}");
             }
+            // 0.1.3: no raw "- >" or comma-joined token lists.
+            assert!(!all.contains("- > ") && !all.contains("on, 2x, xefg"), "{all}");
             assert!(violations(app).is_empty(), "{:?}", violations(app));
         });
     }
@@ -11853,6 +11925,7 @@ mod tests {
             assert!(app.upload_run.is_none() && app.upload_argv_seen.is_empty());
             frame(app, 1120, 800);
             let all = texts(app).join("\n");
+            assert!(all.contains(&crate::upload::consent_sent_line(&["Flights".into()])), "{all}");
             for line in crate::upload::CONSENT_LINES {
                 assert!(all.contains(line), "{all}");
             }
@@ -12055,6 +12128,12 @@ mod tests {
             frame(app, 1120, 800);
             assert!(texts(app).join("\n").contains("Upload sends all 3 parts of this run together."), "{:?}", texts(app));
             assert!(tap_named(app, "share-upload", 1120, 800));
+            // 0.1.3: the consent states what the upload sends, from the same list.
+            frame(app, 1120, 800);
+            let all = texts(app).join("\n");
+            assert!(all.contains("Upload all 3 parts of this run to medusabench.com?"), "{all}");
+            assert!(all.contains("What is sent: 3 result files, one per part of this run (Flights, Driving, Explosions)"), "{all}");
+            assert!(!all.contains("this result file only"), "{all}");
             assert!(tap_named(app, "upload-confirm", 1120, 800));
             let want: Vec<std::ffi::OsString> = std::iter::once("upload".into()).chain(runs.iter().flat_map(|r| [std::ffi::OsString::from("--file"), r.join("result.lbshare").into_os_string()])).collect();
             assert_eq!(app.upload_argv_seen, want, "every part, in order");
@@ -12113,6 +12192,21 @@ mod tests {
             app.act(Act::SharePicture);
             assert!(std::fs::read(&pic).unwrap().starts_with(b"\x89PNG"), "a PNG file");
             assert_eq!(app.saved_path.as_deref(), Some(pic.as_path()));
+            // 0.1.3: Cancel after a save keeps the earlier file, labelled as the earlier save.
+            app.save_seam = Some(None);
+            app.act(Act::SharePicture);
+            assert_eq!(app.saved_path.as_deref(), Some(pic.as_path()));
+            assert_eq!(app.share_msg, SAVE_CANCELLED_TEXT);
+            frame(app, 1120, 800);
+            let all = texts(app).join("\n");
+            assert!(all.contains(&format!("Saved earlier: {}", pic.display())), "{all}");
+            assert!(all.contains("Save cancelled. Nothing new was saved."), "{all}");
+            // The next save drops the label again.
+            app.save_seam = Some(Some(pic.clone()));
+            app.act(Act::SharePicture);
+            frame(app, 1120, 800);
+            let all = texts(app).join("\n");
+            assert!(!all.contains("Saved earlier") && !all.contains("Save cancelled"), "{all}");
             // Never while a benchmark runs.
             let again = out.join("again.lbshare");
             app.save_seam = Some(Some(again.clone()));

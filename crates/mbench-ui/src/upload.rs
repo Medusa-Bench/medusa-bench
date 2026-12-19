@@ -390,9 +390,31 @@ pub const REFUSAL_CODES: [&str; 20] = [
     "UPLOAD_TOKEN_NOT_SAVED",
 ];
 
-/// The consent text shown before every first upload in a share window.
-pub const CONSENT_LINES: [&str; 5] = [
-    "What is sent: this result file only (scores, frame statistics, graphics card and driver, settings). No user name and no folder paths.",
+/// The consent's first line: exactly the files the upload sends, one result
+/// file per part, named. `parts` is the same list the upload is started from
+/// (0.1.3: it used to say "this result file only" while a run of several parts
+/// sends every part).
+pub fn consent_sent_line(parts: &[String]) -> String {
+    const WHAT: &str = "scores, frame statistics, graphics card and driver, settings";
+    const NOT: &str = "No user name and no folder paths.";
+    match parts {
+        [] | [_] => format!("What is sent: 1 result file ({WHAT}). {NOT}"),
+        _ => format!("What is sent: {} result files, one per part of this run ({}), each with {WHAT}. {NOT}", parts.len(), parts.join(", ")),
+    }
+}
+
+/// The consent's heading for an upload of `n` parts.
+pub fn consent_title(n: usize) -> String {
+    if n > 1 {
+        format!("Upload all {n} parts of this run to medusabench.com?")
+    } else {
+        "Upload this result to medusabench.com?".into()
+    }
+}
+
+/// The rest of the consent text shown before every first upload in a share
+/// window, under [`consent_sent_line`].
+pub const CONSENT_LINES: [&str; 4] = [
     "The file also lists your processor model and thread count, memory size, Windows build, game version and a hash of the game program, runtime version, and a rough range of how far your save is.",
     "The result becomes public on medusabench.com.",
     "The launcher's online helper (mbench-fetch.exe) contacts medusabench.com. You approve the upload in your browser with a short code.",
@@ -607,11 +629,24 @@ mod tests {
 
     #[test]
     fn consent_names_what_is_sent_and_what_is_not() {
-        let all = CONSENT_LINES.join(" ");
-        for need in ["this result file only", "scores", "frame statistics", "graphics card and driver", "settings", "No user name", "no folder paths", "public", "medusabench.com", "remove it later",
+        let all = format!("{} {}", consent_sent_line(&["Flights".into()]), CONSENT_LINES.join(" "));
+        for need in ["1 result file (", "scores", "frame statistics", "graphics card and driver", "settings", "No user name", "no folder paths", "public", "medusabench.com", "remove it later",
             "processor model", "thread count", "memory size", "Windows build", "game version", "hash of the game program", "runtime version", "how far your save is"] {
             assert!(all.contains(need), "{need}");
         }
         assert!(all.is_ascii());
+    }
+
+    /// 0.1.3 fault: the consent said "this result file only" while a run of
+    /// three parts sends three files. It now counts and names the parts.
+    #[test]
+    fn consent_counts_and_names_every_part_sent() {
+        let three: Vec<String> = ["Flights", "Driving", "Explosions"].map(String::from).to_vec();
+        let l = consent_sent_line(&three);
+        assert!(l.starts_with("What is sent: 3 result files, one per part of this run (Flights, Driving, Explosions)"), "{l}");
+        assert!(!l.contains("only"), "{l}");
+        assert_eq!(consent_title(3), "Upload all 3 parts of this run to medusabench.com?");
+        assert!(consent_sent_line(&["Flights".into()]).starts_with("What is sent: 1 result file ("));
+        assert_eq!(consent_title(1), "Upload this result to medusabench.com?");
     }
 }

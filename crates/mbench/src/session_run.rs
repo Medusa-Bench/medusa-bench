@@ -12,6 +12,7 @@ use mbench_detect::out;
 use mbench_pack::manifest::hex;
 use mbench_pack::session::{slice_director_log, slice_windows_json, PartSpan};
 use mbench_score::record::{PackRunRecord, FILE as RECORD_FILE};
+use mbench_vicehook::director_log::{self, HostFacts, DRIVE_CODES, PLAYER_CODES};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -19,6 +20,48 @@ const CAP: u64 = 64 * 1024 * 1024;
 /// The launch folder's session index (replaces `pack-run.json` there).
 pub const SESSION_FILE: &str = "session.json";
 pub const PART_FILE: &str = "session-part.json";
+
+/// Codes the director-log analysis derives from one scene's own lines (stalls,
+/// budget, timer checks, readbacks, motion, density, drive and player bits).
+/// Every other code is about the whole launch.
+const SCENE_CODES: [&str; 17] = [
+    "DIRECTOR_STALL",
+    "WINDOW_STALL",
+    "COUNTER_DISAGREE",
+    "LONG_FRAMES",
+    "DIRECTOR_BUDGET",
+    "DIRECTOR_SPIKE",
+    "DIRECTOR_DRIFT",
+    "WEATHER_UNVERIFIED",
+    "CLOCK_PIN_MISMATCH",
+    "CLOCK_DRIFT",
+    "CAMERA_DEVIATION",
+    "TICK_COVERAGE",
+    "TICK_COVERAGE_WARN",
+    "PATH_EXHAUSTED",
+    "DENSITY_TICK_MISSED",
+    "DENSITY_TICK_WARN",
+    "FIRE_LEFTOVER",
+];
+
+fn scene_code(c: &str) -> bool {
+    SCENE_CODES.contains(&c) || DRIVE_CODES.contains(&c) || PLAYER_CODES.contains(&c)
+}
+
+/// 0.1.3: a part's codes. The launch's codes that come from scenes are kept only
+/// when the part's own director log (`part_log`, sliced to its scenes) gives
+/// them too; codes about the whole launch stay on every part. Before, every part
+/// carried the launch's full list (DIRECTOR_STALL on all five Extended parts).
+/// With no readable part log the full list is kept (never fewer notes by
+/// accident). The records' codes are notes: the verdict comes from the score.
+pub fn part_codes(codes: &[String], part_log: Option<&str>) -> Vec<String> {
+    let Some(log) = part_log else { return codes.to_vec() };
+    let a = director_log::analyze(Ok(log.as_bytes().to_vec()), Ok(Vec::new()), HostFacts { marker_held: true });
+    if a.director.is_none() {
+        return codes.to_vec();
+    }
+    codes.iter().filter(|c| !scene_code(c) || a.codes.contains(&c.as_str())).cloned().collect()
+}
 
 /// The part's record: the launch's, with the pack's own identity and positions.
 pub fn part_record(rec: &PackRunRecord, s: &PartSpan) -> PackRunRecord {
@@ -105,8 +148,9 @@ pub fn split(launch_dir: &Path, rec: &PackRunRecord, spans: &[PartSpan]) -> Spli
                 copy_files(&launch_dir.join(sub), &to, &["lbench-director.log"]);
             }
         }
-        if let Some(d) = &director {
-            let _ = put(&dir.join("vh"), "lbench-director.log", slice_director_log(d, s.first_scene, s.scenes).as_bytes());
+        let part_log = director.as_deref().map(|d| slice_director_log(d, s.first_scene, s.scenes));
+        if let Some(d) = &part_log {
+            let _ = put(&dir.join("vh"), "lbench-director.log", d.as_bytes());
         }
         for f in [mbench_score::display::FILE, mbench_score::pm::FILE] {
             if let Some(t) = text(&launch_dir.join(f)).and_then(|t| slice_windows_json(&t, s.first_scene, s.scenes)) {
@@ -126,7 +170,9 @@ pub fn split(launch_dir: &Path, rec: &PackRunRecord, spans: &[PartSpan]) -> Spli
             made.notes.push(note);
         }
         let _ = put(&dir, PART_FILE, (serde_json::to_string_pretty(&part).expect("serialize") + "\n").as_bytes());
-        if put(&dir, RECORD_FILE, part_record(rec, s).to_json().as_bytes()).is_ok() {
+        let mut record = part_record(rec, s);
+        record.codes = part_codes(&rec.codes, part_log.as_deref());
+        if put(&dir, RECORD_FILE, record.to_json().as_bytes()).is_ok() {
             made.dirs.push(dir);
         }
     }
@@ -172,6 +218,46 @@ mod tests {
         assert_eq!(r0.unscored_positions, vec![0]);
         assert_eq!((r0.scenes.len(), r0.scenes[0].scene), (1, 0));
         assert!(!made[0].join("scene-2.png").exists() && !made[1].join("scene-2.png").exists(), "no part keeps the launch's numbering");
+    }
+
+    /// 0.1.3 fault: every part's pack-run.json carried the launch's whole code list
+    /// (DIRECTOR_STALL on all five Extended parts). A scene code stays only on the part
+    /// whose scenes gave it; a launch code stays on every part.
+    #[test]
+    fn each_part_carries_only_its_own_scene_codes() {
+        let tmp = mbench_testkit::temp();
+        let launch = mbench_testkit::mkdir(tmp.path(), "director-1797255638490");
+        // Three complete scenes (the director's own line order); a tolerated stall in scene 0.
+        let scene = |k: u64| {
+            let t = |ms: u64| k * 200_000 + ms;
+            let mut v = vec![format!("{} SCENE {k} GATE", t(42)), format!("{} SCENE {k} PIN", t(43)), format!("{} SCENE {k} STREAM", t(44)), format!("{} SCENE {k} TELEPORT", t(2044)), format!("{} READBACK {k} coords 1", t(5000)), format!("{} SCENE {k} STAGE", t(5000))];
+            if k == 0 {
+                v.push(format!("{} STALL 0 2001", t(6000)));
+            }
+            v.extend([format!("{} SCENE {k} MEASURE_OPEN", t(68001)), format!("{} SCENE {k} MEASURE_CLOSE", t(128001)), format!("{} WINDOW {k} game_ms=60000 qpc_ms=60001 qpc0_ms={}", t(128001), t(100500)), format!("{} SCENE {k} TEARDOWN", t(128003)), format!("{} TEARDOWN {k} 1", t(128004)), format!("{} SCENE {k} DONE", t(128005))]);
+            v
+        };
+        let mut log = vec!["LBDIRECTOR 1".to_string(), "5 START hook=000600 build=1794606036".into(), "40 ARMED records=60 scenes=3 probe=1".into(), "41 GO".into()];
+        for k in 0..3 {
+            log.extend(scene(k));
+        }
+        log.push("700000 END".into());
+        mbench_testkit::put(&launch, "vh/lbench-director.log", log.join("\n") + "\n");
+        let whole = director_log::analyze(Ok(std::fs::read(launch.join("vh").join("lbench-director.log")).unwrap()), Ok(Vec::new()), HostFacts { marker_held: true });
+        assert!(whole.director.is_some() && whole.codes.contains(&"DIRECTOR_STALL"), "fixture: {:?} {:?}", whole.director_log, whole.codes);
+        let spans = vec![
+            PartSpan { pack_id: "a".into(), pack_sha256: [1; 32], first_scene: 0, scenes: 2, unscored: vec![0], stress: vec![], routes: vec![] },
+            PartSpan { pack_id: "b".into(), pack_sha256: [2; 32], first_scene: 2, scenes: 1, unscored: vec![], stress: vec![], routes: vec![] },
+        ];
+        let rec = PackRunRecord::new("a+b", &"0".repeat(64), 1797255638490, Some(0)).with_codes(&["DIRECTOR_STALL", "PM_NOT_CAPTURED"]);
+        let made = split(&launch, &rec, &spans).dirs;
+        assert_eq!(made.len(), 2);
+        let codes = |d: &Path| PackRunRecord::parse(&std::fs::read_to_string(d.join(RECORD_FILE)).unwrap()).unwrap().codes;
+        assert_eq!(codes(&made[0]), ["DIRECTOR_STALL", "PM_NOT_CAPTURED"], "the stall was in part 1's scene");
+        assert_eq!(codes(&made[1]), ["PM_NOT_CAPTURED"], "part 2 keeps only the launch code");
+        // No readable part log: the full list is kept.
+        assert_eq!(part_codes(&rec.codes, None), rec.codes);
+        assert_eq!(part_codes(&rec.codes, Some("not a director log")), rec.codes);
     }
 
     /// A three-part launch (3 + 1 + 1 scenes, like the stored session): each part holds only

@@ -384,40 +384,10 @@ pub(super) fn paint_header(ui: &mut Ui, rect: Rc, cols: &[HeadCol]) {
     }
 }
 
-/// Maps a raw scene table name to a short display name (plain, no spoilers).
+/// Maps a raw scene table name to a short display name (plain, no spoilers);
+/// the table lives in [`crate::args::scene_plain`].
 pub(super) fn scene_display(raw: &str, index: u32) -> String {
-    let key: String = raw.trim().to_ascii_lowercase().replace([' ', '_'], "-");
-    let name = match key.as_str() {
-        "sanity-spin" | "check" => "Check",
-        "flight-hwy" | "flight-highway" => "Flight 1",
-        "flight-city-entry" => "Flight 2",
-        "flight-low-square" => "Flight 3",
-        "drive" => "Drive",
-        "drive-highway-fast" => "Fast drive",
-        "drive-city" => "City drive",
-        "combat" | "fx-port" | "close-explosions" => "Close explosions",
-        "city-pan-1" => "City 1",
-        "city-pan-3" => "City 2",
-        "city-telephoto" => "City 3",
-        "night-pan-1" => "Night city 1",
-        "night-pan-3" => "Night city 2",
-        "night-city-telephoto" => "Night city 3",
-        "vista-static" => "Vista",
-        "vista-spin" => "Spin",
-        "town-dolly" => "Town",
-        "road-flight" => "Road",
-        "city-traffic" => "City traffic",
-        "city-heavy" => "City heavy",
-        "pan" | "dolly" | "flight" => {
-            return match key.as_str() {
-                "pan" => "Pan".to_string(),
-                "dolly" => "Dolly".to_string(),
-                _ => "Flight".to_string(),
-            }
-        }
-        _ => return format!("Scene {}", index + 1),
-    };
-    name.to_string()
+    crate::args::scene_plain(raw, index)
 }
 
 /// Pretty name for a scene table key in the running heading (unknown keys stay raw).

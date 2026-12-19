@@ -123,6 +123,18 @@ impl App {
         PAD + 24 + 4 + 10 + 180 + xlabels + 8 + nh + PAD
     }
 
+    /// 0.1.3: one naming scheme for the stutter chart and its note: the part's
+    /// own scene label (the run's scene row, else the part's scene table), so
+    /// the unscored check scene reads "Check" next to "Flight 1" (it used to
+    /// fall back to "Scene 1"). "Scene N" only when neither names it.
+    fn part_scene_name(r: &Report, sc: u32) -> String {
+        let fallback = format!("Scene {}", sc + 1);
+        if let Some(n) = r.scenes.iter().find(|s| s.scene == sc).map(|s| scene_display(&s.name, sc)).filter(|n| *n != fallback) {
+            return n;
+        }
+        scene_display(&crate::report::scene_key(&crate::report::scene_label(&r.pack_id, sc)), sc)
+    }
+
     fn stutter_wins(r: &Report) -> Vec<(u32, f64, f64)> {
         r.windows.iter().map(|w| (w.scene, w.secs.max(0.0), w.per_min())).collect()
     }
@@ -143,7 +155,11 @@ impl App {
                 worst = Some((w.scene, sum));
             }
         }
-        let name = worst.and_then(|(sc, _)| r.scenes.iter().find(|s| s.scene == sc)).map(|s| scene_display(&s.name, s.scene)).unwrap_or_else(|| "the last scene".into());
+        let name = match worst.map(|(sc, _)| Self::part_scene_name(r, sc)) {
+            Some(n) if n == "Check" => "the check scene".into(),
+            Some(n) => n,
+            None => "the last scene".into(),
+        };
         let tw = if total == 1 { "1 frame" } else { "frames" };
         format!("{total} {tw} over 50 ms in {n} windows. The worst windows are in {name}.")
     }
@@ -289,7 +305,7 @@ impl App {
     }
 
     fn render_rows(r: &Report) -> Vec<(String, String)> {
-        let mut rows = r.render_config.as_ref().map(|rc| rc.lines()).unwrap_or_default();
+        let mut rows = r.render_config.as_ref().map(crate::report::render_config_rows).unwrap_or_default();
         if let Some(w) = crate::report::preset_mismatch_text(r.preset.as_deref(), r.render_config.as_ref()) {
             rows.push(("Warning".to_string(), w));
         }
@@ -647,7 +663,7 @@ impl App {
             if w < 12 {
                 continue;
             }
-            let name = r.scenes.iter().find(|s| s.scene == sc).map(|s| scene_display(&s.name, s.scene)).unwrap_or_else(|| format!("Scene {}", sc + 1));
+            let name = Self::part_scene_name(r, sc);
             ui.text_left(Rc::new(plot.x + x0, ly, w, 16), &name, Font::regular(12), th::FAINT);
         }
         iy = ly + 20 + 8;
@@ -813,6 +829,24 @@ mod hud_tests {
         for want in ["Run health", "Frame pacing", "Video memory", "Shader pipelines", "0.1% low", "24.5 fps", "80.0 ms", "Worst 1 s", "33.0 fps", "10,274 MB", "11,765 MB", "87 %", "84,069", "Made the game wait", "1012 ms", "OptiScaler's FPS counter was on during this run."] {
             assert!(has(&det, want), "{want}: {det:?}");
         }
+    }
+
+    /// 0.1.3 fault: the stutter chart's axis read "Scene 1, Flight 1, Flight 2,
+    /// Flight 3" (the unscored check scene fell back to "Scene N"). One scheme
+    /// now: the part's own scene labels, the check scene "Check".
+    #[test]
+    fn stutter_chart_names_every_scene_by_the_parts_own_labels() {
+        let mut r = report(false);
+        let base = r.scenes[0].clone();
+        r.scenes = ["flight-hwy", "flight-city-entry", "flight-low-square"].iter().enumerate().map(|(i, n)| report::SceneRow { scene: i as u32 + 1, name: (*n).into(), ..base.clone() }).collect();
+        r.windows = (0..4).map(|sc| report::WinRow { scene: sc, secs: 30.0, hitches: if sc == 0 { 9 } else { 1 } }).collect();
+        let names: Vec<String> = (0..4).map(|sc| App::part_scene_name(&r, sc)).collect();
+        assert_eq!(names, ["Check", "Flight 1", "Flight 2", "Flight 3"]);
+        let (_, det) = draw(r.clone());
+        for want in ["Check", "Flight 1", "Flight 2", "Flight 3", "The worst windows are in the check scene."] {
+            assert!(det.iter().any(|t| t.contains(want)), "{want}: {det:?}");
+        }
+        assert!(!det.iter().any(|t| t == "Scene 1"), "{det:?}");
     }
 
     #[test]

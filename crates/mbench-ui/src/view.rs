@@ -71,7 +71,8 @@ pub fn stage_pct(stage: Stage, in_stage_ms: u64) -> Option<u32> {
     stage.known_ms().map(|k| ((in_stage_ms * 100 / k).min(99)) as u32)
 }
 
-/// "Scene 3/6 pan", "Scene -/6" or "" when the line has no scene.
+/// "Scene 3/6 Pan", "Scene -/6" or "" when the line has no scene. 0.1.3: the
+/// scene's plain label, never its table key ("Scene 1/1 combat" before).
 pub fn scene_text(p: &Progress, pack: Pack) -> String {
     match p.scene {
         (Some(j), Some(m)) => {
@@ -79,11 +80,25 @@ pub fn scene_text(p: &Progress, pack: Pack) -> String {
             if n.is_empty() {
                 format!("Scene {j}/{m}")
             } else {
-                format!("Scene {j}/{m} {n}")
+                format!("Scene {j}/{m} {}", crate::args::scene_plain(n, j - 1))
             }
         }
         (None, Some(m)) => format!("Scene -/{m}"),
         _ => String::new(),
+    }
+}
+
+/// The running line of a one-launch session: "Part 5/5: Explosions   Scene 1/1
+/// Close explosions" for `part` = (part index, scene in part, scenes in part),
+/// else the list of parts. Scene names are plain labels (0.1.3).
+pub fn session_scene_text(one: &[Pack], part: Option<(usize, u32, u32)>) -> String {
+    match part {
+        Some((i, j, m)) => {
+            let n = scene_name(one[i], j);
+            let label = if n.is_empty() { String::new() } else { format!(" {}", crate::args::scene_plain(n, j - 1)) };
+            format!("Part {}/{}: {}   Scene {j}/{m}{label}", i + 1, one.len(), one[i].short())
+        }
+        None => format!("One launch: {}", one.iter().map(|p| p.short()).collect::<Vec<_>>().join(", ")),
     }
 }
 
@@ -131,7 +146,9 @@ pub fn eta(overall_pct: u32, elapsed_s: u64) -> String {
 /// launcher saw the stage change.
 pub fn derive(p: Option<&Progress>, pack: Pack, elapsed_s: u64, in_stage_ms: u64) -> View {
     match p {
-        None => View { overall_pct: 0, stage_pct: None, stage_text: "Starting".into(), scene_pct: None, scene_text: String::new(), elapsed: mmss(elapsed_s), eta: "--".into(), last_event: "-".into() },
+        // 0.1.3: the same words as the child's first stage ("Starting the game"); a
+        // run whose first progress line came later read "Starting:" in the heading.
+        None => View { overall_pct: 0, stage_pct: None, stage_text: Stage::StartingGame.plain().into(), scene_pct: None, scene_text: String::new(), elapsed: mmss(elapsed_s), eta: "--".into(), last_event: "-".into() },
         Some(p) => View {
             overall_pct: p.pct,
             stage_pct: if p.stage == Stage::Done { Some(100) } else { stage_pct(p.stage, in_stage_ms) },
@@ -172,8 +189,9 @@ impl PartState {
 /// launch or part starts). Overall progress never goes backwards; a scene's
 /// percent never goes backwards inside that scene; only the last part's Done
 /// reaches 100 % and "0:00"; Refused keeps the progress so far with no ETA
-/// (never 100 % / 0:00); ETA stays `--` until enough progress exists and a
-/// rate is known, then eases between updates.
+/// (never 100 % / 0:00); until enough progress exists and a rate is known the
+/// ETA comes from the planned run length ([`Smooth::set_plan`]; `--` without
+/// one), then eases between updates.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Smooth {
     overall: u32,
@@ -185,6 +203,19 @@ pub struct Smooth {
     rate: Option<f64>,
     eta_s: Option<u64>,
     eta_at: u64,
+    /// 0.1.3: the planned length of the whole run (seconds), for an ETA from the
+    /// start; `None` when no plan is known (the ETA then waits for progress).
+    plan_s: Option<u64>,
+}
+
+/// 0.1.3: the ETA from the planned run length before progress gives a rate:
+/// "~m:ss" of what is left of the plan, never under one minute; "--" without a plan.
+pub fn planned_eta(plan_s: Option<u64>, elapsed_s: u64) -> String {
+    planned_left(plan_s, elapsed_s).map_or_else(|| "--".into(), |s| format!("~{}", mmss(s)))
+}
+
+fn planned_left(plan_s: Option<u64>, elapsed_s: u64) -> Option<u64> {
+    plan_s.map(|p| p.saturating_sub(elapsed_s).clamp(60, ETA_MAX_S))
 }
 
 impl Smooth {
@@ -194,6 +225,12 @@ impl Smooth {
 
     pub fn reset(&mut self) {
         *self = Smooth::default();
+    }
+
+    /// The planned length of the whole run in seconds (kept until changed, also
+    /// across [`Smooth::reset`] callers that set it again each frame).
+    pub fn set_plan(&mut self, plan_s: Option<u64>) {
+        self.plan_s = plan_s;
     }
 
     /// `pos` is the `(part index, part count)` of this part in the launch chain
@@ -262,8 +299,11 @@ impl Smooth {
             Some(_) => {}
         }
         let text = if overall < ETA_MIN_PCT {
-            self.eta_s = None;
-            "--".to_string()
+            // 0.1.3: from the plan until progress gives a rate (it was "--" for the
+            // whole first scene); the rate-based estimate then eases from it.
+            self.eta_s = planned_left(self.plan_s, elapsed_s);
+            self.eta_at = elapsed_s;
+            planned_eta(self.plan_s, elapsed_s)
         } else if let Some(rate) = self.rate.filter(|r| *r > 0.0) {
             let raw_rem = ((100 - overall) as f64 / rate).clamp(0.0, ETA_MAX_S as f64);
             let est = match self.eta_s {
@@ -279,7 +319,7 @@ impl Smooth {
             self.eta_at = elapsed_s;
             format!("~{}", mmss(secs))
         } else {
-            "--".to_string()
+            planned_eta(self.plan_s, elapsed_s)
         };
         (overall, scene_out, text)
     }
@@ -435,13 +475,64 @@ mod tests {
         let v = derive(Some(&p), Pack::MotionPan, 180, 12_000);
         assert_eq!(v.overall_pct, 40);
         assert_eq!(v.stage_pct, Some(10));
-        assert_eq!(v.scene_text, "Scene 1/3 pan");
+        assert_eq!(v.scene_text, "Scene 1/3 Pan");
         assert_eq!(v.eta, "~4:30");
         assert_eq!(v.last_event, "stall 5 ms (scene 1)");
         assert_eq!(v.scene_pct, Some(99));
         assert_eq!(overlay_line(&p, 180), "Scene 1/3   Moving   99%   ETA ~4:30   elapsed 3:00");
         assert_eq!(overlay_pct(&p), 99);
-        assert_eq!(derive(None, Pack::V01Full, 3, 0).stage_text, "Starting");
+        assert_eq!(derive(None, Pack::V01Full, 3, 0).stage_text, "Starting the game");
+    }
+
+    /// 0.1.3 fault: the running heading read "Starting the game:" for Extended and
+    /// Night but "Starting:" for City skyline (no progress line yet). One wording.
+    #[test]
+    fn the_start_reads_the_same_before_and_after_the_first_progress_line() {
+        let first = pr("[0:01] launch 1/1 scene -/4 Starting game 0%");
+        assert_eq!(derive(None, Pack::V02SkyDay, 1, 0).stage_text, derive(Some(&first), Pack::V02SkyDay, 1, 0).stage_text);
+        assert_eq!(derive(None, Pack::V02, 1, 0).stage_text, "Starting the game");
+    }
+
+    /// 0.1.3 fault: the Explosions part showed "Scene 1/1 combat" on the running
+    /// screen. Scene names are plain labels everywhere.
+    #[test]
+    fn running_scene_names_are_plain_labels() {
+        let one = [Pack::V02, Pack::V02Drive, Pack::V02Fx];
+        let t = session_scene_text(&one, Some((2, 1, 1)));
+        assert_eq!(t, "Part 3/3: Explosions   Scene 1/1 Close explosions");
+        assert_eq!(session_scene_text(&one, Some((0, 1, 4))), "Part 1/3: Flights   Scene 1/4 Check");
+        let p = pr("[9:00] launch 1/1 scene 1/1 Measuring 50%");
+        assert_eq!(scene_text(&p, Pack::V02Fx), "Scene 1/1 Close explosions");
+        for pack in [Pack::V02, Pack::V02Drive, Pack::V02DriveFast, Pack::V02DriveCity, Pack::V02Fx, Pack::V02NightFlight, Pack::V02NightFx, Pack::V02SkyDay, Pack::V02SkyNight] {
+            for (k, raw) in pack.scene_names().iter().enumerate() {
+                let plain = crate::args::scene_plain(raw, k as u32);
+                assert!(!plain.contains('-') && plain != *raw, "{pack:?} {raw} -> {plain}");
+            }
+        }
+    }
+
+    /// 0.1.3 fault: the overlay showed "ETA --" for the whole first scene. With a
+    /// planned run length the ETA is shown from the start and then follows progress.
+    #[test]
+    fn eta_comes_from_the_plan_until_progress_gives_a_rate() {
+        assert_eq!(planned_eta(None, 30), "--");
+        assert_eq!(planned_eta(Some(15 * 60), 0), "~15:00");
+        assert_eq!(planned_eta(Some(15 * 60), 14 * 60 + 30), "~1:00", "never under a minute");
+        let mut s = Smooth::new();
+        s.set_plan(Some(12 * 60));
+        let (_, _, eta) = s.update(0, (None, Some(4)), None, 5, PartState::Running, (0, 1));
+        assert_eq!(eta, "~11:55");
+        let (_, _, eta) = s.update(3, (Some(1), Some(4)), Some(12), 60, PartState::Running, (0, 1));
+        assert_eq!(eta, "~11:00");
+        // Past 10 % the rate takes over, easing from the planned value.
+        let (_, _, eta) = s.update(20, (Some(2), Some(4)), Some(10), 150, PartState::Running, (0, 1));
+        assert!(eta.starts_with('~') && eta_seconds(&eta) > 0, "{eta}");
+        // Refused: no ETA, plan or not.
+        let (_, _, eta) = s.update(20, (Some(2), Some(4)), Some(10), 160, PartState::Refused, (0, 1));
+        assert_eq!(eta, "--");
+        // Without a plan nothing changes: "--" until enough progress.
+        let mut n = Smooth::new();
+        assert_eq!(n.update(3, (Some(1), Some(4)), Some(12), 60, PartState::Running, (0, 1)).2, "--");
     }
 
     #[test]

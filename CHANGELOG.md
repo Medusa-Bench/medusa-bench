@@ -6,6 +6,54 @@ that moves a score is a major version.
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
+## 0.1.3
+
+Build tag `v0.1.3`, binary version `0.1.3`. Nothing is uploaded by default. Changes since 0.1.2.
+
+Changed
+
+- Time estimates follow the live runs: Extended about 15 minutes with explosions (13 without, was 20/18),
+  Night about 12 (10 without, was 15/13), City skyline about 17 (was 18); Standard stays 15/13.
+- The times shown come from live runs of 0.1.2 (Extended about 15 minutes, Night about 12, City skyline
+  about 17).
+- The upload consent now says exactly what is sent: one result file per part, counted and named ("3 result
+  files, one per part of this run (Flights, Driving, Explosions)"), instead of "this result file only".
+- Details, Render config: plain words. "Render resolution" shows the output size with "render size not
+  reported" when the render size is unknown (was `- > 2560x1440`); "Frame generation" reads "Off" (was
+  `off, xess`) or "On (2x, XeFG)".
+- Scenes are named by their plain labels everywhere:
+  - the stutter chart uses the part's own scene labels; the unscored check scene is "Check" (was "Scene 1"
+    next to "Flight 1");
+  - summary notes about a left-out scene use the same plain sentence as "Notes from the run" and call the
+    check scene "Check scene" (was "Scene 1 (sanity spin): director budget");
+  - the running screen says for example "Scene 1/1 Close explosions" (was "Scene 1/1 combat");
+  - results notes say for example "Scene 2 (Flight 1)" and "VRAM drop in check scene" (was "Scene 2 (flight
+    hwy)").
+- "Include Explosions" is shown unticked and disabled for City skyline, which has no explosions part, in the
+  same place (no layout jump).
+
+Fixed
+
+- "Approve in browser" opens the approval page in the default browser again; it used to open the Documents
+  folder because the address was handed to `explorer.exe`, which splits it at `=`. Every web link of the
+  launcher now goes through the shell's "open" verb on a checked address of the project's own hosts.
+- The Save-as dialog fills "Save as type" (Medusa Bench share file (*.lbshare) or PNG picture (*.png), the
+  kind being saved) and keeps the default extension.
+- Cancel in the Save-as dialog after an earlier save keeps that file listed as "Saved earlier: <path>" with
+  the line "Save cancelled. Nothing new was saved."; a cancel with no earlier save still changes nothing.
+- The running screen's "Run:" shows the test name for every test (Night and City skyline showed their first
+  part, "Night flights" or "Skyline day").
+- The running heading starts with "Starting the game" for every test (City skyline read "Starting:" while no
+  progress line had arrived yet).
+- The overlay and the running screen show a time left from the start of a run, from the test's planned
+  length, until progress gives a measured rate (it read "ETA --" for the whole first scene).
+- In a one-launch run each part's `pack-run.json` keeps the launch-wide codes but only the scene codes of its
+  own scenes (`DIRECTOR_STALL` was on all five Extended parts); the launch folder's run log keeps the full
+  list. "Notes from the run" of a part reads its own list. Validity is unchanged (the verdict still comes
+  from the score).
+- The launcher's open-folder buttons (for example "Open run data folder") also open a folder whose path holds
+  `,` or `=`: the path now goes to Explorer in quotes, so Explorer no longer splits it there.
+
 ## 0.1.2
 
 Build tag `v0.1.2`, binary version `0.1.2`. Nothing is uploaded by default. Changes since 0.1.1.

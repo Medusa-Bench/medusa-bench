@@ -44,7 +44,7 @@ download builds from mirrors or repacks. See `SECURITY.md`.
 
 From 0.1.2 the launcher updates itself. It checks for a new version when it starts and again every six
 hours while it stays open (never during a benchmark run; set `MBENCH_NO_UPDATE_CHECK=1` to turn the
-checks off). When one exists, the bottom left of the window says so ("Update 0.1.4 available") with an
+checks off). When one exists, the bottom left of the window says so ("Update 0.1.5 available") with an
 **Update now** button: the launcher downloads the release zip from this repository's GitHub Releases,
 checks it against the signed update information, closes, swaps in the new version and opens again. Your
 results, settings and the benchmark copy are not touched, and the previous version is kept in the

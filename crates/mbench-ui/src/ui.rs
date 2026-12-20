@@ -1798,7 +1798,7 @@ impl App {
                     self.pre_blocker = None;
                 }
                 Ok(run) => {
-                    self.tracker = run.job.clone().and_then(|j| Tracker::new(j, &self.host.config.bench_root));
+                    self.tracker = run.job.clone().and_then(|j| Tracker::new(j, &self.host.config.bench_root, rt.as_deref()));
                     self.warm_lead = warm_pack.is_some();
                     if warm_skipped {
                         self.message = "Warm-up skipped: this test has no warm-up pack in this build.".into();
@@ -3938,7 +3938,7 @@ impl App {
             Err(b) => self.stop_chain(&b.text()),
             Ok(()) => match launch_one(&self.host, pack, &parts, pm, fx, setup, ovl, quick, rt.as_deref()) {
                 Ok(run) => {
-                    self.tracker = run.job.clone().and_then(|j| Tracker::new(j, &self.host.config.bench_root));
+                    self.tracker = run.job.clone().and_then(|j| Tracker::new(j, &self.host.config.bench_root, rt.as_deref()));
                     self.run = Some(run);
                     self.chain_wait = None;
                     self.exited_at = None;

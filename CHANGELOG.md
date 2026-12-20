@@ -6,6 +6,16 @@ that moves a score is a major version.
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
+## 0.1.4
+
+Build tag `v0.1.4`, binary version `0.1.4`. Nothing is uploaded by default. Changes since 0.1.3.
+
+Fixed
+
+- The HUD over the game was never shown when the chosen runtime's game program is not the benchmark
+  copy's `bin\larp.exe` (for example VODKA). The launcher now follows the window of the program it
+  started. The rule is unchanged: the process must belong to the run and have that exact program path.
+
 ## 0.1.3
 
 Build tag `v0.1.3`, binary version `0.1.3`. Nothing is uploaded by default. Changes since 0.1.2.

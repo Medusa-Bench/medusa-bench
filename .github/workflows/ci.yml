@@ -15,6 +15,7 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -42,6 +43,10 @@ jobs:
           & ./tools/release/check-diff-hygiene.ps1 -Base "$env:DIFF_BASE" -Head "$env:DIFF_HEAD"
 
   windows-build-test:
+    # Windows minutes are billed double in a private repository. This job runs by itself only in a
+    # public repository (free there, and required for every pull request). Elsewhere start it by hand
+    # (Actions > CI > Run workflow); the same gates are run locally before every merge.
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

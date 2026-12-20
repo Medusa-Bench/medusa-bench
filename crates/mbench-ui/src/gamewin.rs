@@ -21,6 +21,16 @@ pub fn expected_image_for(root: &std::path::Path) -> Option<String> {
     mbench_sweep::paths::norm(&p)
 }
 
+/// The expected image for one run: the chosen runtime's own game exe when the
+/// launcher starts one (a copy whose program is not `bin\larp.exe`), else the
+/// benchmark copy's `bin\larp.exe`.
+pub fn expected_image(bench_root: &std::path::Path, runtime_exe: Option<&std::path::Path>) -> Option<String> {
+    match runtime_exe {
+        Some(exe) => mbench_sweep::paths::norm(&exe.display().to_string()),
+        None => expected_image_for(bench_root),
+    }
+}
+
 /// The choice rule, apart from the OS: in the job AND the exact image path.
 pub fn accept(image: Option<&str>, expected: &str, in_job: bool) -> bool {
     in_job && image.and_then(mbench_sweep::paths::norm).is_some_and(|i| i == expected)
@@ -99,6 +109,8 @@ fn rect_of(h: HWND) -> Option<RECT> {
 pub struct Tracker {
     job: Arc<Job>,
     expected: String,
+    /// The benchmark copy's own exe, also accepted when a runtime exe was chosen.
+    alt: Option<String>,
     held: Option<(HWND, u32, Proc)>,
 }
 
@@ -106,8 +118,10 @@ pub struct Tracker {
 unsafe impl Send for Tracker {}
 
 impl Tracker {
-    pub fn new(job: Arc<Job>, bench_root: &std::path::Path) -> Option<Tracker> {
-        Some(Tracker { job, expected: expected_image_for(bench_root)?, held: None })
+    pub fn new(job: Arc<Job>, bench_root: &std::path::Path, runtime_exe: Option<&std::path::Path>) -> Option<Tracker> {
+        let expected = expected_image(bench_root, runtime_exe)?;
+        let alt = expected_image_for(bench_root).filter(|a| *a != expected);
+        Some(Tracker { job, expected, alt, held: None })
     }
 
     /// The current game window's rectangle (for the monitor of the game window).
@@ -141,7 +155,7 @@ impl Tracker {
                 continue;
             }
             seen.push(pid);
-            let Some(p) = check_pid(pid, &self.job, &self.expected) else { continue };
+            let Some(p) = check_pid(pid, &self.job, &self.expected).or_else(|| self.alt.as_deref().and_then(|a| check_pid(pid, &self.job, a))) else { continue };
             // e9: rank this pid's visible windows by largest client area, then
             // foreground; a genuine tie leaves no overlay (fail closed).
             let fg = unsafe { GetForegroundWindow() };
@@ -184,6 +198,19 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_runtime_exe_is_the_expected_image() {
+        let fake = mbench_testkit::FakeProfile::new();
+        let copy = fake.make_bench_copy();
+        let other = std::path::Path::new(r"D:\Games\Other\game.exe");
+        let want = expected_image(&copy, Some(other)).unwrap();
+        assert!(accept(Some(r"d:\games\other\GAME.EXE"), &want, true));
+        assert!(!accept(Some(r"D:\Games\Other\game.exe"), &want, false), "outside the job");
+        let larp = format!(r"{}\bin\{}", copy.display(), mbench_runtime::pins::larp_exe_folded());
+        assert!(!accept(Some(&larp), &want, true), "the benchmark copy's own exe is not this run's game");
+        assert_eq!(expected_image(&copy, None), expected_image_for(&copy));
+    }
 
     #[test]
     fn only_the_job_member_with_the_exact_image_is_chosen() {

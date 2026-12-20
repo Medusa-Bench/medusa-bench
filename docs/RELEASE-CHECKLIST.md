@@ -150,4 +150,4 @@ and environment, hygiene check, tag, draft, review, publish, manifest).
 > signature when the key exists). Executables are not code-signed yet.
 > Known issues: (from the changelog).
 >
-> Not affiliated with Rockstar Games, Take-Two or any launcher project. It ships no game files.
+> Independent community project. It ships no game files.

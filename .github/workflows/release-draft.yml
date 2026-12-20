@@ -256,7 +256,7 @@ jobs:
           $out.Add("- ``SHA256SUMS`` holds the SHA-256 of ``MedusaBench-$tagNoV-windows.zip``.")
           $out.Add("- Verify: ``Get-FileHash .\MedusaBench-$tagNoV-windows.zip -Algorithm SHA256`` (or ``sha256sum`` / ``certutil -hashfile``).")
           $out.Add("- The executables are not code-signed yet; Windows SmartScreen may warn on first run.")
-          $out.Add("- Not affiliated with Rockstar Games, Take-Two or any launcher project. This release ships no game files.")
+          $out.Add("- Independent community project. This release ships no game files.")
           $utf8 = New-Object System.Text.UTF8Encoding($false)
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'release-notes.md'), (($out -join "`n") + "`n"), $utf8)
           Write-Host "OK: wrote release-notes.md ($($out.Count) lines)"

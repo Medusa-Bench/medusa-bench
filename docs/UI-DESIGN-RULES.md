@@ -135,8 +135,8 @@ the header wraps: brand and external links on the first row, the nav as a single
 with a fade mask at the right edge. There is no hamburger.
 
 **Footer.** Hairline top border, 13 px `--faint` text, max width 76 rem with the same side gutters,
-laid out as two side-by-side lines on wide screens and stacked on narrow ones. Keep the disclaimer
-("Self-reported results. Not affiliated with Rockstar Games or Take-Two.") on every page.
+laid out as two side-by-side lines on wide screens and stacked on narrow ones. Keep the line
+("Self-reported results. Independent community project.") on every page.
 
 **Page head.** The h1 (30 px, 650, -0.028em) is followed by a 15 px `--dim` lead of at most 40 rem. The
 home page adds a 12 px uppercase accent eyebrow above a 56 px hero title (41.6 px on phones) with

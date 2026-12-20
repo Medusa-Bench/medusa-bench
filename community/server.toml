@@ -840,7 +840,7 @@ Status line: `stable`, `rc` or `test`. For normal use stay on the last stable ve
 **SHA-256:** one line per file, directly under the download.
 **Changelog:** <CHANGELOG_URL>
 
-Official downloads only from <RELEASES_URL>. Not affiliated with Rockstar Games, Take-Two or any launcher project.
+Official downloads only from <RELEASES_URL>. Independent community project.
 """
 
 [messages.release_guide]

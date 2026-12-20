@@ -47,8 +47,8 @@ This project's own in-game plugin, built from `director\`. Licence: `licenses\Di
 GTA VI NativeDB of ScriptHook VI (commit `505c54a`, https://github.com/modpapi/scripthook-vi,
 `nativedb/db/1794606036/native_table_full.json`), licensed CC BY 4.0. Changes made: ids and names were
 selected, renamed into Medusa Bench's own identifiers and combined with its own proof levels and argument
-rules. No code from ScriptHook VI is used. The licence grants nothing over the game or any Rockstar Games
-or Take-Two material or trademark.
+rules. No code from ScriptHook VI is used. The licence grants nothing over the game or any
+material or trademark of its owners.
 
 ### Director (MIT)
 

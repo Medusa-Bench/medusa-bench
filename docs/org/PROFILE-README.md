@@ -2,9 +2,9 @@
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
-A frame-rate benchmark for an existing, unofficial build of a Windows game. It sends the game's camera
-through a fixed list of scenes, measures how many frames your PC renders in each, and gives you one
-score card you can compare with your own earlier runs.
+A frame-rate benchmark for Windows PCs. It sends the camera through a fixed list of scenes, measures
+how many frames your PC renders in each, and gives you one score card you can compare with your own
+earlier runs.
 
 - **Get it:** [medusabench.com](https://medusabench.com) links to the official releases. Builds from
   other places are not ours.

@@ -27,6 +27,17 @@ const GO_WAIT_MS: u64 = 120_000;
 const SCENE_EXPECT_MS: u64 = 125_000;
 /// The log only grows on a 10 s heartbeat; extrapolate at most this far.
 const EXTRAPOLATE_MS: u64 = 9_900;
+
+/// 0.1.5: the Director time "now" for the bars and the ETA. The log grows on a 10 s heartbeat,
+/// so a quiet log is extrapolated by at most [`EXTRAPOLATE_MS`]. Inside a measuring window the
+/// Director holds every log line until the window closes (no disk writes while it measures,
+/// `lb_dlog_hold`), so the log is silent for the whole 60 s window by design: there the
+/// extrapolation runs on to the window's end. Before this the overall percent froze for every
+/// measuring window (an Explosions only run, one scene, sat at 44 % until the game closed).
+fn now_of(s: &Snap, c: &Ctx) -> u64 {
+    let cap = if s.stage == Stage::Measuring { (s.stage_ts + WINDOW_MS).saturating_sub(s.last_ts).max(EXTRAPOLATE_MS) } else { EXTRAPOLATE_MS };
+    s.last_ts + c.since_growth_ms.min(cap)
+}
 const WIDTH: usize = 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,7 +242,8 @@ impl Snap {
                     self.last_event = Some(format!("readback mismatch (scene {})", scene_label(sc)));
                 }
             }
-            ["WINDOW", sc, ..] => self.last_event = Some(format!("window {} measured", scene_label(sc))),
+            // 0.1.5: plain words ("window 1 measured" before).
+            ["WINDOW", sc, ..] => self.last_event = Some(format!("scene {} measured", scene_label(sc))),
             ["SELF", ..] | ["HEARTBEAT"] | ["TEARDOWN", _, _] => {}
             ["GAP", ms] => self.last_event = Some(format!("gap {} ms", num(ms).unwrap_or(0))),
             ["STALL", sc, ms] => {
@@ -346,7 +358,7 @@ fn scene_text(s: &Snap, c: &Ctx) -> String {
 
 /// Five plain ASCII lines (each under 80 columns).
 pub fn render(s: &Snap, c: &Ctx) -> Vec<String> {
-    let now = s.last_ts + c.since_growth_ms.min(EXTRAPOLATE_MS);
+    let now = now_of(s, c);
     let (pct, eta) = overall(s, now, s.scenes.or(c.scenes_hint).unwrap_or(0));
     let eta_txt = eta.map_or("--".to_string(), |e| format!("~{}", mmss(e)));
     let spent = now.saturating_sub(s.stage_ts);
@@ -366,7 +378,7 @@ pub fn render(s: &Snap, c: &Ctx) -> Vec<String> {
 
 /// The strip text and overall percent of this state (what the overlay timeline log records).
 pub fn overlay_text(s: &Snap, c: &Ctx) -> (String, u32) {
-    let now = s.last_ts + c.since_growth_ms.min(EXTRAPOLATE_MS);
+    let now = now_of(s, c);
     let (pct, eta) = overall(s, now, s.scenes.or(c.scenes_hint).unwrap_or(0));
     let eta_txt = eta.map_or("--".to_string(), |e| format!("~{}", mmss(e)));
     (format!("Scene {}   {}   ETA {}   elapsed {}", scene_text(s, c), s.stage.name(), eta_txt, mmss(c.elapsed_ms.unwrap_or(now))), pct)
@@ -376,9 +388,11 @@ fn epoch_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-/// One plain line for non-TTY output.
+/// One plain line for non-TTY output (the launcher reads it). 0.1.5: inside a measuring
+/// window the percent moves on with the wall clock ([`now_of`]); elsewhere it follows the log.
 pub fn plain_line(s: &Snap, c: &Ctx) -> String {
-    let (pct, _) = overall(s, s.last_ts, s.scenes.or(c.scenes_hint).unwrap_or(0));
+    let now = if s.stage == Stage::Measuring { now_of(s, c) } else { s.last_ts };
+    let (pct, _) = overall(s, now, s.scenes.or(c.scenes_hint).unwrap_or(0));
     let ev = s.last_event.as_deref().map(|e| format!(" | {e}")).unwrap_or_default();
     format!("[{}] launch {}/{} scene {} {} {}%{}", mmss(c.elapsed_ms.unwrap_or(s.last_ts)), c.launch.0, c.launch.1, scene_text(s, c), s.stage.name(), pct, ev)
 }
@@ -536,6 +550,31 @@ mod tests {
 
     fn prefix(log: &str, n: usize) -> String {
         log.lines().take(n).collect::<Vec<_>>().join("\n")
+    }
+
+    /// 0.1.5 fault: an Explosions only run (one scene) sat at 44 % for its whole measuring
+    /// window: the Director holds its log lines while it measures, so nothing grew and the
+    /// percent never moved. Inside the window it now follows the wall clock to the window's end.
+    #[test]
+    fn the_percent_moves_on_through_a_silent_measuring_window() {
+        let log = "LBDIRECTOR 1\n2 START hook=000600 build=1794606036\n220 ARMED records=71 scenes=1 probe=1\n60277 HEARTBEAT\n68033 GO\n68049 SCENE 0 GATE\n70057 SCENE 0 TELEPORT\n76342 SCENE 0 SETTLE\n80295 HEARTBEAT\n86351 SCENE 0 MEASURE_OPEN\n";
+        let s = Snap::parse(log);
+        assert_eq!(s.stage, Stage::Measuring);
+        let at = |ms: u64| Ctx { since_growth_ms: ms, ..Ctx::new() };
+        let pct = |l: String| l.split_whitespace().find_map(|w| w.strip_suffix('%').and_then(|n| n.parse::<u32>().ok())).unwrap();
+        let start = pct(plain_line(&s, &at(0)));
+        let mid = pct(plain_line(&s, &at(30_000)));
+        let end = pct(plain_line(&s, &at(60_000)));
+        let past = pct(plain_line(&s, &at(600_000)));
+        assert_eq!(start, 44, "the frozen value of the live run");
+        assert!(start < mid && mid < end, "{start} {mid} {end}");
+        assert_eq!(end, past, "never past the window's end");
+        assert!(end < 100, "only Done is 100");
+        assert_eq!(overlay_text(&s, &at(30_000)).1, mid, "the HUD strip says the same");
+        // Outside a measuring window the extrapolation stays at most one heartbeat.
+        let settle = Snap::parse(&log.replace("86351 SCENE 0 MEASURE_OPEN\n", ""));
+        assert_eq!(pct(plain_line(&settle, &at(0))), pct(plain_line(&settle, &at(60_000))), "the plain line follows the log");
+        assert_eq!(now_of(&settle, &at(60_000)), settle.last_ts + EXTRAPOLATE_MS);
     }
 
     fn overall_pct(f: &[String]) -> u32 {

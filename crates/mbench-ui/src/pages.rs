@@ -155,6 +155,12 @@ pub fn gpu_warning(gpus: &[GpuLine]) -> Option<String> {
     (gpus.len() > 1).then(|| format!("{} graphics cards found. Windows picks the one the game uses; the benchmark records the one the game runs on ({} here). Set the game to High performance in Windows Settings > Display > Graphics if that is not the one you want.", gpus.len(), gpus[0].name))
 }
 
+/// 0.1.5: installed memory, the one way every surface shows it: the share file's bucket
+/// (31.1 GB of usable memory is a 32 GB PC), so the same PC never reads 31 and 32 GB.
+pub fn ram_text(mb: u64) -> String {
+    mbench_score::hw::ram_bucket_gb(mb).map_or_else(|| format!("{mb} MB"), |g| format!("{g} GB"))
+}
+
 pub fn vram_text(mb: u64) -> String {
     if mb >= 1024 { format!("{:.0} GB", mb as f64 / 1024.0) } else { format!("{mb} MB") }
 }
@@ -232,7 +238,7 @@ pub fn tip(key: &str) -> &'static str {
     match key {
         "hero_fps" => "Frames per second over the whole run: the middle value of each scene, combined. Higher is smoother. With frame generation on, this counts only the frames the GPU rendered.",
         "score_line" => "Score is a single number from the scene results (100 = the reference). 1 % low is the speed of the slowest 1 % of frames. p99 is the frame time that 99 % of frames beat; lower is better.",
-        "scene_fps" => "The middle fps of this scene's measured windows.",
+        "scene_fps" => "The middle fps of this scene's measured stretches.",
         "scene_delta" => "How much this scene moved against your last run of the same test. Marked noise when the change is inside the run's own spread.",
         "low_stutter" => "1 % low: the speed of the slowest 1 % of frames. Stutters per minute: frames that took longer than 50 ms.",
         "since_last" => "The overall change against your last run of the same test, and whether it is bigger than the run-to-run spread.",
@@ -515,6 +521,10 @@ mod tests {
         assert!(w.contains("2 graphics cards") && w.contains('A'));
         assert_eq!(vram_text(16384), "16 GB");
         assert_eq!(vram_text(512), "512 MB");
+        // 0.1.5: memory follows the share file's bucket (31801 MB usable is a 32 GB PC).
+        assert_eq!(ram_text(31801), "32 GB");
+        assert_eq!(ram_text(32768), "32 GB");
+        assert_eq!(ram_text(16000), "16 GB");
     }
 
     #[test]

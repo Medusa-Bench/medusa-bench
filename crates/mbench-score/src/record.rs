@@ -168,6 +168,12 @@ pub struct PackRunRecord {
     /// records. A session part carries the codes of its whole launch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codes: Vec<String>,
+    /// 0.1.5: this PC as the tool read it at run time (CPU model and threads, RAM bucket,
+    /// Windows build), with the banner's filters ([`crate::hw::Hardware::from_detected`]).
+    /// The loader fills a field the play.log banner lacks from it (VODKA writes no banner).
+    /// Absent in older records; a field that does not pass the filters is dropped on read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<crate::hw::Hardware>,
 }
 
 /// The facts of a `GAME_CRASHED_BEFORE_START` run: a crash-module class and the exit code.
@@ -237,7 +243,13 @@ impl PackRunRecord {
     }
 
     pub fn new(pack_id: &str, pack_sha256: &str, launch_utc_ms: u64, tz_offset_min: Option<i32>) -> PackRunRecord {
-        PackRunRecord { schema: SCHEMA.into(), pack_id: pack_id.into(), pack_sha256: pack_sha256.into(), launch_utc_ms, tz_offset_min, preset: None, game_exe_sha12: None, save_bucket: None, stress_positions: Vec::new(), route_sha256: Vec::new(), unscored_positions: Vec::new(), console: None, resolution: None, saves_restored: None, stopped_early: None, build: None, personal: None, my_settings: std::collections::BTreeMap::new(), overlay: None, quick: None, game_crashed: None, scenes: Vec::new(), render_config: None, optiscaler_fps: None, trust_tier: None, launch_facts: None, engine_family: None, engine_exe: None, legacy_game_exe_name: None, crash_before_start: None, codes: Vec::new() }
+        PackRunRecord { schema: SCHEMA.into(), pack_id: pack_id.into(), pack_sha256: pack_sha256.into(), launch_utc_ms, tz_offset_min, preset: None, game_exe_sha12: None, save_bucket: None, stress_positions: Vec::new(), route_sha256: Vec::new(), unscored_positions: Vec::new(), console: None, resolution: None, saves_restored: None, stopped_early: None, build: None, personal: None, my_settings: std::collections::BTreeMap::new(), overlay: None, quick: None, game_crashed: None, scenes: Vec::new(), render_config: None, optiscaler_fps: None, trust_tier: None, launch_facts: None, engine_family: None, engine_exe: None, legacy_game_exe_name: None, crash_before_start: None, codes: Vec::new(), hardware: None }
+    }
+
+    /// 0.1.5: the tool's own reading of this PC at run time (an empty summary writes nothing).
+    pub fn with_hardware(mut self, h: crate::hw::Hardware) -> PackRunRecord {
+        self.hardware = h.sanitized();
+        self
     }
 
     /// smallfix item 6: the program the game ran as, folded to lower case and kept only when
@@ -354,6 +366,7 @@ impl PackRunRecord {
     pub fn parse(text: &str) -> Option<PackRunRecord> {
         let mut r: PackRunRecord = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
         r.build = r.build.take().map(crate::build::BuildId::sanitized);
+        r.hardware = r.hardware.take().and_then(crate::hw::Hardware::sanitized);
         let id_ok = (1..=32).contains(&r.pack_id.len()) && r.pack_id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-');
         let sha_ok = r.pack_sha256.len() == 64 && r.pack_sha256.bytes().all(|c| c.is_ascii_hexdigit());
         let tz_ok = r.tz_offset_min.is_none_or(|t| (-14 * 60..=14 * 60).contains(&t));

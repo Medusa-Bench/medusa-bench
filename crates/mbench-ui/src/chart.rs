@@ -115,6 +115,40 @@ pub fn line_points_range(ys: &[f64], ymin: f64, ymax: f64, r: &Rc) -> Vec<(i32, 
     line_from(&vals, |y| (y - ymin) / span, r)
 }
 
+/// 0.1.5: a dashed polyline as plain segments: `on` pixels drawn, `off` pixels skipped,
+/// measured along the whole line (the pattern runs on across the corners). The p99 line of
+/// the frame-time chart used to draw every other segment solid, which did not read as dashed.
+pub fn dashes(pts: &[(f32, f32)], on: f32, off: f32) -> Vec<((f32, f32), (f32, f32))> {
+    let mut out = Vec::new();
+    if on <= 0.0 || off < 0.0 {
+        return out;
+    }
+    // Distance into the current on+off period.
+    let mut phase = 0.0f32;
+    for w in pts.windows(2) {
+        let ((x0, y0), (x1, y1)) = (w[0], w[1]);
+        let len = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
+        if !len.is_finite() || len <= 0.0 {
+            continue;
+        }
+        let at = |d: f32| (x0 + (x1 - x0) * d / len, y0 + (y1 - y0) * d / len);
+        let mut d = 0.0f32;
+        while d < len {
+            let period_left = if phase < on { on - phase } else { on + off - phase };
+            let step = period_left.min(len - d);
+            if phase < on {
+                out.push((at(d), at(d + step)));
+            }
+            d += step;
+            phase += step;
+            if phase >= on + off - 1e-4 {
+                phase = 0.0;
+            }
+        }
+    }
+    out
+}
+
 /// Round a positive step up to 1, 2, 2.5 or 5 times a power of ten.
 fn nice_step(v: f64) -> f64 {
     if !v.is_finite() || v <= 0.0 {
@@ -202,6 +236,25 @@ pub fn first_fit<'a>(avail: i32, options: &[&'a str], width: &dyn Fn(&str) -> i3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0.1.5: the p99 line is really dashed: a two-point line gives several dashes with gaps,
+    /// an odd number of points keeps its last segment, and the pattern runs on across corners.
+    #[test]
+    fn dashes_cut_a_line_into_dashes_with_gaps() {
+        let d = dashes(&[(0.0, 0.0), (100.0, 0.0)], 6.0, 4.0);
+        assert_eq!(d.len(), 10, "{d:?}");
+        assert_eq!(d[0], ((0.0, 0.0), (6.0, 0.0)));
+        assert_eq!(d[1].0, (10.0, 0.0));
+        let drawn: f32 = d.iter().map(|(a, b)| b.0 - a.0).sum();
+        assert!((drawn - 60.0).abs() < 0.01, "{drawn}");
+        // Three points (two segments of 5 px): the dash crosses the corner, the last segment is kept.
+        let c = dashes(&[(0.0, 0.0), (5.0, 0.0), (5.0, 20.0)], 6.0, 4.0);
+        assert_eq!(c[0], ((0.0, 0.0), (5.0, 0.0)));
+        assert_eq!(c[1], ((5.0, 0.0), (5.0, 1.0)));
+        assert!(c.iter().any(|(a, _)| a.1 >= 15.0), "{c:?}");
+        assert!(dashes(&[(1.0, 1.0)], 6.0, 4.0).is_empty());
+        assert!(dashes(&[(0.0, 0.0), (10.0, 0.0)], 0.0, 4.0).is_empty());
+    }
 
     #[test]
     fn nice_max_rounds_up_to_round_numbers() {

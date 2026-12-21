@@ -147,6 +147,7 @@ impl T {
             generic_minutes: None,
             game_running: |_| false,
             screen: || mbench_sweep::screen::DisplayPower::On,
+            remote: || false,
             elevated: Some(false),
             env: mbench_vicehook::state::VhEnv { host: mbench_detect::scan::HostEnv { local_appdata: Some(base.join("la")), ..Default::default() }, temp: Some(base.join("tmp")) },
             seam: None,
@@ -291,6 +292,23 @@ fn first_start_refuses_display_off_before_launching() {
     assert!(!r.launched && g.results().is_empty() && !marker(&g) && blocked(&g).is_none());
     i.screen = || DisplayPower::Dimmed;
     assert!(matches!(go(&i).0.result, Ok(Outcome::DoneGeneric { .. })), "a dimmed screen goes on");
+}
+
+/// 0.1.5: under Remote Desktop the console screen also reads off; the first start names the
+/// real cause with the pack run's own sentence, before the screen check, and launches nothing.
+#[test]
+fn first_start_names_remote_desktop_before_the_screen() {
+    use mbench_sweep::screen::DisplayPower;
+    let t = tree("larpcity");
+    let mut i = t.inputs();
+    i.remote = || true;
+    i.screen = || DisplayPower::Off;
+    let (r, lines) = go(&i);
+    let f = r.result.unwrap_err();
+    assert_eq!((f.code, f.text.as_str()), (crate::director_run::codes::REMOTE_DESKTOP, crate::director_run::REMOTE_DESKTOP_MESSAGE));
+    assert!(!r.launched && lines.is_empty() && t.results().is_empty(), "nothing launched: {lines:?}");
+    i.screen = || DisplayPower::On;
+    assert_eq!(go(&i).0.result.unwrap_err().code, crate::director_run::codes::REMOTE_DESKTOP);
 }
 
 /// S-GENERIC order: a `bin\vespera.exe` copy (never started) with its config in

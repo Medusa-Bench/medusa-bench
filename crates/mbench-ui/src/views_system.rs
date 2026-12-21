@@ -126,7 +126,7 @@ impl App {
                         rows.push(SysRow { label: "Other device".into(), value, chip: Some(("Other".into(), BadgeKind::Neutral)), dot: Some(gpu_dot(&other.name)), tip: String::new() });
                     }
                 }
-                let mem = g.ram_mb.map(|mb| format!("{} memory", pages::vram_text(mb))).unwrap_or_else(|| "memory unknown".into());
+                let mem = g.ram_mb.map(|mb| format!("{} memory", pages::ram_text(mb))).unwrap_or_else(|| "memory unknown".into());
                 rows.push(SysRow { label: "Processor".into(), value: format!("{} - {}", g.cpu, mem), chip: Some(("OK".into(), BadgeKind::Ok)), dot: None, tip: String::new() });
                 rows.push(SysRow { label: "Windows".into(), value: g.os.clone(), chip: Some(("OK".into(), BadgeKind::Ok)), dot: None, tip: String::new() });
                 let (text, chip) = match g.free_bytes {

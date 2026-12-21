@@ -3879,8 +3879,17 @@ fn mo1c_secmo16_no_real_coordinates_outside_packs() {
             let ft = e.file_type().unwrap();
             if ft.is_dir() && !ft.is_symlink() {
                 // Dependency installs (site/node_modules) are not source and
-                // can be huge; skip them at any depth.
-                let skip = (d == workspace() && ["target", ".git", "packs", "fixtures-private"].contains(&name.as_str())) || name == "node_modules";
+                // can be huge; skip them at any depth. A top-level cargo build
+                // folder under another name (`CARGO_TARGET_DIR=<wt>\target-b`)
+                // is build output, not source: only a top-level `target*` folder
+                // whose CACHEDIR.TAG carries cargo's cache-directory signature.
+                // Nothing tracked can hide there: check-diff-hygiene.ps1 (CI) and
+                // check-public-tree.ps1 refuse any tracked top-level `target*/` path.
+                let cargo_out = d == workspace()
+                    && name.starts_with("target")
+                    && std::fs::read(e.path().join("CACHEDIR.TAG"))
+                        .is_ok_and(|t| t.starts_with(b"Signature: 8a477f597d28d172789f06886806bc55"));
+                let skip = (d == workspace() && ["target", ".git", "packs", "fixtures-private"].contains(&name.as_str())) || name == "node_modules" || cargo_out;
                 if !skip {
                     stack.push(e.path());
                 }

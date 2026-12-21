@@ -17,6 +17,15 @@ scored. `pack run` prints one card per part, each headed `=== PART i of N: <pack
 `=== COMBINED: all N parts (...) ===` block (geometric means over every scored scene of every part, the longest frame
 of all; not shown when the parts differ in run length, preset, score basis or settings mode).
 
+Since 0.1.4 one launch is one benchmark: `session.json` and every part's `session-part.json` carry the same random
+`session_id` (32 lowercase hex), the `test` word and `explosions` (whether the explosions part is included); each
+part's share file (`mbench-share/4`) names them with its place, so the website shows the parts as one result. The
+launcher passes `--bench <standard|extended|night|skyline|explosions> [--bench-explosions] --bench-id <id>`; a
+`--session` launch without `--bench` is a `custom` benchmark with a new id. A benchmark run one launch per part (the
+`SESSION_CHAIN` fallback) passes the same id and `--bench-part <n> --bench-of <m>` to each launch, and each run
+folder gets a `session-part.json` without a launch folder; so does a one-part benchmark (Explosions only). A plain
+launch without `--bench` has no benchmark.
+
 `pack-run.json` fields added without a schema change (older records simply lack them): `codes`, the run's final codes
 in order (the `codes:` line, so tools need not parse text; since 0.1.3 a part carries the launch-wide codes and only the scene codes of its own scenes, from its sliced
 director log; the full list stays in the launch folder's run log), and
@@ -93,7 +102,7 @@ weather restored, invincibility undone; a leftover vehicle or a failed unseat en
 combat scene logs `SCENE <s> RESET`, pins its own clock and weather, streams and settles as every scene does, and its
 window waits until the player's z speed stays under 0.2 m/s for 1 s (at most 10 s). Fires and explosions only
 exist in the last scene; per-plan budgets are never reset. Since 0.1.1 the launcher runs the Standard benchmark
-(about 15 minutes, never shortened: `v02`, `v02-drive` and, when included, `v02-explosions`) this way. Only the
+(about 12 minutes, never shortened: `v02`, `v02-drive` and, when included, `v02-explosions`) this way. Only the
 optional unmeasured warm-up launch passes `--quick`.
 
 ## Every launcher test in one launch: several drives (OL2)
@@ -107,7 +116,8 @@ Night         mbench pack run --session v02-night-flight v02-night-highway-drive
 City skyline  mbench pack run --session v02-sky-day-core v02-sky-night-core --probe v01 --max-launches 1 --max-wall-minutes 60 [--presentmon]
 ```
 
-(the launcher passes full pack folders, the setup flags, `--overlay` and, for a runner, `--runtime`). A session whose
+(the launcher passes full pack folders, the setup flags, `--overlay`, the benchmark flags below and, for a runner,
+`--runtime`). A session whose
 parts all share one probe step runs under that step (City skyline: `v01`, so its plan can hold no spawn or fx native);
 otherwise under `vs-full`. Explosions only stays one pack, one launch.
 

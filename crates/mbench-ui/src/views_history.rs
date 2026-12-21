@@ -181,7 +181,10 @@ impl App {
             let main_x = c.x + 32;
             let main_w = tw - 32 - exp_w - 8;
             let usable = main_w - 24;
-            let (when_w, score_w, fps_w, low_w, set_w, st_w) = (140, 62, 58, 64, 116, 96);
+            // 0.1.5: "yyyy-mm-dd hh:mm" was cut at 140 px; the column fits the widest date
+            // the row font draws (each cell keeps 4 px on each side).
+            let when_w = (ui.measure("0000-00-00 00:00", Font::regular(14)).0.ceil() as i32 + 12).max(140);
+            let (score_w, fps_w, low_w, set_w, st_w) = (62, 58, 64, 116, 96);
             let test_w = (usable - when_w - score_w - fps_w - low_w - set_w - st_w).max(110);
             let hy = y;
             ui.checkbox(kit::id_of("hist-sel-head"), Rc::new(c.x + 6, hy, 24, 26), "", false, false);
@@ -219,9 +222,8 @@ impl App {
                 if hot && !selected {
                     ui.cv.fill_round_rect(Rc::new(main_x, ry + 1, main_w, 34), 6.0, th::tint(th::SURFACE_2, 170));
                 }
-                let score_t = if e.chained { format!("{} parts", e.parts.len()) } else { e.score_text.clone() };
-                let fps_t = if e.chained { "-".into() } else { e.fps_text.clone() };
-                let low_t = if e.chained { "-".into() } else { e.low1_text.clone() };
+                // 0.1.5: a benchmark of several parts shows its combined score (as the Results page does).
+                let (score_t, fps_t, low_t) = (e.score_text.clone(), e.fps_text.clone(), e.low1_text.clone());
                 let cells = [
                     kit::Cell::text(&e.when, when_w).colored(th::DIM),
                     kit::Cell::text(&e.test_label, test_w).colored(th::FG_TITLE),

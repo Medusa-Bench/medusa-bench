@@ -6,6 +6,81 @@ that moves a score is a major version.
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
+## 0.1.5
+
+Build tag `v0.1.5`, binary version `0.1.5`. Nothing is uploaded by default. Changes since 0.1.4.
+
+Changed
+
+- One benchmark is one result. A test started in the launcher (Standard, Extended, Night, City skyline or
+  Explosions only) gets a random benchmark id; it is kept beside the results (`session.json` and each part's
+  `session-part.json`, new keys `session_id`, `test`, `explosions`) and passed to the tool as
+  `mbench pack run --bench <test> [--bench-explosions] --bench-id <id> [--bench-part <n> --bench-of <m>]`.
+- Share files are now `mbench-share/4`: `/3` plus one top-level key `session`, either null (a plain
+  command-line run) or `{"id", "test", "explosions", "part", "of"}` so the website can show the parts of one
+  benchmark as one result. The id is random and says nothing about the PC, the folders or the time. `/3`,
+  `/2` and `/1` files are still read.
+- A benchmark saved before 0.1.4 gets its id the first time one of its parts is shared, once for all its
+  parts (recorded in its `session.json`); a part's older share file is rebuilt once with the same
+  submission id.
+- Upload wording: the consent, progress and finish lines count one benchmark, for example "1 benchmark
+  (4 parts)", instead of counting each part as a result. After the upload the window shows one result link.
+- Workspace version 0.1.5 (default build tag `v0.1.5-rc1`), so a development build no longer stamps 0.1.4
+  on what it uploads.
+- The online helper prints one refusal code per reason the site gives for a part that cannot join its
+  benchmark (`UPLOAD_CONFLICT_TEST`, `_PART_COUNT`, `_PACK`, `_PART`, `_SETUP`, `_FULL`, `_EXPIRED`, and
+  `UPLOAD_CONFLICT` for a reason it does not know) instead of `UPLOAD_REJECTED`. The launcher still never
+  shows the helper's words; it shows its own sentence per code. Older helpers keep working.
+- Standard takes about 12 minutes with explosions (11 without), measured on a live run; it showed
+  Extended's 15/13.
+- Memory has one rounding rule everywhere (the share file's size bucket): the System page, the peak memory
+  line and the card no longer show 31 GB and 32 GB for the same PC.
+- History shows a benchmark of several parts with its combined score, FPS and 1% low (as the Results page
+  does) instead of "3 parts", and the date column fits "yyyy-mm-dd hh:mm".
+- Plain words on the details page: "6 frames over 50 ms in 2 measured stretches" (it said "in 1 windows"),
+  and the scene cards say "0.4 stutters/min" instead of a bare "0.4/min".
+
+Fixed
+
+- Uploading a benchmark of several parts no longer ends with "The online helper sent an answer this launcher
+  does not understand": the window now expects one result line per part sent.
+- A refused part now shows why ("The parts were measured with different settings or on different hardware,
+  so the site will not join them into one benchmark."), not only "medusabench.com refused this result".
+- A benchmark that is only partly on the site (a refused part, a delete key not saved, a lost connection
+  after the first part) is shown as such, in the warning colour: "1 of 3 parts is on medusabench.com. Parts
+  2 and 3 were not sent, so the site shows this benchmark as incomplete and does not rank it." It never says
+  "Uploading" after the helper stopped, and an "Upload the rest" button sends the benchmark again (parts
+  already on the site are not stored twice). The retry button used to be hidden in exactly this case.
+- VODKA results had no CPU, memory or Windows build in the share file (its game log has no hardware banner).
+  The run record now keeps the tool's own reading of the PC at run time, with the same filters and the same
+  memory bucket, and fills what the banner lacks.
+- The overall percent no longer freezes while a scene is measured (the game holds its log lines during the
+  measuring window); an Explosions only run sat at 44 % until the game closed.
+- The time left and the percent are worked out from the known length of each stage of the benchmark (the
+  game start, then each scene's load, settle, measured stretch and the car put away), counted to the end of
+  the whole benchmark, every launch included. Before, every scene was given the length of the short first
+  scene: the percent ran ahead (68 % after 4 minutes of 12), a scene sat at 99 % for its whole measured
+  stretch, and the time left jumped about and read under 3 minutes with 8 still to go. "Left", the footer
+  and the HUD strip now show the same time. The running heading numbers the scenes across the whole launch
+  (Scene 2/6), as the HUD does, and the run's messages say "measured stretch" instead of "window".
+- The HUD follows the real game window when a runtime hides its splash window instead of closing it: a held
+  window must stay visible, and the windows of the game program are ranked again every 2 seconds (the job
+  and exact-program rules are unchanged).
+- A graphics card that Windows lists twice is shown once on the System page, without a false "2 graphics
+  cards found".
+- First start and attach name Remote Desktop with its own sentence (they said "The screen is off").
+- The frame-time chart's p99 line is drawn dashed, as its note says; the "Part x/y" label reads the
+  benchmark fixed at Start on every path; Save share file and Save picture wait while an upload runs; the
+  missing-helper sentence no longer gives PresentMon advice.
+
+Known limits
+
+- During a slow game start (more than about 2 minutes to the first scene) the time left holds still
+  instead of counting down and the percent runs ahead; both are right again from the first scene on. The
+  console view (`mbench watch`) still uses the older percent.
+- Old runs of 0.1.0 that used the older explosions pack (`v02-combat`), or any quick part, share as one
+  `custom` benchmark: the site shows them together but never ranks them on a test board.
+
 ## 0.1.4
 
 Build tag `v0.1.4`, binary version `0.1.4`. Nothing is uploaded by default. Changes since 0.1.3.

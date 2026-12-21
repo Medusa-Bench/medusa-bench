@@ -39,7 +39,7 @@ use windows::Win32::Security::{
     AclSizeInformation, GetAce, GetAclInformation, GetSecurityDescriptorControl, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation, TokenUser, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION,
     DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
 };
-use windows::Win32::Storage::FileSystem::{CreateDirectoryW, GetFinalPathNameByHandleW, MoveFileExW, FILE_NAME_NORMALIZED, MOVEFILE_WRITE_THROUGH, MOVE_FILE_FLAGS};
+use windows::Win32::Storage::FileSystem::{CreateDirectoryW, GetFinalPathNameByHandleW, MoveFileExW, FILE_NAME_NORMALIZED, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MOVE_FILE_FLAGS};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -304,6 +304,40 @@ pub fn append_loose_in(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), OutEr
     }
     let mut f = OpenOptions::new().append(true).create(true).open(dir.join(name)).map_err(|_| OutErr::Io)?;
     f.write_all(bytes).map_err(|_| OutErr::Io)
+}
+
+/// 0.1.4: replace the existing plain file `name` (any [`valid_loose_name`]) of the plain
+/// folder `dir` with `bytes`, so that `name` only ever holds the old or the complete new
+/// bytes: `stage` (the caller's own loose name) is created new (a plain-file leftover of
+/// an interrupted earlier call is removed first; a link there refuses), written, flushed
+/// to disk, then moved over `name` with `MoveFileExW(MOVEFILE_REPLACE_EXISTING |
+/// MOVEFILE_WRITE_THROUGH)`. `name` must already be a plain file (never a link, never a
+/// new file). On a failure the stage is removed and `name` is untouched.
+pub fn replace_loose_file_in(dir: &Path, name: &str, stage: &str, bytes: &[u8]) -> Result<(), OutErr> {
+    if !valid_loose_name(name) || !valid_loose_name(stage) || name == stage || !plain_dir_not_reparse(dir) {
+        return Err(OutErr::BadName);
+    }
+    let (sp, dp) = (dir.join(stage), dir.join(name));
+    if !is_plain_file(&dp) {
+        return Err(OutErr::BadName);
+    }
+    if exists_nofollow(&sp) && !(is_plain_file(&sp) && fs::remove_file(&sp).is_ok()) {
+        return Err(OutErr::BadName);
+    }
+    let mut f = OpenOptions::new().write(true).create_new(true).open(&sp).map_err(|_| OutErr::Io)?;
+    if f.write_all(bytes).is_err() || f.sync_all().is_err() {
+        drop(f);
+        let _ = fs::remove_file(&sp);
+        return Err(OutErr::Io);
+    }
+    drop(f);
+    let (s, t): (Vec<u16>, Vec<u16>) = (sp.as_os_str().encode_wide().chain([0]).collect(), dp.as_os_str().encode_wide().chain([0]).collect());
+    // SAFETY: both buffers are NUL-terminated and outlive the call.
+    if unsafe { MoveFileExW(PCWSTR(s.as_ptr()), PCWSTR(t.as_ptr()), MOVE_FILE_FLAGS(MOVEFILE_REPLACE_EXISTING.0 | MOVEFILE_WRITE_THROUGH.0)) }.is_err() {
+        let _ = fs::remove_file(&sp);
+        return Err(OutErr::Io);
+    }
+    Ok(())
 }
 
 /// T6: delete one plain file of a plain folder.

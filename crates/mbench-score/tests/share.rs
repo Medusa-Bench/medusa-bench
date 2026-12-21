@@ -31,9 +31,17 @@ const R32_SCENE_KEYS: [&str; 13] = [
     "p50_ms", "p90_ms", "p95_ms", "p999_ms", "min_frame_fps", "pct_gt_33ms", "pct_gt_50ms", "low_1s_fps", "still", "motion", "warnings", "vram_headroom", "frame_gen_ratio",
 ];
 
-/// Strip the /3 additions and relabel as `/2`: what a `mbench-share/2` writer produced.
-fn as_v2(json: &str, id: &str) -> String {
+/// Strip the /4 addition and relabel as `/3`: what a `mbench-share/3` writer produced.
+fn as_v3(json: &str) -> String {
     let mut v: serde_json::Value = serde_json::from_str(json).unwrap();
+    v["schema"] = "mbench-share/3".into();
+    v.as_object_mut().unwrap().remove("session");
+    serde_json::to_string_pretty(&v).unwrap()
+}
+
+/// Strip the /3 and /4 additions and relabel as `/2`: what a `mbench-share/2` writer produced.
+fn as_v2(json: &str, id: &str) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(&as_v3(json)).unwrap();
     v["schema"] = id.into();
     for k in R32_RESULT_KEYS {
         v["result"].as_object_mut().unwrap().remove(k);
@@ -59,12 +67,19 @@ fn as_v1(json: &str, id: &str) -> String {
     serde_json::to_string_pretty(&v).unwrap()
 }
 
-/// Old exact shapes (`mbench-share/2`, `mbench-share/1`, `lbench-share/1`) still parse and validate;
-/// /3 is what is written. Strict per version: newer fields on an older id are refused.
+/// Old exact shapes (`mbench-share/3`, `/2`, `/1`, `lbench-share/1`) still parse and validate;
+/// /4 is what is written. Strict per version: newer fields on an older id are refused.
 #[test]
 fn old_share_documents_still_parse_and_validate() {
     let doc = synthetic();
-    assert_eq!(share::SCHEMA, "mbench-share/3");
+    assert_eq!(share::SCHEMA, "mbench-share/4");
+    let old3 = as_v3(&share::to_json(&doc));
+    let parsed3 = share::parse(&old3).expect("old /3 parses");
+    assert!(parsed3.session.is_none() && parsed3.schema == "mbench-share/3");
+    assert!(is_ok(&validate::validate(&parsed3)), "{:?}", validate::validate(&parsed3));
+    // A parsed /3 document writes back as the same /3 shape (no session key).
+    assert_eq!(share::parse(&share::to_json(&parsed3)).as_ref(), Some(&parsed3));
+    assert!(!share::to_json(&parsed3).contains("\"session\""));
     for id in ["mbench-share/1", "lbench-share/1"] {
         let old = as_v1(&share::to_json(&doc), id);
         let parsed = share::parse(&old).expect("old /1 id parses");
@@ -76,14 +91,16 @@ fn old_share_documents_still_parse_and_validate() {
     assert!(!parsed2.personal);
     assert!(is_ok(&validate::validate(&parsed2)), "{:?}", validate::validate(&parsed2));
     assert_eq!(parsed2.result.scenes[0].p50_ms, None, "old /2 has no R32 fields");
-    // /3 accepted with its new key set.
+    // /4 accepted with its new key set.
     let json = share::to_json(&doc);
     assert!(share::parse(&json).is_some());
-    // Strict per version: /1 with /2 fields, /2 with /3 fields, unknown ids.
-    let v1_with_new = json.replace("mbench-share/3", "mbench-share/1");
+    // Strict per version: /1 with /2 fields, /2 with /3 fields, /3 with the session, unknown ids.
+    let v1_with_new = json.replace("mbench-share/4", "mbench-share/1");
     assert!(share::parse(&v1_with_new).is_none(), "/1 with /2+/3 fields");
-    let v2_with_new = json.replace("mbench-share/3", "mbench-share/2");
+    let v2_with_new = json.replace("mbench-share/4", "mbench-share/2");
     assert!(share::parse(&v2_with_new).is_none(), "/2 with /3 fields");
+    let v3_with_new = json.replace("mbench-share/4", "mbench-share/3");
+    assert!(share::parse(&v3_with_new).is_none(), "/3 with the session key");
     let mut v1_one_v2_field: serde_json::Value = serde_json::from_str(&as_v1(&json, "mbench-share/1")).unwrap();
     v1_one_v2_field["result"]["scenes"][0]["gpu_bound_pct"] = serde_json::json!(null);
     assert!(share::parse(&serde_json::to_string(&v1_one_v2_field).unwrap()).is_none(), "/1 with gpu_bound_pct");
@@ -96,8 +113,8 @@ fn old_share_documents_still_parse_and_validate() {
     let mut v3_missing: serde_json::Value = serde_json::from_str(&json).unwrap();
     v3_missing["result"]["scenes"][0].as_object_mut().unwrap().remove("warnings");
     assert!(share::parse(&serde_json::to_string(&v3_missing).unwrap()).is_none(), "/3 missing scene key");
-    for bad in ["xbench-share/1", "lbench-share/2", "mbench-share/4"] {
-        assert!(share::parse(&json.replace("mbench-share/3", bad)).is_none(), "{bad}");
+    for bad in ["xbench-share/1", "lbench-share/2", "mbench-share/5"] {
+        assert!(share::parse(&json.replace("mbench-share/4", bad)).is_none(), "{bad}");
     }
 }
 
@@ -156,7 +173,82 @@ fn synthetic() -> ShareDoc {
         validity: share::Validity { valid: true, codes: vec![], comparability_key: None, attestation: share::ATTESTATION.into() },
         date: Some("2026-12-14".into()),
         personal: false,
+        session: None,
     }
+}
+
+fn session() -> share::ShareSession {
+    share::ShareSession { id: "0123456789abcdef0123456789abcdef".into(), test: "extended".into(), explosions: true, part: 2, of: 5 }
+}
+
+/// 0.1.4: /4 carries the benchmark a part belongs to (or null). It round-trips; a
+/// session that is not exactly the fixed object is refused by the strict parse.
+#[test]
+fn v4_session_roundtrips_and_bad_sessions_are_refused() {
+    let mut d = synthetic();
+    let null_json = share::to_json(&d);
+    let v: serde_json::Value = serde_json::from_str(&null_json).unwrap();
+    assert!(v.get("session").is_some_and(serde_json::Value::is_null), "/4 always writes the key");
+    assert_eq!(share::parse(&null_json).as_ref(), Some(&d));
+    d.session = Some(session());
+    let json = share::to_json(&d);
+    assert_eq!(share::parse(&json).as_ref(), Some(&d));
+    assert!(is_ok(&validate::validate(&d)), "{:?}", validate::validate(&d));
+    for test in share::SESSION_TESTS {
+        let mut e = d.clone();
+        e.session = Some(share::ShareSession { test: test.into(), ..session() });
+        assert_eq!(share::parse(&share::to_json(&e)).as_ref(), Some(&e), "{test}");
+    }
+    let base: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let bad = |k: &str, x: serde_json::Value| {
+        let mut b = base.clone();
+        if x.is_null() {
+            b["session"].as_object_mut().unwrap().remove(k);
+        } else {
+            b["session"][k] = x;
+        }
+        serde_json::to_string(&b).unwrap()
+    };
+    use serde_json::json;
+    let cases = [
+        ("id", json!("0123456789ABCDEF0123456789ABCDEF")),
+        ("id", json!("0123456789abcdef0123456789abcde")),
+        ("id", json!("0123456789abcdef0123456789abcdeg")),
+        ("id", json!(12)),
+        ("test", json!("full")),
+        ("test", json!("Standard")),
+        ("test", json!(1)),
+        ("explosions", json!("true")),
+        ("explosions", json!(1)),
+        ("part", json!(6)),
+        ("part", json!(0)),
+        ("part", json!(-1)),
+        ("part", json!("2")),
+        ("part", json!(2.5)),
+        ("of", json!(9)),
+        ("of", json!(0)),
+        ("of", json!(300)),
+        ("extra", json!(1)),
+        ("of", serde_json::Value::Null),
+    ];
+    for (k, x) in cases {
+        assert!(share::parse(&bad(k, x.clone())).is_none(), "{k}: {x}");
+    }
+    let mut b = base.clone();
+    b["session"] = json!([]);
+    assert!(share::parse(&serde_json::to_string(&b).unwrap()).is_none(), "an array");
+    let mut b = base.clone();
+    b["session"] = json!("x");
+    assert!(share::parse(&serde_json::to_string(&b).unwrap()).is_none(), "a string");
+    let mut b = base;
+    b.as_object_mut().unwrap().remove("session");
+    assert!(share::parse(&serde_json::to_string(&b).unwrap()).is_none(), "/4 without the key");
+    // A session object that is not valid never reaches a file: the writer's own check.
+    assert!(!share::ShareSession { part: 6, ..session() }.valid());
+    // A /3 document never writes the key, so a session there is dropped, never sent.
+    let mut t = d;
+    t.schema = "mbench-share/3".into();
+    assert!(!share::to_json(&t).contains("\"session\""));
 }
 
 #[test]

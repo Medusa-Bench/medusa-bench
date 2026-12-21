@@ -459,7 +459,7 @@ pub fn run(args: Args) -> ExitCode {
 mod tests {
     use super::*;
 
-    const CONSOLE: &str = "warning: x\n[3:00] launch 1/1 scene 1/2 Settling 10%\n[3:03] launch 1/1 scene 1/2 Measuring 15%\n[4:03] launch 1/1 scene 2/2 Loading scene 40% | window 1 measured\n[4:56] launch 1/1 scene 2/2 Measuring 54% | window 1 measured\n";
+    const CONSOLE: &str = "warning: x\n[3:00] launch 1/1 scene 1/2 Settling 10%\n[3:03] launch 1/1 scene 1/2 Measuring 15%\n[4:03] launch 1/1 scene 2/2 Loading scene 40% | scene 1 measured\n[4:56] launch 1/1 scene 2/2 Measuring 54% | scene 1 measured\n";
 
     #[test]
     fn windows_from_console() {

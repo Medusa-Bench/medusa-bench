@@ -44,7 +44,7 @@ download builds from mirrors or repacks. See `SECURITY.md`.
 
 From 0.1.2 the launcher updates itself. It checks for a new version when it starts and again every six
 hours while it stays open (never during a benchmark run; set `MBENCH_NO_UPDATE_CHECK=1` to turn the
-checks off). When one exists, the bottom left of the window says so ("Update 0.1.5 available") with an
+checks off). When one exists, the bottom left of the window says so ("Update 0.1.6 available") with an
 **Update now** button: the launcher downloads the release zip from this repository's GitHub Releases,
 checks it against the signed update information, closes, swaps in the new version and opens again. Your
 results, settings and the benchmark copy are not touched, and the previous version is kept in the
@@ -155,10 +155,10 @@ change only an administrator makes, and it takes effect after signing out and ba
    first; do not unzip it over the old folder.
 3. Step 1: pick a test card and, under the benchmark card, Standard, Extended, Night or City skyline.
    Every test runs in one game launch: the game starts once and the parts follow each other. Standard (the
-   default, every flight and a drive) is about 15 minutes, Extended (every flight and three drives) about 15,
+   default, every flight and a drive) is about 12 minutes, Extended (every flight and three drives) about 15,
    Night (flights and two drives at night) about 12, City skyline (slow camera moves over the city, day and
-   night) about 17, and Explosions only about 5 (estimates, with the explosions part; without it Standard,
-   Extended and Night take about 2 minutes less). The explosions part is opt-in (tick Include Explosions in step 3; City skyline has none)
+   night) about 17, and Explosions only about 5 (estimates, with the explosions part; without it Standard
+   takes about 11 minutes, Extended and Night about 2 minutes less). The explosions part is opt-in (tick Include Explosions in step 3; City skyline has none)
    and may crash some game builds. Each test compares only with runs of the same test. If a test cannot share
    one launch on your setup, the launcher says so and runs its parts one launch each.
 4. Step 2: pick the setup (console, resolution, upscaler). The default is Series X, 1440p.

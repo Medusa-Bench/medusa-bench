@@ -12,7 +12,7 @@ API reference: `docs/SITE-API.md`.
   `crates/mbench-score/src/{share,validate}.rs`, including the exact key set (any unknown key is rejected) and every finding code.
 - **If you add, rename or remove a field, change a tolerance, or add a finding code in Rust, the site must change too.**
   Otherwise every upload from the new build is rejected (400 `bad_schema` or 422). Preferred: bump the schema id
-  (`mbench-share/3`) and document the change in the PR and `CHANGELOG.md`. The site keeps accepting `/1` and `/2`.
+  (`mbench-share/4`) and document the change in the PR and `CHANGELOG.md`. The site keeps accepting `/1`, `/2` and `/3`.
 - Parity tests: `cd site && npm test` (`tests/validate.test.ts`). Running them after a Rust change catches drift.
 
 ## 2. Fields the site and bot rely on

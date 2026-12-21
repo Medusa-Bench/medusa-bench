@@ -6,7 +6,7 @@ How Medusa Bench measures. This is a draft for score v1. A change that moves any
 version. The program is `mbench` (older logs and files may still say `lbench`; both are read).
 
 Changes since v0.1: Full run 6 results (section 8), the crowd count (section 6), "My settings" runs (section 10),
-the `MBENCH SCORE` line (section 7), and share file `mbench-share/3` (section 11).
+the `MBENCH SCORE` line (section 7), and share file `mbench-share/4` (section 11).
 
 ## 1. What is measured
 
@@ -146,16 +146,21 @@ preset shows as `my-settings`, the card says so, and the share file sets `person
 is never compared with a fixed-preset run and never enters a leaderboard group. Saves are still backed up and
 restored.
 
-## 11. Share file (`mbench-share/3`)
+## 11. Share file (`mbench-share/4`)
 
-The share file is a small JSON file made on the player's PC. By default nothing leaves the PC. Version 3 is what
-is written; it adds frame-time bands, a minimum-frame fps, over-threshold frame shares and a 1 s low per scene
+The share file is a small JSON file made on the player's PC. By default nothing leaves the PC. Version 4 is what
+is written; it is version 3 plus one top-level key `session`: null for a run that is not part of a benchmark (a
+plain command-line run), else `{"id", "test", "explosions", "part", "of"}`, where `id` is a random 32-character
+lowercase hex id shared by every part of one benchmark, `test` is `standard`, `extended`, `night`, `skyline`,
+`explosions` or `custom`, `explosions` says whether the benchmark included its explosions part, and
+`1 <= part <= of <= 8` is the part's place. The site shows the parts of one benchmark as one result. Version 3
+adds frame-time bands, a minimum-frame fps, over-threshold frame shares and a 1 s low per scene
 (`p50_ms`, `p90_ms`, `p95_ms`, `p999_ms`, `min_frame_fps`, `pct_gt_33ms`, `pct_gt_50ms`, `low_1s_fps`, `still`,
 `motion`, `warnings`, `vram_headroom`, `frame_gen_ratio`) and `frame_gen_ratio`, `vram_headroom`, `light_deltas`
 on the result. Version 2 adds, per scene, `gpu_bound_pct` (share of frames that were GPU bound) and `crowd`
 (median and largest people and vehicle counts near the player), and an explicit `personal` flag. Version 1 files
 are still read. The file never holds paths, user names, coordinates or save contents. The site validator and the
-viewer accept all three versions.
+viewer accept every version.
 
 `validity.valid` and `validity.codes` come from the card's one verdict (`Card::verdict`, also used by the results
 page and the launcher's Upload button): valid means a score, not partial, no crash, and no exclusion code on a

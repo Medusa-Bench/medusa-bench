@@ -348,7 +348,7 @@ enum ExportCmd {
 
 #[derive(Subcommand)]
 enum ShareCmd {
-    /// Write the `mbench-share/3` document of one or more run folders (one result) to a file, or print it.
+    /// Write the `mbench-share/4` document of one or more run folders (one result) to a file, or print it.
     Export {
         #[arg(required = true)]
         dirs: Vec<PathBuf>,
@@ -517,7 +517,49 @@ enum PackCmd {
         /// T3: run with an unpinned runtime exe anyway; recorded in the run record. Needs `--runtime`.
         #[arg(long, requires = "runtime")]
         allow_unpinned: bool,
+        /// 0.1.4: the benchmark this launch belongs to (the launcher passes it): standard,
+        /// extended, night, skyline, explosions or custom. Kept beside the results and in the
+        /// share files, so the parts of one benchmark count as one result. Without it a
+        /// `--session` launch is a custom benchmark and a plain launch is none.
+        #[arg(long, value_enum, value_name = "TEST")]
+        bench: Option<BenchTestArg>,
+        /// 0.1.4: the benchmark includes its explosions part.
+        #[arg(long, requires = "bench")]
+        bench_explosions: bool,
+        /// 0.1.4: the benchmark's id (32 lowercase hex), so all its launches share it; default a new random one.
+        #[arg(long, requires = "bench", value_name = "HEX")]
+        bench_id: Option<Box<str>>,
+        /// 0.1.4: this launch is part N of a benchmark run one launch per part (with `--bench-of`).
+        #[arg(long, requires_all = ["bench", "bench_of"], conflicts_with = "session", value_name = "N")]
+        bench_part: Option<u8>,
+        /// 0.1.4: the part count of that benchmark (with `--bench-part`, at most 8).
+        #[arg(long, requires = "bench_part", value_name = "N")]
+        bench_of: Option<u8>,
     },
+}
+
+/// 0.1.4: the closed test words of `pack run --bench` (`mbench_score::share::SESSION_TESTS`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum)]
+enum BenchTestArg {
+    Standard,
+    Extended,
+    Night,
+    Skyline,
+    Explosions,
+    Custom,
+}
+
+impl BenchTestArg {
+    fn word(self) -> &'static str {
+        match self {
+            BenchTestArg::Standard => "standard",
+            BenchTestArg::Extended => "extended",
+            BenchTestArg::Night => "night",
+            BenchTestArg::Skyline => "skyline",
+            BenchTestArg::Explosions => "explosions",
+            BenchTestArg::Custom => "custom",
+        }
+    }
 }
 
 /// SECV14-13: the closed dormant-knob enum of `pack run`.
@@ -818,9 +860,10 @@ fn main() -> ExitCode {
         Cmd::Repeat { dir, json } => run_repeat(&dir, json),
         Cmd::AnalyzeDirector { dir, marker_held, json } => run_analyze_director(&dir, marker_held, json),
         Cmd::Watch { dir, launch, once } => run_watch(&dir, &launch, once),
-        Cmd::Pack { cmd: PackCmd::Run { pack, session, probe, max_launches, max_wall_minutes, dormant_knob, presentmon, fx, spawn, profile, resolution, upscaler, frame_gen, preset, my_settings, overlay, quick, runtime, allow_unpinned } } => {
+        Cmd::Pack { cmd: PackCmd::Run { pack, session, probe, max_launches, max_wall_minutes, dormant_knob, presentmon, fx, spawn, profile, resolution, upscaler, frame_gen, preset, my_settings, overlay, quick, runtime, allow_unpinned, bench, bench_explosions, bench_id, bench_part, bench_of } } => {
+            let bench = bench.map(|test| director_run::BenchArg { test: test.word().to_string(), explosions: bench_explosions, id: bench_id.map(String::from), part: bench_part.zip(bench_of) });
             let runtime = runtime.map(|exe| director_run::RuntimeSel { exe, allow_unpinned });
-            run_pack_run(pack, session, probe, max_launches, max_wall_minutes, dormant_knob, presentmon, fx, spawn, director_run::ProfileOpts { console: profile, resolution, upscaler, frame_gen, preset, my_settings, overlay, quick }, runtime)
+            run_pack_run(pack, session, probe, max_launches, max_wall_minutes, dormant_knob, presentmon, fx, spawn, director_run::ProfileOpts { console: profile, resolution, upscaler, frame_gen, preset, my_settings, overlay, quick }, runtime, bench)
         }
         Cmd::Pack { cmd } => run_pack(cmd),
         Cmd::Sweep { cmd } => run_sweep(cmd),
@@ -1382,7 +1425,11 @@ fn run_share(cmd: ShareCmd) -> ExitCode {
                 return emit(&host, 3, String::new(), format!("error: {code}: {why}; nothing exported\n"));
             }
             let card = card_of(&runs);
-            let doc = mbench_score::share::from_card(&card, &mbench_score::share::new_submission_id());
+            let mut doc = mbench_score::share::from_card(&card, &mbench_score::share::new_submission_id());
+            // 0.1.4: one run folder that is (a part of) a benchmark names it (read only here).
+            if let [d] = dirs.as_slice() {
+                doc.session = mbench_score::session::of_dir(d);
+            }
             let json = mbench_score::share::to_json(&doc);
             let findings = mbench_score::validate::validate(&doc);
             if !mbench_score::validate::is_ok(&findings) {
@@ -1402,13 +1449,13 @@ fn run_share(cmd: ShareCmd) -> ExitCode {
                 return emit(&host, 2, String::new(), "error: SHARE_OUT_WRITE: bad output file name\n".into());
             };
             match mbench_detect::out::write_new_file_in(parent, name, json.as_bytes()) {
-                Ok(()) => emit(&host, 0, "exported 1 result (mbench-share/3); nothing was sent anywhere\n".into(), String::new()),
+                Ok(()) => emit(&host, 0, "exported 1 result (mbench-share/4); nothing was sent anywhere\n".into(), String::new()),
                 Err(_) => emit(&host, 2, String::new(), "error: SHARE_OUT_WRITE: could not create the file (lowercase letters, digits, . _ - only; it must not exist yet)\n".into()),
             }
         }
         ShareCmd::Validate { file } => {
             let doc = mbench_detect::fsread::read_capped(&file, 64 * 1024).ok().and_then(|b| mbench_score::share::parse(&String::from_utf8_lossy(&b)));
-            let Some(doc) = doc else { return emit(&host, 3, String::new(), "error: SHARE_PARSE: not a valid mbench-share file (mbench-share/1, /2 or /3)\n".into()) };
+            let Some(doc) = doc else { return emit(&host, 3, String::new(), "error: SHARE_PARSE: not a valid mbench-share file (mbench-share/1, /2, /3 or /4)\n".into()) };
             let f = mbench_score::validate::validate(&doc);
             let line = if f.is_empty() { "ok\n".to_string() } else { f.iter().map(|x| format!("{}{}\n", if x.error { "ERROR " } else { "warn " }, x.code)).collect() };
             emit(&host, if mbench_score::validate::is_ok(&f) { 0 } else { 3 }, line, String::new())
@@ -1485,7 +1532,7 @@ fn resolve_pack_dir(p: PathBuf) -> PathBuf {
 /// `pack run` (V1-4). Exit 0 valid run, 2 refused before any launch, 3 the
 /// run happened and is invalid.
 #[allow(clippy::too_many_arguments)]
-fn run_pack_run(pack: Option<PathBuf>, session: Vec<PathBuf>, probe: Option<String>, max_launches: u32, max_wall_minutes: u32, knob: Option<DormantKnobArg>, presentmon: bool, fx: bool, spawn: bool, profile: director_run::ProfileOpts, runtime: Option<director_run::RuntimeSel>) -> ExitCode {
+fn run_pack_run(pack: Option<PathBuf>, session: Vec<PathBuf>, probe: Option<String>, max_launches: u32, max_wall_minutes: u32, knob: Option<DormantKnobArg>, presentmon: bool, fx: bool, spawn: bool, profile: director_run::ProfileOpts, runtime: Option<director_run::RuntimeSel>, bench: Option<director_run::BenchArg>) -> ExitCode {
     let host = sys::host_env();
     let knob = knob.map(|k| match k {
         DormantKnobArg::OmitEvent => director_run::DormantKnob::OmitEvent,
@@ -1494,7 +1541,7 @@ fn run_pack_run(pack: Option<PathBuf>, session: Vec<PathBuf>, probe: Option<Stri
     });
     let mut all: Vec<PathBuf> = pack.into_iter().chain(session).map(resolve_pack_dir).collect();
     let pack = all.remove(0);
-    let args = director_run::PackRunArgs { pack, session: all, probe, max_launches, max_wall_minutes, knob, presentmon, fx, spawn, profile, runtime };
+    let args = director_run::PackRunArgs { pack, session: all, probe, max_launches, max_wall_minutes, knob, presentmon, fx, spawn, profile, runtime, bench };
     match director_run::pack_run(args) {
         Ok(o) => {
             let mut out = o.human();
@@ -2356,6 +2403,32 @@ fn run_detect(package: Option<PathBuf>, json: bool, include_private: bool, scan_
 
 #[cfg(test)]
 mod tests {
+    /// 0.1.4: `pack run --bench` takes exactly the share file's test words, and the
+    /// part flags parse only together and never with `--session`.
+    #[test]
+    fn bench_flags_parse_the_fixed_words_only() {
+        use clap::{Parser, ValueEnum};
+        let words: Vec<&str> = super::BenchTestArg::value_variants().iter().map(|v| v.word()).collect();
+        assert_eq!(words, mbench_score::share::SESSION_TESTS);
+        for v in super::BenchTestArg::value_variants() {
+            assert_eq!(v.to_possible_value().unwrap().get_name(), v.word());
+        }
+        let base = ["mbench", "pack", "run", "--pack", "v02", "--max-launches", "1", "--max-wall-minutes", "30"];
+        let parse = |extra: &[&str]| super::Cli::try_parse_from(base.iter().chain(extra.iter()));
+        let got = |extra: &[&str]| match parse(extra).expect("parses").cmd {
+            super::Cmd::Pack { cmd: super::PackCmd::Run { bench, bench_explosions, bench_id, bench_part, bench_of, .. } } => (bench.map(|b| b.word()), bench_explosions, bench_id.map(String::from), bench_part, bench_of),
+            _ => panic!("not pack run"),
+        };
+        assert_eq!(got(&[]), (None, false, None, None, None));
+        assert_eq!(got(&["--bench", "explosions", "--bench-explosions"]), (Some("explosions"), true, None, None, None));
+        assert_eq!(got(&["--bench", "night", "--bench-id", "0123456789abcdef0123456789abcdef", "--bench-part", "2", "--bench-of", "3"]), (Some("night"), false, Some("0123456789abcdef0123456789abcdef".into()), Some(2), Some(3)));
+        for bad in [&["--bench", "full"][..], &["--bench-explosions"], &["--bench-id", "ab"], &["--bench", "standard", "--bench-part", "1"], &["--bench", "standard", "--bench-of", "2"], &["--bench", "standard", "--bench-part", "1", "--bench-of", "300"]] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+        let session = super::Cli::try_parse_from(["mbench", "pack", "run", "--session", "v02", "v02-drive", "--max-launches", "1", "--max-wall-minutes", "30", "--bench", "standard", "--bench-part", "1", "--bench-of", "2"]);
+        assert!(session.is_err(), "--bench-part never with --session");
+    }
+
     /// A valid run without a score prints a plain reason under its `pack run: VALID` line;
     /// a scored or invalid run prints no such line, and the machine-read prefixes stay.
     #[test]

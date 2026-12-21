@@ -301,7 +301,7 @@ mod tests {
             scene_pct: Some(42),
             overall_pct: 37,
             part: "Part 1/2: Flights",
-            event: Some("window 1 measured"),
+            event: Some("scene 1 measured"),
             timing,
         };
         let d = detail(&i);
@@ -313,7 +313,7 @@ mod tests {
         assert_eq!(d.overall, "37% overall");
         assert_eq!(d.scene_time, "0:41");
         assert_eq!(d.scene_pace, "last 1:05   avg 1:02");
-        assert_eq!(d.event, "window 1 measured");
+        assert_eq!(d.event, "scene 1 measured");
         for s in [&d.stage_line, &d.scene, &d.part, &d.overall, &d.scene_time, &d.scene_pace, &d.event] {
             assert!(s.is_ascii() && !s.contains('\\'), "{s}");
         }

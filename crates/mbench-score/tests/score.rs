@@ -835,7 +835,7 @@ fn frame_generation_has_one_source_and_one_wording() {
 }
 
 /// HUD round 1: share keys bump to c3 for render-config cards, old cards stay c2, and the
-/// mbench-share/3 document shape is unchanged (round-trips and validates).
+/// mbench-share/4 document shape is unchanged (round-trips and validates).
 #[test]
 fn share_key_version_bumps_with_render_config_and_old_keys_stay_c2() {
     use mbench_score::share;
@@ -1377,9 +1377,9 @@ fn r32_share_round_trips_new_metrics_and_validates() {
     assert!(s.still.is_some() && s.motion.is_some() && s.vram_headroom.is_some());
     assert_eq!(back.result.frame_gen_ratio, Some(2.0));
     // Strict /1 and /2 reject the new fields.
-    let v1 = json.replace("mbench-share/3", "mbench-share/1");
+    let v1 = json.replace("mbench-share/4", "mbench-share/1");
     assert!(mbench_score::share::parse(&v1).is_none());
-    let v2 = json.replace("mbench-share/3", "mbench-share/2");
+    let v2 = json.replace("mbench-share/4", "mbench-share/2");
     assert!(mbench_score::share::parse(&v2).is_none());
     // Tampering is caught.
     let codes = |d: &mbench_score::share::ShareDoc| mbench_score::validate::validate(d).iter().map(|x| x.code).collect::<Vec<_>>();

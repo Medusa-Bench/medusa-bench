@@ -18,7 +18,7 @@ use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RRF_NOEXPAND};
 use windows::Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW, GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::Win32::System::Threading::{GetActiveProcessorCount, GetCurrentProcess, OpenProcessToken, ALL_PROCESSOR_GROUPS};
 use windows::Win32::System::WindowsProgramming::GetUserNameW;
 
 const DRIVE_FIXED: u32 = 3;
@@ -126,7 +126,7 @@ pub fn all_adapters() -> Result<Vec<Adapter>, GpuErr> {
     }
     // SAFETY: `raw` is an owned IDXGIFactory1 reference returned above.
     let factory = unsafe { IDXGIFactory1::from_raw(raw) };
-    let mut found: Vec<Adapter> = Vec::new();
+    let mut found: Vec<(u64, Adapter)> = Vec::new();
     for i in 0..64u32 {
         // SAFETY: COM call on a valid factory.
         let Ok(a) = (unsafe { factory.EnumAdapters1(i) }) else { break };
@@ -157,7 +157,8 @@ pub fn all_adapters() -> Result<Vec<Adapter>, GpuErr> {
                 }
             }
         }
-        found.push(Adapter {
+        let luid = (u64::from(d.AdapterLuid.HighPart as u32) << 32) | u64::from(d.AdapterLuid.LowPart);
+        found.push((luid, Adapter {
             gpu: Gpu {
                 name: String::from_utf16_lossy(&d.Description[..n]).trim().to_string(),
                 vendor_id: d.VendorId as u16,
@@ -167,13 +168,44 @@ pub fn all_adapters() -> Result<Vec<Adapter>, GpuErr> {
                 umd_version: umd,
             },
             monitors,
-        });
+        }));
     }
+    let mut found = dedup_adapters(found);
     found.sort_by_key(|a| (a.gpu.is_integrated(), std::cmp::Reverse(a.gpu.dedicated_vram_mb), std::cmp::Reverse(a.gpu.shared_system_memory_mb)));
     if found.is_empty() {
         return Err(GpuErr::NoAdapter);
     }
     Ok(found)
+}
+
+/// 0.1.5: one entry per graphics card. DXGI can list the same card twice (the same adapter
+/// LUID, or the same card again under another one), which showed one card twice on the
+/// System page and a false "2 graphics cards found". Entries with the same LUID, or the same
+/// vendor, device and name, are one card (their monitors joined); the first one stays.
+pub fn dedup_adapters(list: Vec<(u64, Adapter)>) -> Vec<Adapter> {
+    let mut out: Vec<(u64, Adapter)> = Vec::new();
+    for (luid, a) in list {
+        let same = out.iter_mut().find(|(l, b)| *l == luid || (b.gpu.vendor_id == a.gpu.vendor_id && b.gpu.device_id == a.gpu.device_id && b.gpu.name == a.gpu.name));
+        match same {
+            Some((_, b)) => {
+                for m in a.monitors {
+                    if !b.monitors.contains(&m) {
+                        b.monitors.push(m);
+                    }
+                }
+            }
+            None => out.push((luid, a)),
+        }
+    }
+    out.into_iter().map(|(_, a)| a).collect()
+}
+
+/// 0.1.5: logical processors of every processor group (the play.log banner's "16 logical
+/// processors"), for the run record when the runtime writes no banner.
+pub fn cpu_threads() -> Option<u32> {
+    // SAFETY: plain query, no pointers.
+    let n = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };
+    (n > 0).then_some(n)
 }
 
 /// CPU brand string via CPUID (no DLL, no registry).
@@ -429,6 +461,22 @@ mod gpu_tests {
         // A banner matching no adapter falls back to the discrete adapter.
         assert_eq!(preferred_adapter(&all, Some((Some(0x1002), Some(0x7550))), None), Some(&nvidia));
         assert_eq!(preferred_adapter(&all, None, None), Some(&nvidia));
+    }
+
+    /// 0.1.5 fault: the System page listed one graphics card twice and warned "2 graphics cards
+    /// found": DXGI reported the same card twice. Same LUID, or same vendor, device and name: one card.
+    #[test]
+    fn the_same_card_listed_twice_is_one_card() {
+        let rx = |m: isize| Adapter { gpu: gpu("AMD Radeon RX 9070", 0x1002, 0x7550, 16191, 16000), monitors: vec![m] };
+        let apu = Adapter { gpu: gpu("AMD Radeon(TM) Graphics", 0x1002, 0x13c0, 512, 8192), monitors: vec![] };
+        let one = dedup_adapters(vec![(7, rx(1)), (9, rx(2)), (11, apu.clone())]);
+        assert_eq!(one.len(), 2, "{one:?}");
+        assert_eq!(one[0].monitors, vec![1, 2], "the monitors of both entries stay");
+        let mut renamed = rx(3);
+        renamed.gpu.name = "Same LUID, other text".into();
+        assert_eq!(dedup_adapters(vec![(7, rx(1)), (7, renamed)]).len(), 1, "same LUID");
+        assert_eq!(dedup_adapters(vec![(7, rx(1)), (8, apu)]).len(), 2, "two different cards stay two");
+        assert!(cpu_threads().is_some_and(|n| n >= 1));
     }
 }
 

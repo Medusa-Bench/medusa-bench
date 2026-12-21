@@ -7,6 +7,7 @@ pub mod chart;
 pub mod compare;
 pub mod consent;
 pub mod errors;
+pub mod eta;
 pub mod follow;
 pub mod fonts;
 pub mod gfx;

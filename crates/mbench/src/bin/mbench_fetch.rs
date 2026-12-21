@@ -130,7 +130,7 @@ const USER_AGENT: &str = "mbench-fetch/0.1";
 const SIZE_SLACK: u64 = 4 * 1024;
 const READ_CHUNK: usize = 16 * 1024;
 /// This build's compile-time tag (set by `crates/mbench/build.rs` from
-/// `MBENCH_BUILD_TAG`, default `v0.1.4-rc1`).
+/// `MBENCH_BUILD_TAG`, default `v0.1.5-rc1`).
 const BUILD_TAG: &str = env!("MBENCH_BUILD_TAG");
 const BUILD_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UPDATE_SCHEMA: &str = "mbench-update/1";
@@ -1802,7 +1802,7 @@ fn load_payload(raw: &str, roots: &[PathBuf], drive_ok: &mut dyn FnMut(char) -> 
 
 /// The share checker and privacy self-test on the exact bytes to send.
 fn check_payload(bytes: Vec<u8>, privacy_ok: &dyn Fn(&[u8]) -> bool) -> Result<Payload, Refusal> {
-    let not_result = || Refusal { code: "UPLOAD_NOT_A_RESULT", text: "A file is not a result file written by Medusa Bench (mbench-share/3, /2 or /1).".into() };
+    let not_result = || Refusal { code: "UPLOAD_NOT_A_RESULT", text: "A file is not a result file written by Medusa Bench (mbench-share/4, /3, /2 or /1).".into() };
     let text = std::str::from_utf8(&bytes).map_err(|_| not_result())?;
     if text.starts_with('\u{feff}') {
         return Err(not_result());
@@ -1928,8 +1928,17 @@ fn post_refusal(status: u32, body: &[u8]) -> Refusal {
     if (300..=399).contains(&status) {
         return r("UPLOAD_REDIRECT", "The site answered with a redirect, which is refused; it was not followed and nothing more was sent.");
     }
-    let err = serde_json::from_slice::<serde_json::Value>(body).ok().and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string));
+    let v = serde_json::from_slice::<serde_json::Value>(body).ok();
+    let field = |k: &str| v.as_ref().and_then(|v| v.get(k).and_then(|e| e.as_str()).map(str::to_string));
+    let err = field("error");
     match (status, err.as_deref()) {
+        // 0.1.5: a part that cannot join its benchmark on the site. The same stop as every other
+        // refused file; the code names why from a closed table (the launcher shows its own
+        // sentence per code), and so does the sentence.
+        (409, Some("session_conflict")) => {
+            let (code, words) = session_conflict(field("reason").as_deref());
+            r(code, &format!("The site could not add this part to its benchmark ({words})."))
+        }
         (403, Some("payload_not_listed")) => r("UPLOAD_REJECTED", "The site refused a file the approval did not list."),
         (403, Some("payload_used")) => r("UPLOAD_REJECTED", "The site says this file was already sent in this approval."),
         (403, Some("session_used")) => r("UPLOAD_REJECTED", "The approval was already used up. Share again to get a new code."),
@@ -1939,6 +1948,21 @@ fn post_refusal(status: u32, body: &[u8]) -> Refusal {
         (400 | 422, _) => r("UPLOAD_REJECTED", "The site found the result file not valid."),
         (429, _) => r("UPLOAD_RATE_LIMITED", "The site is receiving too many uploads from this connection. Wait a minute and share again."),
         _ => Refusal { code: "UPLOAD_REJECTED", text: format!("The site refused the upload (HTTP {status}).") },
+    }
+}
+
+/// 0.1.5: the site's `session_conflict` reason as a closed refusal code and plain words
+/// (fixed texts only; an unknown reason is never echoed and gets `UPLOAD_CONFLICT`).
+fn session_conflict(reason: Option<&str>) -> (&'static str, &'static str) {
+    match reason {
+        Some("test") => ("UPLOAD_CONFLICT_TEST", "the benchmark on the site is a different test"),
+        Some("part_count") => ("UPLOAD_CONFLICT_PART_COUNT", "the benchmark on the site has a different number of parts"),
+        Some("pack") => ("UPLOAD_CONFLICT_PACK", "this part's pack does not belong to that benchmark"),
+        Some("part") => ("UPLOAD_CONFLICT_PART", "that part of the benchmark is already on the site"),
+        Some("setup") => ("UPLOAD_CONFLICT_SETUP", "this part was run with different settings or hardware than the rest of the benchmark"),
+        Some("full") => ("UPLOAD_CONFLICT_FULL", "the benchmark on the site already has all its parts"),
+        Some("expired") => ("UPLOAD_CONFLICT_EXPIRED", "the benchmark on the site no longer takes new parts"),
+        _ => ("UPLOAD_CONFLICT", "the parts do not match"),
     }
 }
 
@@ -2359,15 +2383,17 @@ fn upload_and_report(
         // The launcher watch already decided to stop; never send after that.
         std::process::exit(EXIT_LAUNCHER_GONE);
     };
-    match run_upload(files, env, drive_ok, opted_out, privacy_ok, transport, store, &mut |l: &str| out_line(l), &mut commit) {
-        Ok(n) => {
-            out_line(&format!("OK: {n} result{} shared on medusabench.com.", if n == 1 { " is" } else { "s are" }));
-            0
-        }
-        Err(r) => {
-            out_line(&format!("REFUSED {}: {}", r.code, r.text));
-            3
-        }
+    let res = run_upload(files, env, drive_ok, opted_out, privacy_ok, transport, store, &mut |l: &str| out_line(l), &mut commit);
+    let (line, exit) = upload_last_line(&res);
+    out_line(&line);
+    exit
+}
+
+/// The upload's last stdout line and exit code (`OK:` 0, `REFUSED <CODE>:` 3).
+fn upload_last_line(res: &Result<usize, Refusal>) -> (String, u8) {
+    match res {
+        Ok(n) => (format!("OK: {n} result{} shared on medusabench.com.", if *n == 1 { " is" } else { "s are" }), 0),
+        Err(r) => (format!("REFUSED {}: {}", r.code, r.text), 3),
     }
 }
 
@@ -3239,6 +3265,7 @@ mod tests {
             validity: share::Validity { valid: true, codes: vec![], comparability_key: None, attestation: share::ATTESTATION.into() },
             date: Some("2026-12-14".into()),
             personal: false,
+            session: None,
         }
     }
 
@@ -3482,6 +3509,78 @@ mod tests {
         assert!(fake.sent.is_empty());
     }
 
+    /// 0.1.5: a part that cannot join its benchmark gets its own plain sentence (fixed words
+    /// per reason, an unknown reason never echoed); a plain 409 keeps the duplicate sentence.
+    #[test]
+    fn session_conflict_has_its_own_sentence() {
+        let r = post_refusal(409, br#"{"error":"session_conflict","reason":"setup"}"#);
+        assert_eq!((r.code, r.text.as_str()), ("UPLOAD_CONFLICT_SETUP", "The site could not add this part to its benchmark (this part was run with different settings or hardware than the rest of the benchmark)."));
+        let mut codes = std::collections::HashSet::new();
+        for reason in ["test", "part_count", "pack", "part", "full", "expired"] {
+            let r = post_refusal(409, format!(r#"{{"error":"session_conflict","reason":"{reason}"}}"#).as_bytes());
+            assert!(r.text.starts_with("The site could not add this part to its benchmark (") && !r.text.contains("the parts do not match"), "{reason}: {}", r.text);
+            assert_eq!(r.code, format!("UPLOAD_CONFLICT_{}", reason.to_ascii_uppercase()), "0.1.5: the reason is a closed code");
+            assert!(codes.insert(r.code));
+        }
+        let odd = post_refusal(409, br#"{"error":"session_conflict","reason":"<script>"}"#);
+        assert!(odd.text.ends_with("(the parts do not match).") && !odd.text.contains("script"), "{}", odd.text);
+        assert_eq!(odd.code, "UPLOAD_CONFLICT", "an unknown reason is never echoed, not even in the code");
+        assert_eq!(post_refusal(409, br#"{"error":"session_conflict"}"#).code, "UPLOAD_CONFLICT");
+        assert_eq!(post_refusal(409, br#"{"error":"duplicate"}"#).text, "The site already holds a result with this submission id.");
+    }
+
+    /// 0.1.5 fault: a helper-only change to the refusal of a part that cannot join its benchmark
+    /// never reached the screen (the launcher keeps only the code). The helper's real stdout for
+    /// a three-part upload whose second part the site refuses, one block per reason, is kept in
+    /// the launcher's test data; the launcher's test feeds exactly these lines through its reader
+    /// and checks the sentence it shows. Set `MBENCH_BLESS=1` to rewrite the file after a
+    /// deliberate change (then the launcher's test must still pass).
+    #[test]
+    fn upload_conflict_transcripts_match_the_launcher_fixture() {
+        let fx = upload_fixture();
+        let files: Vec<PathBuf> = (0..3).map(|i| tk::put(&fx.runs, &format!("p{i}.lbshare"), share_bytes([60.0 + i as f64, 90.0, 45.0]))).collect();
+        let mut want = String::from(UPLOAD_CONFLICT_FIXTURE_HEAD);
+        for reason in ["test", "part_count", "pack", "part", "setup", "full", "expired", "something_new"] {
+            let body = format!(r#"{{"error":"session_conflict","reason":"{reason}"}}"#);
+            let mut fake = Fake::new(vec![session_answer(3), poll_answer("approved"), created_answer(FAKE_ID), (409, body)]);
+            let mut store = MemStore::default();
+            let o = upload_with(&fx, &files, false, true, &mut fake, &mut store);
+            assert_eq!(fake.posts_to(RESULTS_PATH), 2, "{reason}: the helper stops at the refused part");
+            let (last, exit) = upload_last_line(&o.res);
+            assert_eq!(exit, 3);
+            want.push_str(&format!("reason {reason}\n"));
+            for l in o.lines.iter().chain(std::iter::once(&last)) {
+                want.push_str(l);
+                want.push('\n');
+            }
+            want.push_str("end\n");
+        }
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mbench-ui/testdata/helper-upload-conflict.txt");
+        if std::env::var_os("MBENCH_BLESS").is_some_and(|v| v == "1") {
+            tk::overwrite(&path, &want);
+        }
+        let have = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+        assert_eq!(have, want, "the launcher's copy of the helper's output is out of date (MBENCH_BLESS=1 rewrites it; the launcher test must then pass)");
+    }
+
+    const UPLOAD_CONFLICT_FIXTURE_HEAD: &str = "# The online helper's real stdout (mbench-fetch upload) for a three-part upload whose second\n# part the site refuses with 409 session_conflict, one block per reason. Written and checked by\n# mbench-fetch's test upload_conflict_transcripts_match_the_launcher_fixture; read by the\n# launcher's test a_refused_part_shows_its_reason_and_the_partial_state.\n";
+
+    /// 0.1.4: a /4 file with its benchmark session passes the checker; a bad session is not a
+    /// result; an older /3 file still passes.
+    #[test]
+    fn share_v4_session_files_pass_the_checker() {
+        let mut d = share_doc([60.0, 90.0, 45.0]);
+        d.session = Some(mbench_score::share::ShareSession { id: "0123456789abcdef0123456789abcdef".into(), test: "standard".into(), explosions: true, part: 1, of: 3 });
+        assert!(check_payload(mbench_score::share::to_json(&d).into_bytes(), &|_| true).is_ok());
+        let mut bad = d.clone();
+        bad.session.as_mut().unwrap().part = 4;
+        assert_eq!(check_payload(mbench_score::share::to_json(&bad).into_bytes(), &|_| true).err().map(|r| r.code), Some("UPLOAD_NOT_A_RESULT"));
+        let mut v3 = d;
+        v3.schema = "mbench-share/3".into();
+        v3.session = None;
+        assert!(check_payload(mbench_score::share::to_json(&v3).into_bytes(), &|_| true).is_ok());
+    }
+
     #[test]
     fn upload_opt_out_refuses_before_reading_or_sending() {
         let fx = upload_fixture();
@@ -3564,6 +3663,7 @@ mod tests {
             ("session used", (403, r#"{"error":"session_used"}"#.to_string()), "UPLOAD_REJECTED"),
             ("expired", (403, r#"{"error":"expired"}"#.to_string()), "UPLOAD_EXPIRED"),
             ("submission duplicate", (409, r#"{"error":"duplicate"}"#.to_string()), "UPLOAD_REJECTED"),
+            ("session conflict", (409, r#"{"error":"session_conflict","reason":"part_count"}"#.to_string()), "UPLOAD_CONFLICT_PART_COUNT"),
             ("invalid", (422, r#"{"error":"invalid","codes":["X"]}"#.to_string()), "UPLOAD_REJECTED"),
             ("rate", (429, String::new()), "UPLOAD_RATE_LIMITED"),
             ("server", (500, "<html>".to_string()), "UPLOAD_REJECTED"),

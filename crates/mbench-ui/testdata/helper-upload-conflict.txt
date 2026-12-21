@@ -1,0 +1,52 @@
+# The online helper's real stdout (mbench-fetch upload) for a three-part upload whose second
+# part the site refuses with 409 session_conflict, one block per reason. Written and checked by
+# mbench-fetch's test upload_conflict_transcripts_match_the_launcher_fixture; read by the
+# launcher's test a_refused_part_shows_its_reason_and_the_partial_state.
+reason test
+CODE fakecode 600
+APPROVED
+RESULT 1 new https://medusabench.com/r/fakeuploadidfakeuploadid22
+REFUSED UPLOAD_CONFLICT_TEST: The site could not add this part to its benchmark (the benchmark on the site is a different test).
+end
+reason part_count
+CODE fakecode 600
+APPROVED
+RESULT 1 new https://medusabench.com/r/fakeuploadidfakeuploadid22
+REFUSED UPLOAD_CONFLICT_PART_COUNT: The site could not add this part to its benchmark (the benchmark on the site has a different number of parts).
+end
+reason pack
+CODE fakecode 600
+APPROVED
+RESULT 1 new https://medusabench.com/r/fakeuploadidfakeuploadid22
+REFUSED UPLOAD_CONFLICT_PACK: The site could not add this part to its benchmark (this part's pack does not belong to that benchmark).
+end
+reason part
+CODE fakecode 600
+APPROVED
+RESULT 1 new https://medusabench.com/r/fakeuploadidfakeuploadid22
+REFUSED UPLOAD_CONFLICT_PART: The site could not add this part to its benchmark (that part of the benchmark is already on the site).
+end
+reason setup
+CODE fakecode 600
+APPROVED
+RESULT 1 new https://medusabench.com/r/fakeuploadidfakeuploadid22
+REFUSED UPLOAD_CONFLICT_SETUP: The site could not add this part to its benchmark (this part was run with different settings or hardware than the rest of the benchmark).
+end
+reason full
+CODE fakecode 600
+APPROVED
+RESULT 1 new https://medusabench.com/r/fakeuploadidfakeuploadid22
+REFUSED UPLOAD_CONFLICT_FULL: The site could not add this part to its benchmark (the benchmark on the site already has all its parts).
+end
+reason expired
+CODE fakecode 600
+APPROVED
+RESULT 1 new https://medusabench.com/r/fakeuploadidfakeuploadid22
+REFUSED UPLOAD_CONFLICT_EXPIRED: The site could not add this part to its benchmark (the benchmark on the site no longer takes new parts).
+end
+reason something_new
+CODE fakecode 600
+APPROVED
+RESULT 1 new https://medusabench.com/r/fakeuploadidfakeuploadid22
+REFUSED UPLOAD_CONFLICT: The site could not add this part to its benchmark (the parts do not match).
+end

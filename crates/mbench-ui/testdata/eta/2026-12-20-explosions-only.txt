@@ -1,0 +1,13 @@
+# One real run as the launcher saw it: launch time (ms) of each stage line, stage, scene
+# index (- for none). Timings and stage and scene numbers only.
+parts v02-explosions
+scenes 1
+61879 loading_world -
+122170 waiting_for_world -
+129200 loading_scene 0
+131214 moving_to_scene 0
+134225 working 0
+135226 loading_scene 0
+138231 settling 0
+148249 measuring 0
+207544 done -

@@ -88,15 +88,22 @@ pub fn scene_text(p: &Progress, pack: Pack) -> String {
     }
 }
 
-/// The running line of a one-launch session: "Part 5/5: Explosions   Scene 1/1
-/// Close explosions" for `part` = (part index, scene in part, scenes in part),
-/// else the list of parts. Scene names are plain labels (0.1.3).
-pub fn session_scene_text(one: &[Pack], part: Option<(usize, u32, u32)>) -> String {
-    match part {
-        Some((i, j, m)) => {
-            let n = scene_name(one[i], j);
-            let label = if n.is_empty() { String::new() } else { format!(" {}", crate::args::scene_plain(n, j - 1)) };
-            format!("Part {}/{}: {}   Scene {j}/{m}{label}", i + 1, one.len(), one[i].short())
+/// The running line of a one-launch session: "Part 3/3: Explosions   Scene 6/6 Close
+/// explosions" for `scene` = (scene j, of m) of the whole launch, else the list of parts. Scene
+/// names are plain labels (0.1.3). 0.1.5: the scene number is the benchmark's, as in the
+/// launcher's scene list and the HUD (it was the number inside the part: "Scene 2/4" in a
+/// six-row list).
+pub fn session_scene_text(one: &[Pack], scene: Option<(u32, u32)>) -> String {
+    session_scene_text_of(one, scene, one.len())
+}
+
+/// 0.1.5: [`session_scene_text`] with the part count of the benchmark fixed at Start.
+pub fn session_scene_text_of(one: &[Pack], scene: Option<(u32, u32)>, of: usize) -> String {
+    match scene.and_then(|(j, m)| crate::args::part_of_scene(one, j, m).map(|p| (j, m, p))) {
+        Some((j, m, (i, k, _))) => {
+            let n = scene_name(one[i], k);
+            let label = if n.is_empty() { String::new() } else { format!(" {}", crate::args::scene_plain(n, k - 1)) };
+            format!("Part {}/{}: {}   Scene {j}/{m}{label}", i + 1, of, one[i].short())
         }
         None => format!("One launch: {}", one.iter().map(|p| p.short()).collect::<Vec<_>>().join(", ")),
     }
@@ -184,38 +191,18 @@ impl PartState {
     }
 }
 
-/// Makes the displayed overall and scene percent monotonic and smooths the
-/// ETA from the rate of progress. Feed it once per frame (reset it when a new
-/// launch or part starts). Overall progress never goes backwards; a scene's
-/// percent never goes backwards inside that scene; only the last part's Done
-/// reaches 100 % and "0:00"; Refused keeps the progress so far with no ETA
-/// (never 100 % / 0:00); until enough progress exists and a rate is known the
-/// ETA comes from the planned run length ([`Smooth::set_plan`]; `--` without
-/// one), then eases between updates.
+/// Makes the displayed overall and scene percent monotonic and shows the time left of
+/// [`crate::eta`]. Feed it once per frame (reset it when a new launch or part starts). Overall
+/// progress never goes backwards; a scene's percent never goes backwards inside that scene;
+/// only the last part's Done reaches 100 % and "0:00"; Refused keeps the progress so far with
+/// no ETA (never 100 % / 0:00). 0.1.5: the ETA is the estimate itself (one value for the
+/// launcher's "Left", the footer and the HUD strip); before, it came from the rate of the
+/// percent and jumped (1:53, 3:12, 6:39, 4:38 in one live run).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Smooth {
     overall: u32,
     scene: Option<(u32, u32)>,
     scene_pct: Option<u32>,
-    /// Last sample where the (clamped) overall percent changed: (elapsed s, pct).
-    last: Option<(u64, u32)>,
-    /// Smoothed progress rate in percent per second.
-    rate: Option<f64>,
-    eta_s: Option<u64>,
-    eta_at: u64,
-    /// 0.1.3: the planned length of the whole run (seconds), for an ETA from the
-    /// start; `None` when no plan is known (the ETA then waits for progress).
-    plan_s: Option<u64>,
-}
-
-/// 0.1.3: the ETA from the planned run length before progress gives a rate:
-/// "~m:ss" of what is left of the plan, never under one minute; "--" without a plan.
-pub fn planned_eta(plan_s: Option<u64>, elapsed_s: u64) -> String {
-    planned_left(plan_s, elapsed_s).map_or_else(|| "--".into(), |s| format!("~{}", mmss(s)))
-}
-
-fn planned_left(plan_s: Option<u64>, elapsed_s: u64) -> Option<u64> {
-    plan_s.map(|p| p.saturating_sub(elapsed_s).clamp(60, ETA_MAX_S))
 }
 
 impl Smooth {
@@ -227,22 +214,15 @@ impl Smooth {
         *self = Smooth::default();
     }
 
-    /// The planned length of the whole run in seconds (kept until changed, also
-    /// across [`Smooth::reset`] callers that set it again each frame).
-    pub fn set_plan(&mut self, plan_s: Option<u64>) {
-        self.plan_s = plan_s;
-    }
-
-    /// `pos` is the `(part index, part count)` of this part in the launch chain
-    /// (0-based index, count >= 1); a single launch is `(0, 1)`. Only a `Done`
-    /// on the last part is the whole run finishing.
-    pub fn update(&mut self, overall_pct: u32, scene: (Option<u32>, Option<u32>), scene_pct: Option<u32>, elapsed_s: u64, state: PartState, pos: (usize, usize)) -> (u32, Option<u32>, String) {
+    /// `left_s`: the time left of the whole benchmark ([`crate::eta::Eta`]), `None` without one.
+    /// `pos` is the `(part index, part count)` of this part in the launch chain (0-based index,
+    /// count >= 1); a single launch is `(0, 1)`. Only a `Done` on the last part is the whole run
+    /// finishing.
+    pub fn update(&mut self, overall_pct: u32, scene: (Option<u32>, Option<u32>), scene_pct: Option<u32>, left_s: Option<u64>, state: PartState, pos: (usize, usize)) -> (u32, Option<u32>, String) {
         let final_part = pos.1 <= 1 || pos.0 + 1 >= pos.1;
         let whole_done = state == PartState::Done && final_part;
-        let refused = state == PartState::Refused;
-        let raw = overall_pct.min(100);
         let cap = if whole_done { 100 } else { 99 };
-        let overall = if whole_done { 100 } else { raw.max(self.overall).min(cap) };
+        let overall = if whole_done { 100 } else { overall_pct.min(100).max(self.overall).min(cap) };
         self.overall = overall;
         let key = match scene {
             (Some(j), Some(m)) if j > 0 && m > 0 && j <= m => Some((j, m)),
@@ -268,58 +248,13 @@ impl Smooth {
                 None
             }
         };
-        if whole_done {
-            self.eta_s = Some(0);
-            self.eta_at = elapsed_s;
-            self.last = Some((elapsed_s, 100));
-            return (100, scene_out, "0:00".into());
-        }
-        if refused {
-            self.eta_s = None;
-            return (overall, scene_out, "--".into());
-        }
-        match self.last {
-            None => self.last = Some((elapsed_s, overall)),
-            Some((t0, _)) if elapsed_s < t0 => {
-                self.last = Some((elapsed_s, overall));
-                self.rate = None;
-                self.eta_s = None;
-            }
-            Some((t0, p0)) if overall > p0 => {
-                let dt = elapsed_s.saturating_sub(t0);
-                if dt > 0 {
-                    let inst = f64::from(overall - p0) / dt as f64;
-                    self.rate = Some(match self.rate {
-                        Some(r) => r * 0.7 + inst * 0.3,
-                        None => inst,
-                    });
-                }
-                self.last = Some((elapsed_s, overall));
-            }
-            Some(_) => {}
-        }
-        let text = if overall < ETA_MIN_PCT {
-            // 0.1.3: from the plan until progress gives a rate (it was "--" for the
-            // whole first scene); the rate-based estimate then eases from it.
-            self.eta_s = planned_left(self.plan_s, elapsed_s);
-            self.eta_at = elapsed_s;
-            planned_eta(self.plan_s, elapsed_s)
-        } else if let Some(rate) = self.rate.filter(|r| *r > 0.0) {
-            let raw_rem = ((100 - overall) as f64 / rate).clamp(0.0, ETA_MAX_S as f64);
-            let est = match self.eta_s {
-                Some(prev) => {
-                    let dt = elapsed_s.saturating_sub(self.eta_at);
-                    let decayed = prev.saturating_sub(dt) as f64;
-                    (decayed * 2.0 + raw_rem) / 3.0
-                }
-                None => raw_rem,
-            };
-            let secs = est.round().clamp(1.0, ETA_MAX_S as f64) as u64;
-            self.eta_s = Some(secs);
-            self.eta_at = elapsed_s;
-            format!("~{}", mmss(secs))
+        let text = if whole_done {
+            "0:00".to_string()
+        } else if state == PartState::Refused {
+            "--".to_string()
         } else {
-            planned_eta(self.plan_s, elapsed_s)
+            // Never "0:00" before Done: a run that overruns its estimate reads "~0:01".
+            left_s.map_or_else(|| "--".to_string(), |s| format!("~{}", mmss(s.clamp(1, ETA_MAX_S))))
         };
         (overall, scene_out, text)
     }
@@ -340,18 +275,6 @@ pub fn overlay_line_fmt(p: &Progress, scene_pct: Option<u32>, eta: &str, elapsed
         _ => stage_short(p.stage).to_string(),
     };
     format!("{head}   ETA {eta}   elapsed {}", mmss(elapsed_s))
-}
-
-/// Spreads a part's percent over a chained session: the parts before it count
-/// in full, the part itself by its weight. `weights` are the parts' weights.
-pub fn chain_pct(weights: &[u32], part: usize, pct: u32) -> u32 {
-    let total: u64 = weights.iter().map(|w| u64::from(*w)).sum();
-    if total == 0 {
-        return pct.min(100);
-    }
-    let done: u64 = weights.iter().take(part).map(|w| u64::from(*w)).sum();
-    let cur = u64::from(weights.get(part).copied().unwrap_or(0));
-    ((done * 100 + cur * u64::from(pct.min(100))) / total).min(100) as u32
 }
 
 /// [`overlay_line`] with the ETA taken from `overall_pct` (the whole session)
@@ -433,18 +356,6 @@ mod tests {
     }
 
     #[test]
-    fn chain_percent_spreads_over_the_parts() {
-        let w = [12, 9, 9];
-        assert_eq!(chain_pct(&w, 0, 0), 0);
-        assert_eq!(chain_pct(&w, 0, 100), 40);
-        assert_eq!(chain_pct(&w, 1, 0), 40);
-        assert_eq!(chain_pct(&w, 2, 100), 100);
-        assert_eq!(chain_pct(&w, 1, 50), 55);
-        assert_eq!(chain_pct(&[], 0, 30), 30);
-        assert_eq!(chain_pct(&[1], 0, 30), 30);
-    }
-
-    #[test]
     fn overlay_line_before_a_scene_uses_the_stage_and_gated_eta() {
         let p = pr("[0:30] launch 1/1 scene -/3 Loading world 5%");
         let line = overlay_line(&p, 30);
@@ -498,9 +409,14 @@ mod tests {
     #[test]
     fn running_scene_names_are_plain_labels() {
         let one = [Pack::V02, Pack::V02Drive, Pack::V02Fx];
-        let t = session_scene_text(&one, Some((2, 1, 1)));
-        assert_eq!(t, "Part 3/3: Explosions   Scene 1/1 Close explosions");
-        assert_eq!(session_scene_text(&one, Some((0, 1, 4))), "Part 1/3: Flights   Scene 1/4 Check");
+        let t = session_scene_text(&one, Some((6, 6)));
+        assert_eq!(t, "Part 3/3: Explosions   Scene 6/6 Close explosions");
+        assert_eq!(session_scene_text(&one, Some((1, 6))), "Part 1/3: Flights   Scene 1/6 Check");
+        // 0.1.5 fault: the heading read "Scene 2/4 Flight 1" beside a six-row list and a HUD
+        // saying "Scene 2/6". The number is the benchmark's everywhere.
+        assert_eq!(session_scene_text(&one, Some((2, 6))), "Part 1/3: Flights   Scene 2/6 Flight 1");
+        assert_eq!(session_scene_text(&one, Some((5, 6))), "Part 2/3: Driving   Scene 5/6 Drive");
+        assert_eq!(session_scene_text(&one, Some((7, 6))), "One launch: Flights, Driving, Explosions");
         let p = pr("[9:00] launch 1/1 scene 1/1 Measuring 50%");
         assert_eq!(scene_text(&p, Pack::V02Fx), "Scene 1/1 Close explosions");
         for pack in [Pack::V02, Pack::V02Drive, Pack::V02DriveFast, Pack::V02DriveCity, Pack::V02Fx, Pack::V02NightFlight, Pack::V02NightFx, Pack::V02SkyDay, Pack::V02SkyNight] {
@@ -511,102 +427,63 @@ mod tests {
         }
     }
 
-    /// 0.1.3 fault: the overlay showed "ETA --" for the whole first scene. With a
-    /// planned run length the ETA is shown from the start and then follows progress.
+    /// 0.1.5: the ETA is the estimate passed in, the same text for the launcher and the HUD;
+    /// "--" without one. (Replaces the 0.1.3 plan-then-rate test: there is no rate any more.)
     #[test]
-    fn eta_comes_from_the_plan_until_progress_gives_a_rate() {
-        assert_eq!(planned_eta(None, 30), "--");
-        assert_eq!(planned_eta(Some(15 * 60), 0), "~15:00");
-        assert_eq!(planned_eta(Some(15 * 60), 14 * 60 + 30), "~1:00", "never under a minute");
+    fn smooth_shows_the_estimate_as_the_eta() {
         let mut s = Smooth::new();
-        s.set_plan(Some(12 * 60));
-        let (_, _, eta) = s.update(0, (None, Some(4)), None, 5, PartState::Running, (0, 1));
-        assert_eq!(eta, "~11:55");
-        let (_, _, eta) = s.update(3, (Some(1), Some(4)), Some(12), 60, PartState::Running, (0, 1));
-        assert_eq!(eta, "~11:00");
-        // Past 10 % the rate takes over, easing from the planned value.
-        let (_, _, eta) = s.update(20, (Some(2), Some(4)), Some(10), 150, PartState::Running, (0, 1));
-        assert!(eta.starts_with('~') && eta_seconds(&eta) > 0, "{eta}");
-        // Refused: no ETA, plan or not.
-        let (_, _, eta) = s.update(20, (Some(2), Some(4)), Some(10), 160, PartState::Refused, (0, 1));
-        assert_eq!(eta, "--");
-        // Without a plan nothing changes: "--" until enough progress.
-        let mut n = Smooth::new();
-        assert_eq!(n.update(3, (Some(1), Some(4)), Some(12), 60, PartState::Running, (0, 1)).2, "--");
+        assert_eq!(s.update(0, (None, Some(4)), None, Some(715), PartState::Running, (0, 1)).2, "~11:55");
+        assert_eq!(s.update(3, (Some(1), Some(4)), Some(12), Some(660), PartState::Running, (0, 1)).2, "~11:00");
+        assert_eq!(s.update(20, (Some(2), Some(4)), Some(10), Some(0), PartState::Running, (0, 1)).2, "~0:01", "never 0:00 before Done");
+        assert_eq!(s.update(20, (Some(2), Some(4)), Some(10), Some(10 * 3600), PartState::Running, (0, 1)).2, format!("~{}", mmss(ETA_MAX_S)));
+        assert_eq!(s.update(20, (Some(2), Some(4)), Some(10), Some(300), PartState::Refused, (0, 1)).2, "--");
+        assert_eq!(Smooth::new().update(3, (Some(1), Some(4)), Some(12), None, PartState::Running, (0, 1)).2, "--");
     }
 
     #[test]
     fn smooth_keeps_progress_monotonic_and_never_shows_100_early() {
         let mut s = Smooth::new();
-        // Early progress: no ETA at all.
-        let (o1, sp1, e1) = s.update(5, (Some(1), Some(5)), Some(20), 40, PartState::Running, (0, 1));
+        let (o1, sp1, _) = s.update(5, (Some(1), Some(5)), Some(20), Some(600), PartState::Running, (0, 1));
         assert_eq!((o1, sp1), (5, Some(20)));
-        assert_eq!(e1, "--");
-        // Enough progress and a rate: ETA appears and is sane (minutes, not tens of minutes).
-        let (o2, sp2, e2) = s.update(12, (Some(1), Some(5)), Some(60), 60, PartState::Running, (0, 1));
+        let (o2, sp2, _) = s.update(12, (Some(1), Some(5)), Some(60), Some(560), PartState::Running, (0, 1));
         assert_eq!((o2, sp2), (12, Some(60)));
-        assert!(e2.starts_with('~'), "eta appears once progress exists: {e2}");
-        assert!(eta_seconds(&e2) < 10 * 60, "early ETA stays reasonable: {e2}");
-        // The child percent dips after a scene boundary: displayed progress stays put.
-        let (o3, sp3, e3) = s.update(9, (Some(1), Some(5)), Some(40), 75, PartState::Running, (0, 1));
+        // The estimate grows (a stage ran long): displayed progress stays put.
+        let (o3, sp3, _) = s.update(9, (Some(1), Some(5)), Some(40), Some(600), PartState::Running, (0, 1));
         assert_eq!((o3, sp3), (12, Some(60)), "overall and scene percent never go backwards in a scene");
-        assert!(eta_seconds(&e3) < 10 * 60, "smoothed ETA stays reasonable: {e3}");
         // A scene percent at 100 while still running is clamped to 99.
-        let (_, sp4, _) = s.update(40, (Some(2), Some(5)), Some(100), 120, PartState::Running, (0, 1));
+        let (_, sp4, _) = s.update(40, (Some(2), Some(5)), Some(100), Some(400), PartState::Running, (0, 1));
         assert_eq!(sp4, Some(99));
         // A new scene resets the scene percent (and still caps at 99).
-        let (_, sp5, _) = s.update(42, (Some(3), Some(5)), Some(10), 130, PartState::Running, (0, 1));
+        let (_, sp5, _) = s.update(42, (Some(3), Some(5)), Some(10), Some(380), PartState::Running, (0, 1));
         assert_eq!(sp5, Some(10));
+        // An overall of 100 before Done reads 99.
+        assert_eq!(s.update(100, (Some(5), Some(5)), Some(99), Some(1), PartState::Running, (0, 1)).0, 99);
         // Done reaches 100 and zero ETA.
-        let (o6, sp6, e6) = s.update(100, (Some(5), Some(5)), Some(100), 600, PartState::Done, (0, 1));
+        let (o6, sp6, e6) = s.update(100, (Some(5), Some(5)), Some(100), Some(0), PartState::Done, (0, 1));
         assert_eq!((o6, sp6, e6.as_str()), (100, Some(100), "0:00"));
         s.reset();
         assert_eq!(s, Smooth::new());
     }
 
     #[test]
-    fn smooth_eta_is_gated_until_progress_and_a_rate_exist() {
-        let mut s = Smooth::new();
-        let (_, _, e) = s.update(2, (Some(1), Some(5)), Some(10), 90, PartState::Running, (0, 1));
-        assert_eq!(e, "--", "2 percent does not extrapolate to ~37 minutes");
-        let (_, _, e) = s.update(4, (Some(1), Some(5)), Some(20), 110, PartState::Running, (0, 1));
-        assert_eq!(e, "--");
-        let (_, _, e) = s.update(11, (Some(1), Some(5)), Some(55), 150, PartState::Running, (0, 1));
-        assert!(e.starts_with('~'), "{e}");
-        assert!(eta_seconds(&e) < 15 * 60, "{e}");
-        // Elapsed time going backwards (a new launch without reset) clears the estimate.
-        let (_, _, e) = s.update(12, (Some(1), Some(5)), Some(60), 20, PartState::Running, (0, 1));
-        assert_eq!(e, "--");
-    }
-
-    #[test]
     fn smooth_multi_part_done_keeps_the_chain_overall() {
-        let w = [9, 4, 4, 4];
         let mut s = Smooth::new();
-        // Part 0 at 80 % of its time: chain overall is 34.
-        let (o1, sp1, _) = s.update(view_chain(&w, 0, 80), (Some(3), Some(3)), Some(50), 240, PartState::Running, (0, 4));
+        let (o1, sp1, _) = s.update(34, (Some(3), Some(3)), Some(50), Some(700), PartState::Running, (0, 4));
         assert_eq!((o1, sp1), (34, Some(50)));
-        let (o2, sp2, e2) = s.update(view_chain(&w, 0, 80), (Some(3), Some(3)), Some(50), 300, PartState::Running, (0, 4));
-        assert_eq!((o2, sp2), (34, Some(50)));
-        assert_ne!(e2, "0:00");
-        // Part 0's log ends Done 100 %: chain input is 42, not 100.
-        let (o3, sp3, e3) = s.update(view_chain(&w, 0, 100), (Some(3), Some(3)), Some(100), 310, PartState::Done, (0, 4));
+        // Part 0's log ends Done: not the whole run, so no 100 and no zero ETA.
+        let (o3, sp3, e3) = s.update(42, (Some(3), Some(3)), Some(100), Some(600), PartState::Done, (0, 4));
         assert_eq!(o3, 42, "non-final Done keeps the chain overall");
         assert!(sp3.unwrap() <= 99, "non-final Done does not show 100 percent");
-        assert_ne!(e3, "0:00", "non-final Done has no zero ETA");
-        assert!(o3 >= o2 && eta_seconds(&e3) > 0);
+        assert_eq!(e3, "~10:00", "non-final Done shows the later parts' time");
         // Next part after reset starts at the same chain position: no jump, no 100.
         s.reset();
-        let (o4, sp4, e4) = s.update(view_chain(&w, 1, 0), (Some(1), Some(1)), Some(0), 315, PartState::Running, (1, 4));
-        assert_eq!((o4, sp4, e4.as_str()), (42, Some(0), "--"));
-        // Part 1 runs to 50 % and finishes Done: still monotonic, never 100.
-        let (o5, _, _) = s.update(view_chain(&w, 1, 50), (Some(1), Some(1)), Some(50), 400, PartState::Running, (1, 4));
-        assert!(o5 >= o4 && o5 < 100);
-        let (o6, _, e6) = s.update(view_chain(&w, 1, 100), (Some(1), Some(1)), Some(100), 450, PartState::Done, (1, 4));
-        assert!(o6 >= o5 && o6 < 100 && e6 != "0:00");
+        let (o4, _, e4) = s.update(42, (Some(1), Some(1)), Some(0), Some(590), PartState::Running, (1, 4));
+        assert_eq!((o4, e4.as_str()), (42, "~9:50"));
+        let (o6, _, e6) = s.update(60, (Some(1), Some(1)), Some(100), Some(400), PartState::Done, (1, 4));
+        assert!(o6 >= o4 && o6 < 100 && e6 != "0:00");
         // Only the last part's Done is the whole run done.
         s.reset();
-        let (o7, sp7, e7) = s.update(view_chain(&w, 3, 100), (Some(1), Some(1)), Some(100), 1200, PartState::Done, (3, 4));
+        let (o7, sp7, e7) = s.update(99, (Some(1), Some(1)), Some(100), Some(0), PartState::Done, (3, 4));
         assert_eq!((o7, sp7, e7.as_str()), (100, Some(100), "0:00"));
     }
 
@@ -614,46 +491,44 @@ mod tests {
     fn smooth_refused_keeps_progress_and_never_shows_100() {
         // Refused at 4 %: stays low, no zero ETA.
         let mut s = Smooth::new();
-        let (o, sp, e) = s.update(4, (Some(1), Some(4)), Some(8), 50, PartState::Refused, (0, 1));
+        let (o, sp, e) = s.update(4, (Some(1), Some(4)), Some(8), None, PartState::Refused, (0, 1));
         assert_eq!((o, sp, e.as_str()), (4, Some(8), "--"));
         // Refused after higher progress: keeps the prior overall and scene, ETA clears.
         let mut s = Smooth::new();
-        let (o1, sp1, _) = s.update(42, (Some(2), Some(4)), Some(66), 300, PartState::Running, (0, 2));
+        let (o1, sp1, _) = s.update(42, (Some(2), Some(4)), Some(66), Some(300), PartState::Running, (0, 2));
         assert_eq!((o1, sp1), (42, Some(66)));
-        let (o2, sp2, e2) = s.update(30, (Some(2), Some(4)), Some(40), 310, PartState::Refused, (0, 2));
+        let (o2, sp2, e2) = s.update(30, (Some(2), Some(4)), Some(40), None, PartState::Refused, (0, 2));
         assert_eq!((o2, sp2), (42, Some(66)), "Refused keeps the progress shown so far");
         assert_eq!(e2, "--");
-        assert!(!(o2 == 100 || e2 == "0:00"), "Refused never reports a finished run");
         // Even a refused last part never reports 100 / 0:00.
-        let (o3, _, e3) = s.update(100, (Some(4), Some(4)), Some(100), 320, PartState::Refused, (1, 2));
+        let (o3, _, e3) = s.update(100, (Some(4), Some(4)), Some(100), Some(0), PartState::Refused, (1, 2));
         assert_eq!(o3, 99, "only a Done part reaches 100");
         assert_eq!(e3, "--");
     }
 
     #[test]
     fn smooth_window_and_taskbar_progress_do_not_jump_to_100_and_back() {
-        let w = [9, 4, 4, 4];
+        let parts = 4;
         let mut s = Smooth::new();
         let mut last_overall = 0;
         let mut last_taskbar = 0;
-        for part in 0..w.len() {
+        for part in 0..parts {
             // A fresh Smooth per part, exactly like the launcher resets it.
             if part > 0 {
                 s.reset();
             }
-            let samples = [(0u32, 0u32), (40, 30), (80, 60), (100, 100)];
-            for (raw, scene_raw) in samples {
+            for (raw, scene_raw) in [(0u32, 0u32), (40, 30), (80, 60), (100, 100)] {
                 let done = raw == 100;
                 let state = if done { PartState::Done } else { PartState::Running };
-                let (overall, scene, eta) = s.update(view_chain(&w, part, raw), (Some(1), Some(1)), Some(scene_raw), (part as u64) * 300 + u64::from(raw) * 2, state, (part, w.len()));
+                let overall_in = (part as u32 * 100 + raw) / parts as u32;
+                let left = u64::from(100 - overall_in) * 6;
+                let (overall, scene, eta) = s.update(overall_in, (Some(1), Some(1)), Some(scene_raw), Some(left), state, (part, parts));
                 assert!(overall >= last_overall, "window progress went backwards at part {part} {raw}%");
-                assert!(overall <= 100);
                 let taskbar = scene.unwrap_or(overall);
                 // The taskbar mirrors the strip's scene percent; neither may hit 100
                 // before the last part is done, so there is no 100 -> low jump.
-                if part + 1 < w.len() {
-                    assert!(overall < 100, "window progress jumped to 100 at part {part}");
-                    assert!(taskbar < 100, "taskbar progress jumped to 100 at part {part}");
+                if part + 1 < parts {
+                    assert!(overall < 100 && taskbar < 100, "progress jumped to 100 at part {part}");
                     assert_ne!(eta, "0:00");
                 }
                 if !done {
@@ -664,9 +539,5 @@ mod tests {
             }
         }
         assert_eq!((last_overall, last_taskbar), (100, 100));
-    }
-
-    fn view_chain(weights: &[u32], part: usize, pct: u32) -> u32 {
-        chain_pct(weights, part, pct)
     }
 }

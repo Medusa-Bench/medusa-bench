@@ -364,10 +364,13 @@ fn check_public_tree_scans_a_plain_folder_without_git() {
     }
     tk::put(&root, "docs/BRIEF.md", "internal\n");
     tk::put(&root, "bin/tool.exe", b"MZ");
+    // A build-named folder is never source, whatever it holds (the coordinate gate skips one).
+    tk::put(&root, "target-x/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55\n");
     for shell in ["pwsh", "powershell.exe"] {
         let (code, out) = release_tool(shell, "check-public-tree.ps1", &["-Path".as_ref(), root.as_os_str()]);
         assert_eq!(code, 1, "{shell}: {out}");
         assert!(out.contains("excluded internal path tracked: docs/BRIEF.md") && out.contains("bin/tool.exe"), "{shell}: {out}");
+        assert!(out.contains("tracked binary/log/env/fixtures path: target-x/CACHEDIR.TAG"), "{shell}: {out}");
     }
 }
 

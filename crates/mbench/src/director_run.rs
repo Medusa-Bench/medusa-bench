@@ -322,6 +322,52 @@ pub struct PackRunArgs {
     pub profile: ProfileOpts,
     /// T3: the runtime to run with (`--runtime`); `None` = the current LarpCity test copy.
     pub runtime: Option<RuntimeSel>,
+    /// 0.1.4: the benchmark this launch belongs to (`--bench ...`); `None` = a plain run
+    /// (a `--session` launch then is a `custom` benchmark of its own).
+    pub bench: Option<BenchArg>,
+}
+
+/// 0.1.4: `--bench <test> [--bench-explosions] [--bench-id <hex>] [--bench-part <n>
+/// --bench-of <m>]` as typed (checked by [`bench_tag`] before anything else).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BenchArg {
+    /// One of [`mbench_score::share::SESSION_TESTS`].
+    pub test: String,
+    /// The benchmark includes its explosions part.
+    pub explosions: bool,
+    /// The benchmark's id (the launcher's, so the launches of one benchmark share it); `None` = a new one.
+    pub id: Option<String>,
+    /// `(part, of)` of one launch of a benchmark run one launch per part; `None` = 1 of 1,
+    /// or the parts of a `--session` launch (numbered by the launch itself).
+    pub part: Option<(u8, u8)>,
+}
+
+/// 0.1.4: the benchmark tag and the place of a plain launch, from `--bench` (checked:
+/// a known test word, a 32-lowercase-hex id, `1 <= part <= of <= 8`, no `--bench-part`
+/// with `--session`). A `--session` launch without `--bench` is a `custom` benchmark;
+/// a plain launch without it has none.
+pub fn bench_tag(args: &PackRunArgs) -> Res<Option<(mbench_score::session::Tag, u8, u8)>> {
+    use mbench_score::session::Tag;
+    use mbench_score::share::{session_id_ok, session_test_ok, SESSION_MAX_PARTS};
+    let Some(b) = &args.bench else {
+        return Ok((!args.session.is_empty()).then(|| (Tag::new("custom", args.fx), 1, 1)));
+    };
+    if !session_test_ok(&b.test) {
+        return refuse(codes::BAD_ARGS, "--bench must be standard, extended, night, skyline, explosions or custom");
+    }
+    let id = match &b.id {
+        Some(i) if session_id_ok(i) => i.clone(),
+        Some(_) => return refuse(codes::BAD_ARGS, "--bench-id must be 32 lowercase hex characters"),
+        None => mbench_score::share::new_submission_id(),
+    };
+    if b.part.is_some() && !args.session.is_empty() {
+        return refuse(codes::BAD_ARGS, "--bench-part is for a launch of one part; a --session launch numbers its own parts");
+    }
+    let (part, of) = b.part.unwrap_or((1, 1));
+    if !(1..=SESSION_MAX_PARTS).contains(&of) || !(1..=of).contains(&part) {
+        return refuse(codes::BAD_ARGS, "--bench-part must be 1 to --bench-of, and --bench-of at most 8");
+    }
+    Ok(Some((Tag { id, test: b.test.clone(), explosions: b.explosions }, part, of)))
 }
 
 /// T3: `--runtime <exe>` and `--allow-unpinned` as typed.
@@ -566,6 +612,10 @@ pub struct CoreInputs {
     /// `Some(v)` = a fixed test answer.
     #[cfg(test)]
     pub remote: Option<bool>,
+    /// 0.1.5: this PC's hardware for the run record: `None` = read this PC
+    /// (production), `Some(v)` = a fixed test PC (records never carry the host's values).
+    #[cfg(test)]
+    pub hardware: Option<mbench_score::hw::Hardware>,
     /// sgv2d A2: the staged-Director check: `None` = hash the real store file
     /// (production), `Some(v)` = a fixed answer.
     #[cfg(test)]
@@ -704,6 +754,8 @@ impl CoreInputs {
             #[cfg(test)]
             remote: None,
             #[cfg(test)]
+            hardware: None,
+            #[cfg(test)]
             director_pinned: None,
         })
     }
@@ -717,8 +769,14 @@ impl CoreInputs {
     pub fn for_test(root: &Path, app_root: &Path, tool_script: &Path, env: VhEnv, minute: Duration, poll: Duration, seam: Option<RunSeam>) -> CoreInputs {
         let base = root.parent().unwrap_or(root);
         let saves = saveguard::Layout { pinned_root: root.to_path_buf(), extra_roots: Vec::new(), main_root: base.join("main-install"), play_install: None, runs_dir: base.join("runs"), lock_name: format!(r"Local\lbench-saves-test-{}", std::process::id()), game_wait: Duration::from_secs(2) };
-        CoreInputs { root: root.to_path_buf(), app_root: app_root.to_path_buf(), tool_script: tool_script.to_path_buf(), env, runs_root: root.join("no-runs"), minute, poll, counters: Counters::default(), progress: false, display: crate::display_watch::fixture_foreground, saves, shooter: crate::display_watch::fixture_no_shot, state_dir: Some(root.parent().unwrap_or(root).join("state")), seam, pm_seam: None, elevated: Some(false), session: Some(SessionState::Active), screen: Some(mbench_sweep::screen::DisplayPower::On), remote: Some(false), director_pinned: Some(true) }
+        CoreInputs { root: root.to_path_buf(), app_root: app_root.to_path_buf(), tool_script: tool_script.to_path_buf(), env, runs_root: root.join("no-runs"), minute, poll, counters: Counters::default(), progress: false, display: crate::display_watch::fixture_foreground, saves, shooter: crate::display_watch::fixture_no_shot, state_dir: Some(root.parent().unwrap_or(root).join("state")), seam, pm_seam: None, elevated: Some(false), session: Some(SessionState::Active), screen: Some(mbench_sweep::screen::DisplayPower::On), remote: Some(false), hardware: Some(test_pc_hardware()), director_pinned: Some(true) }
     }
+}
+
+/// The fixed "different PC" of every test record (never this host's CPU, RAM or Windows build).
+#[cfg(test)]
+pub(crate) fn test_pc_hardware() -> mbench_score::hw::Hardware {
+    mbench_score::hw::Hardware::from_detected(Some("Test CPU 6-Core Processor"), Some(12), Some(16_000), Some("10.0.22631.1"))
 }
 
 /// The record's build id: the Director hand-off, the launcher named by `MBENCH_LAUNCHER`, and
@@ -1441,6 +1499,8 @@ fn core(args: &PackRunArgs, inputs: &CoreInputs) -> Res<RunOutcome> {
     let guard = LogGuard::start(adapter_attrs(gpu), &inputs.runs_root);
     let log: &RunLog = &guard;
     let result = (|| -> Res<RunOutcome> {
+    // 0.1.4: the benchmark tag is checked (and its id fixed) before anything else.
+    let bench = bench_tag(args)?;
     // Pre-run session check: a locked or disconnected Windows session (or an unreadable
     // session state) refuses with SESSION_LOCKED before anything else is touched.
     #[cfg(test)]
@@ -2175,7 +2235,7 @@ fn core(args: &PackRunArgs, inputs: &CoreInputs) -> Res<RunOutcome> {
     );
     // HUD card: OptiScaler's own FPS counter (the game log first, the OptiScaler.ini of the runtime that ran as fallback). Warn only.
     let optiscaler_fps = optiscaler_fps_of(&root, rt.as_ref().map(|r| r.info.exe.as_path()), render_play.as_deref());
-    let rec = personal_record(rec, my_settings).with_overlay(args.profile.overlay).with_quick(args.profile.quick).with_render_config(render_cfg).with_optiscaler_fps(optiscaler_fps);
+    let rec = personal_record(rec, my_settings).with_overlay(args.profile.overlay).with_quick(args.profile.quick).with_render_config(render_cfg).with_optiscaler_fps(optiscaler_fps).with_hardware(hardware_now(inputs));
     let mut analysis = director_log::analyze(dir_input, Ok(hook_events(&vh_bytes)), HostFacts { marker_held });
     // A-3: a crash entry of the game's own crashes.log inside the run window (read-only, capped; no dump files).
     let crash_facts = mbench_score::crashlog::scan_test_copy_facts_for(&root, launch_ms, now_ms(), &generic_stem);
@@ -2315,6 +2375,10 @@ fn core(args: &PackRunArgs, inputs: &CoreInputs) -> Res<RunOutcome> {
     // `pack-run.json` of its own; its part folders get one each.
     let rec = rec.with_codes(&dedup);
     let run_dir = if session_parts.is_empty() { run_dir.and_then(|_| record_run(&inputs.runs_root, launch_ms, &rec)) } else { run_dir };
+    // 0.1.4: a plain launch that is (a part of) a launcher benchmark records its place and tag.
+    if let (Some(d), true, Some((tag, part, of))) = (&run_dir, session_parts.is_empty(), &bench) {
+        let _ = crate::session_run::write_single(d, tag, *part, *of);
+    }
     let invalid_codes = [
         codes::LAUNCH_BUDGET_REACHED,
         codes::TOOL_EXIT,
@@ -2340,7 +2404,8 @@ fn core(args: &PackRunArgs, inputs: &CoreInputs) -> Res<RunOutcome> {
     );
     let part_dirs = match (&run_dir, session_parts.is_empty()) {
         (Some(d), false) => {
-            let made = crate::session_run::split(d, &rec, &session_parts);
+            let tag = bench.as_ref().map_or_else(|| mbench_score::session::Tag::new("custom", args.fx), |b| b.0.clone());
+            let made = crate::session_run::split(d, &rec, &session_parts, &tag);
             saves_notes.extend(made.notes);
             made.dirs
         }
@@ -2901,6 +2966,19 @@ fn screen_now(inputs: &CoreInputs) -> mbench_sweep::screen::DisplayPower {
     mbench_sweep::screen::console_display()
 }
 
+/// 0.1.5: this PC as the tool reads it itself, for the run record (tests: the fixed test PC).
+/// A runtime whose play.log has no hardware banner (VODKA) still gets its CPU, RAM and Windows
+/// build in the share file (the banner wins where it has them; the same filters and RAM bucket).
+fn hardware_now(inputs: &CoreInputs) -> mbench_score::hw::Hardware {
+    #[cfg(test)]
+    if let Some(h) = &inputs.hardware {
+        return h.clone();
+    }
+    let _ = inputs;
+    use mbench_detect::sys;
+    mbench_score::hw::Hardware::from_detected(sys::cpu_name().as_deref(), sys::cpu_threads(), sys::ram_mb(), sys::os_build().as_deref())
+}
+
 /// Whether the run comes from a Remote Desktop session (tests: the fixed seam answer).
 fn remote_now(inputs: &CoreInputs) -> bool {
     #[cfg(test)]
@@ -3081,7 +3159,7 @@ mod tests {
     }
 
     fn args(knob: Option<DormantKnob>) -> PackRunArgs {
-        PackRunArgs { pack: smoke_pack(), session: Vec::new(), probe: Some("ld3-smoke".into()), max_launches: 1, max_wall_minutes: 40, knob, presentmon: false, fx: false, spawn: false, profile: ProfileOpts::default(), runtime: None }
+        PackRunArgs { pack: smoke_pack(), session: Vec::new(), probe: Some("ld3-smoke".into()), max_launches: 1, max_wall_minutes: 40, knob, presentmon: false, fx: false, spawn: false, profile: ProfileOpts::default(), runtime: None, bench: None }
     }
 
     /// MO-4 (SECMO4-4): an fx pack without `--fx` is FX_NOT_ENABLED, a plain
@@ -3262,6 +3340,40 @@ mod tests {
             assert_eq!(counts(&i), (0, 0, 0));
         }
         assert!(plan_dir_clean(&d));
+    }
+
+    /// 0.1.4: a bad `--bench` value is refused before any nonce, event, plan write or spawn;
+    /// a good one keeps the launcher's id and place.
+    #[test]
+    fn bench_args_are_checked_before_anything() {
+        let _g = serial();
+        let d = director_tree();
+        let b = |test: &str, id: Option<String>, part: Option<(u8, u8)>| Some(BenchArg { test: test.into(), explosions: false, id, part });
+        let id = "0123456789abcdef0123456789abcdef".to_string();
+        let bad = [
+            PackRunArgs { bench: b("full", None, None), ..args(None) },
+            PackRunArgs { bench: b("Standard", None, None), ..args(None) },
+            PackRunArgs { bench: b("standard", Some("abc".into()), None), ..args(None) },
+            PackRunArgs { bench: b("standard", Some(id.to_uppercase()), None), ..args(None) },
+            PackRunArgs { bench: b("standard", None, Some((2, 1))), ..args(None) },
+            PackRunArgs { bench: b("standard", None, Some((0, 1))), ..args(None) },
+            PackRunArgs { bench: b("standard", None, Some((1, 9))), ..args(None) },
+            PackRunArgs { session: vec![smoke_pack()], bench: b("standard", None, Some((1, 2))), ..args(None) },
+        ];
+        for a in bad {
+            let i = inputs(&d, Some(seam_for(&d)));
+            assert_eq!(core(&a, &i).unwrap_err().code, codes::BAD_ARGS, "{:?}", a.bench);
+            assert_eq!(counts(&i), (0, 0, 0));
+        }
+        assert!(plan_dir_clean(&d));
+        let t = bench_tag(&PackRunArgs { bench: Some(BenchArg { test: "explosions".into(), explosions: true, id: Some(id.clone()), part: Some((2, 3)) }), ..args(None) }).unwrap().unwrap();
+        assert_eq!((t.0.id.as_str(), t.0.test.as_str(), t.0.explosions, t.1, t.2), (id.as_str(), "explosions", true, 2, 3));
+        let fresh = bench_tag(&PackRunArgs { bench: b("night", None, None), ..args(None) }).unwrap().unwrap();
+        assert!(mbench_score::share::session_id_ok(&fresh.0.id) && (fresh.1, fresh.2) == (1, 1));
+        // A plain run has no benchmark; a chained launch by hand is a custom one.
+        assert!(bench_tag(&args(None)).unwrap().is_none());
+        let c = bench_tag(&PackRunArgs { session: vec![smoke_pack()], fx: true, ..args(None) }).unwrap().unwrap();
+        assert_eq!((c.0.test.as_str(), c.0.explosions), ("custom", true));
     }
 
     /// T5: a session that cannot chain is refused before any nonce, event, plan write or spawn.
@@ -5155,6 +5267,18 @@ mod tests {
         assert_eq!((r.meta.pack_id.as_deref(), r.meta.pack_sha256.as_deref()), (Some("ld3-smoke"), Some(sha.as_str())));
         let off = local_offset_min().unwrap();
         assert!((-14 * 60..=14 * 60).contains(&off));
+    }
+
+    /// 0.1.5: test inputs carry the fixed test PC, so a record `core` builds never holds this
+    /// host's CPU, RAM or Windows build; the value survives the record's own filters.
+    #[test]
+    fn test_inputs_use_the_fixed_test_pc_hardware() {
+        let t = tk::temp();
+        let i = CoreInputs::for_test(t.path(), t.path(), &t.path().join("run-test.ps1"), VhEnv::from_process(), Duration::from_millis(10), Duration::from_millis(10), None);
+        let h = hardware_now(&i);
+        assert_eq!(h, mbench_score::hw::Hardware { cpu_model: Some("Test CPU 6-Core Processor".into()), cpu_threads: Some(12), ram_gb: Some(16), os_build: Some(22631) });
+        let rec = mbench_score::record::PackRunRecord::new("ld3-smoke", &"ab".repeat(32), 1797091714343, Some(0)).with_hardware(h.clone());
+        assert_eq!(rec.hardware, Some(h));
     }
 
     // ---- T3: the selected runtime (fixture layouts, temp dirs only; nothing is started) ----

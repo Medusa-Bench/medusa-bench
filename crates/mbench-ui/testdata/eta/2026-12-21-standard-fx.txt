@@ -1,0 +1,38 @@
+# One real run as the launcher saw it: launch time (ms) of each stage line, stage, scene
+# index (- for none). Timings and stage and scene numbers only.
+parts v02 v02-drive v02-explosions
+scenes 6
+107317 loading_world -
+158387 loading_scene 0
+160396 moving_to_scene 0
+163399 loading_scene 0
+166403 settling 0
+171408 measuring 0
+231545 loading_scene 1
+233547 moving_to_scene 1
+236551 loading_scene 1
+239554 settling 1
+284606 measuring 1
+344792 loading_scene 2
+346796 moving_to_scene 2
+349799 loading_scene 2
+352804 settling 2
+397870 measuring 2
+458057 loading_scene 3
+460059 moving_to_scene 3
+463063 loading_scene 3
+466067 settling 3
+511134 measuring 3
+571320 loading_scene 4
+573322 moving_to_scene 4
+576325 working 4
+579331 settling 4
+589344 measuring 4
+649503 working 4
+652507 cleaning_up -
+653508 loading_scene 5
+655511 moving_to_scene 5
+658514 loading_scene 5
+661517 settling 5
+671533 measuring 5
+731685 done -

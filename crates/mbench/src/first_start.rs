@@ -113,6 +113,8 @@ pub struct Inputs {
     pub game_running: fn(&Path) -> bool,
     /// The console display state (production: `screen::console_display`; tests: a fixed state).
     pub screen: fn() -> mbench_sweep::screen::DisplayPower,
+    /// 0.1.5: a Windows Remote Desktop session (production: `screen::remote_session`; tests: fixed).
+    pub remote: fn() -> bool,
     /// Tests: `Some(elevated)`; production asks the process token.
     pub elevated: Option<bool>,
     /// The host folders (record store, watched roots) and temp folder of the arm gate.
@@ -234,6 +236,11 @@ fn run_inner(i: &Inputs, line: &mut dyn FnMut(&str), launched: &mut bool) -> Res
     }
     if (i.game_running)(root) || (generic.is_some() && spawn::game_pids(root, &names).is_none_or(|v| !v.is_empty())) {
         return Err(fail("GAME_RUNNING", "A game is running. Close it, then try again."));
+    }
+    // 0.1.5: a Remote Desktop session first, with its own sentence (as the pack run does):
+    // under RDP the console screen also reads off, which said "The screen is off".
+    if (i.remote)() {
+        return Err(fail(crate::director_run::codes::REMOTE_DESKTOP, crate::director_run::REMOTE_DESKTOP_MESSAGE));
     }
     // A screen that is off shows no frames: refused before the lock and the launch,
     // with the pack run's sentence (an unreadable state goes on).
@@ -626,6 +633,7 @@ pub fn production(minutes: Option<u32>) -> Result<Inputs, Fail> {
         generic_minutes: if minutes.is_none() { Some(GENERIC_DEFAULT_MINUTES) } else { None },
         game_running: game_in_copy,
         screen: mbench_sweep::screen::console_display,
+        remote: mbench_sweep::screen::remote_session,
         elevated: None,
         env: mbench_vicehook::state::VhEnv::from_process(),
         #[cfg(test)]

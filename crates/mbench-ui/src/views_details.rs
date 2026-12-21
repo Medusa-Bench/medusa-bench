@@ -103,12 +103,12 @@ impl App {
 
     fn frame_note(r: &Report) -> String {
         if r.series.is_empty() {
-            return "No frame-time windows were recorded for this run.".into();
+            return "No frame times were recorded for this run.".into();
         }
         let p99 = r.p99_ms.map(|v| format!(" ({}).", chart::ms_label(v))).unwrap_or_else(|| ".".into());
-        let mut t = format!("Each point is one measured window. Solid line: frame time (1% low). Dashed line: p99 frame time{p99}");
+        let mut t = format!("Each point is one measured stretch of play. Solid line: frame time (1% low). Dashed line: p99 frame time{p99}");
         if r.series.len() == 1 {
-            t.push_str(" Only one window was recorded, so the line is flat.");
+            t.push_str(" Only one stretch was measured, so the line is flat.");
         }
         t
     }
@@ -141,12 +141,14 @@ impl App {
 
     fn stutter_summary(&self, r: &Report) -> String {
         if r.windows.is_empty() {
-            return "No stutter windows were recorded for this run.".into();
+            return "No stutter data was recorded for this run.".into();
         }
         let total: u64 = r.windows.iter().map(|w| w.hitches).sum();
         let n = r.windows.len();
+        // 0.1.5: plain words and a plural that fits ("in 1 windows" before).
+        let stretches = if n == 1 { "1 measured stretch".to_string() } else { format!("{n} measured stretches") };
         if total == 0 {
-            return format!("No frames over 50 ms in {n} windows.");
+            return format!("No frames over 50 ms in {stretches}.");
         }
         let mut worst: Option<(u32, u64)> = None;
         for w in &r.windows {
@@ -161,7 +163,8 @@ impl App {
             None => "the last scene".into(),
         };
         let tw = if total == 1 { "1 frame" } else { "frames" };
-        format!("{total} {tw} over 50 ms in {n} windows. The worst windows are in {name}.")
+        let worst = if n == 1 { "It is in" } else { "The worst are in" };
+        format!("{total} {tw} over 50 ms in {stretches}. {worst} {name}.")
     }
 
     fn stutter_card_h(&self, ui: &Ui, r: &Report, iw: i32) -> i32 {
@@ -583,12 +586,12 @@ impl App {
             let poly: Vec<(f32, f32)> = pts.iter().map(|&(px, py)| (px as f32, py as f32)).collect();
             ui.cv.polyline(&poly, th::ACCENT, 2.0);
         }
+        // 0.1.5: really dashed (it drew every other segment solid), as the note says.
         let ppts = chart::line_points_range(&p99, 0.0, ymax, &plot);
         if ppts.len() >= 2 {
-            for pair in ppts.chunks(2) {
-                if pair.len() == 2 {
-                    ui.cv.line(pair[0].0 as f32, pair[0].1 as f32, pair[1].0 as f32, pair[1].1 as f32, th::SAND, 1.5);
-                }
+            let poly: Vec<(f32, f32)> = ppts.iter().map(|&(px, py)| (px as f32, py as f32)).collect();
+            for (a, b) in chart::dashes(&poly, 6.0, 4.0) {
+                ui.cv.line(a.0, a.1, b.0, b.1, th::SAND, 1.5);
             }
         }
         iy = plot.bottom();
@@ -843,7 +846,7 @@ mod hud_tests {
         let names: Vec<String> = (0..4).map(|sc| App::part_scene_name(&r, sc)).collect();
         assert_eq!(names, ["Check", "Flight 1", "Flight 2", "Flight 3"]);
         let (_, det) = draw(r.clone());
-        for want in ["Check", "Flight 1", "Flight 2", "Flight 3", "The worst windows are in the check scene."] {
+        for want in ["Check", "Flight 1", "Flight 2", "Flight 3", "The worst are in the check scene."] {
             assert!(det.iter().any(|t| t.contains(want)), "{want}: {det:?}");
         }
         assert!(!det.iter().any(|t| t == "Scene 1"), "{det:?}");

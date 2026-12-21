@@ -22,6 +22,7 @@ pub mod timeline;
 pub mod timelinelog;
 pub mod record;
 pub mod save;
+pub mod session;
 pub mod share;
 pub mod still;
 pub mod upload;

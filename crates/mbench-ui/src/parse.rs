@@ -138,8 +138,9 @@ fn closed_event(e: &str) -> Option<String> {
     if let Some(r) = e.strip_prefix("readback mismatch (scene ").and_then(|r| r.strip_suffix(')')) {
         return digits(r, 6).map(|n| format!("readback mismatch (scene {n})"));
     }
-    if let Some(r) = e.strip_prefix("window ").and_then(|r| r.strip_suffix(" measured")) {
-        return digits(r, 6).map(|n| format!("window {n} measured"));
+    // 0.1.5: "scene N measured" (an older mbench says "window N measured": same words shown).
+    if let Some(r) = e.strip_prefix("scene ").or_else(|| e.strip_prefix("window ")).and_then(|r| r.strip_suffix(" measured")) {
+        return digits(r, 6).map(|n| format!("scene {n} measured"));
     }
     if let Some(r) = e.strip_prefix("gap ").and_then(|r| r.strip_suffix(" ms")) {
         return digits(r, 9).map(|n| format!("gap {n} ms"));
@@ -378,13 +379,15 @@ mod tests {
 
     #[test]
     fn parses_a_real_line() {
-        let r = p("[2:05] launch 1/1 scene 1/2 Settling 31% | window 1 measured").unwrap();
+        let r = p("[2:05] launch 1/1 scene 1/2 Settling 31% | scene 1 measured").unwrap();
         assert_eq!(r.elapsed_s, 125);
         assert_eq!(r.launch, (1, 1));
         assert_eq!(r.scene, (Some(1), Some(2)));
         assert_eq!(r.stage, Stage::Settling);
         assert_eq!(r.pct, 31);
-        assert_eq!(r.event.as_deref(), Some("window 1 measured"));
+        assert_eq!(r.event.as_deref(), Some("scene 1 measured"));
+        let old = p("[2:05] launch 1/1 scene 1/2 Settling 31% | window 1 measured").unwrap();
+        assert_eq!(old.event.as_deref(), Some("scene 1 measured"), "an older mbench's words are shown plain");
         let w = p("[0:00] launch 1/1 scene -/- Starting game 0%").unwrap();
         assert_eq!(w.scene, (None, None));
         assert_eq!(w.event, None);

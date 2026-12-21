@@ -48,7 +48,7 @@ const RUN_LOG: &str = "lbench.log.jsonl";
 
 /// A session part's launch folder (`session-part.json` `launch_folder`, a
 /// `director-...` sibling that is a plain folder), where the run log is kept.
-fn launch_dir_of_part(dir: &Path) -> Option<std::path::PathBuf> {
+pub(crate) fn launch_dir_of_part(dir: &Path) -> Option<std::path::PathBuf> {
     let t = String::from_utf8(read_capped(&dir.join("session-part.json"), 4096).ok()?).ok()?;
     let v: serde_json::Value = serde_json::from_str(t.trim_start_matches('\u{feff}')).ok()?;
     let name = v.get("launch_folder")?.as_str()?;
@@ -159,7 +159,10 @@ pub fn load_run(dir: &Path, tz_min: Option<i32>) -> RunInput {
         // G2: the copy runtime fields come only from the record.
         (b.copy_runtime_name, b.copy_runtime_version, b.copy_runtime_tested) = (rb.copy_runtime_name.clone(), rb.copy_runtime_version.clone(), rb.copy_runtime_tested);
     }
-    m.hardware = play.as_ref().ok().map(|t| crate::hw::Hardware::from_play_log_with(t, &banner)).filter(|h| !h.is_empty());
+    // 0.1.5: a field the banner lacks (VODKA's play.log has none) comes from the tool's own
+    // reading of this PC at run time, kept in the record with the same filters.
+    let detected = rec.as_ref().and_then(|r| r.hardware.clone()).unwrap_or_default();
+    m.hardware = Some(play.as_ref().ok().map(|t| crate::hw::Hardware::from_play_log_with(t, &banner)).unwrap_or_default().or_fill(&detected)).filter(|h| !h.is_empty());
     m.build = (!b.is_empty()).then_some(b);
     m.pm_windows = text(&dir.join(pm::FILE)).ok().and_then(|t| pm::parse(&t)).unwrap_or_default();
     m.pdh = text(&dir.join(crate::pdh::FILE)).ok().and_then(|t| crate::pdh::parse(&t));

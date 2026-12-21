@@ -1,26 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! R24 S7: the share schema `mbench-share/3` (writer) and the offline `.lbshare`
-//! export. Readers also accept the old exact shapes `mbench-share/2`,
-//! `mbench-share/1` and `lbench-share/1` (strict per version: /1 has no
-//! `personal`, `gpu_bound_pct`, `crowd` or R32 metric fields; /2 adds `personal`,
-//! `gpu_bound_pct` and `crowd`; /3 adds the R32 metric fields to the result and
-//! every scene). Whitelist only: counts, numbers, hashes, coarse hardware and a day.
-//! Never in it: run folder names, launch time, time zone, paths, coordinates,
-//! logs, screenshots, device ids. Nothing here touches a network; an
-//! `.lbshare` file is the exact JSON that a future upload would send.
+//! R24 S7: the share schema `mbench-share/4` (writer) and the offline `.lbshare`
+//! export. Readers also accept the old exact shapes `mbench-share/3`,
+//! `mbench-share/2`, `mbench-share/1` and `lbench-share/1` (strict per version:
+//! /1 has no `personal`, `gpu_bound_pct`, `crowd` or R32 metric fields; /2 adds
+//! `personal`, `gpu_bound_pct` and `crowd`; /3 adds the R32 metric fields to the
+//! result and every scene; /4 is /3 plus the top-level `session`: null, or the
+//! benchmark this part belongs to as a random id, the test word, whether the
+//! explosions part was included and the part's place). Whitelist only: counts,
+//! numbers, hashes, coarse hardware, a day and random ids. Never in it: run
+//! folder names, launch time, time zone, paths, coordinates, logs, screenshots,
+//! device ids (the session id is random, never derived from a folder or a time).
+//! Nothing here touches a network; an `.lbshare` file is the exact JSON that an
+//! upload sends.
 
 use crate::metrics::{LightDelta, MotionMeta, VramHeadroom};
 use crate::still::StillStats;
 use crate::{Card, SceneScore};
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA: &str = "mbench-share/3";
+pub const SCHEMA: &str = "mbench-share/4";
+pub const SCHEMA_V3: &str = "mbench-share/3";
 pub const SCHEMA_V2: &str = "mbench-share/2";
 pub const SCHEMA_V1: &str = "mbench-share/1";
 pub const EXT: &str = "lbshare";
 pub const ATTESTATION: &str = "self-reported-unverified";
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The whole document. Serialized by hand (below) so the `session` key is written
+/// only for `mbench-share/4` and later (older shapes never had it).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ShareDoc {
     pub schema: String,
     pub client: Client,
@@ -38,6 +45,71 @@ pub struct ShareDoc {
     /// /2: a "My settings" run (never comparable). `settings.preset` is still `my-settings` for /1 readers.
     #[serde(default)]
     pub personal: bool,
+    /// /4: the benchmark (one game launch or one launcher test) this part belongs to;
+    /// `None` = not part of a known benchmark (a plain command-line run, an older run).
+    #[serde(default)]
+    pub session: Option<ShareSession>,
+}
+
+/// The test words of [`ShareSession::test`]: the launcher's tests, and `custom`
+/// for any other set of parts (packs chained by hand on the command line).
+pub const SESSION_TESTS: [&str; 6] = ["standard", "extended", "night", "skyline", "explosions", "custom"];
+/// The most parts one benchmark has (`mbench pack run --session` chains at most 8).
+pub const SESSION_MAX_PARTS: u8 = 8;
+
+/// /4: which benchmark a part belongs to. The site groups parts by `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareSession {
+    /// 32 lowercase hex characters, random per benchmark (see [`new_submission_id`]).
+    pub id: String,
+    /// One of [`SESSION_TESTS`].
+    pub test: String,
+    /// Whether the benchmark included its explosions part.
+    pub explosions: bool,
+    /// This part's place, 1-based, and the benchmark's part count (`part <= of <= 8`).
+    pub part: u8,
+    pub of: u8,
+}
+
+/// A session id: exactly 32 lowercase hex characters.
+pub fn session_id_ok(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A test word of [`SESSION_TESTS`].
+pub fn session_test_ok(test: &str) -> bool {
+    SESSION_TESTS.contains(&test)
+}
+
+impl ShareSession {
+    /// The id is 32 lowercase hex, the test word is known and `1 <= part <= of <= 8`.
+    pub fn valid(&self) -> bool {
+        session_id_ok(&self.id) && session_test_ok(&self.test) && (1..=SESSION_MAX_PARTS).contains(&self.of) && (1..=self.of).contains(&self.part)
+    }
+}
+
+impl Serialize for ShareDoc {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let with_session = schema_version(&self.schema).is_some_and(|v| v >= 4);
+        let mut st = s.serialize_struct("ShareDoc", if with_session { 13 } else { 12 })?;
+        st.serialize_field("schema", &self.schema)?;
+        st.serialize_field("client", &self.client)?;
+        st.serialize_field("submission_id", &self.submission_id)?;
+        st.serialize_field("pack", &self.pack)?;
+        st.serialize_field("game", &self.game)?;
+        st.serialize_field("runtime", &self.runtime)?;
+        st.serialize_field("hw", &self.hw)?;
+        st.serialize_field("settings", &self.settings)?;
+        st.serialize_field("result", &self.result)?;
+        st.serialize_field("validity", &self.validity)?;
+        st.serialize_field("date", &self.date)?;
+        st.serialize_field("personal", &self.personal)?;
+        if with_session {
+            st.serialize_field("session", &self.session)?;
+        }
+        st.end()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -245,6 +317,7 @@ pub fn doc_frame_gen_state(d: &ShareDoc) -> Option<bool> {
 }
 
 /// Build the share document from a card. `submission_id` is passed in (see [`new_submission_id`]).
+/// The document has no session; the caller sets `session` when the run folder names one.
 pub fn from_card(c: &Card, submission_id: &str) -> ShareDoc {
     let b = c.builds.first();
     let hw = c.hardware.clone().unwrap_or_default();
@@ -289,6 +362,7 @@ pub fn from_card(c: &Card, submission_id: &str) -> ShareDoc {
         validity: Validity { valid: verdict.valid, codes: verdict.codes, comparability_key: key, attestation: ATTESTATION.into() },
         date: c.dates.first().map(|d| d.chars().take(10).collect()),
         personal: c.personal,
+        session: None,
     }
 }
 
@@ -311,12 +385,13 @@ pub fn to_json(d: &ShareDoc) -> String {
 }
 
 /// Schema version of an id: 1 for `mbench-share/1` / `lbench-share/1`, 2 for
-/// `mbench-share/2`, 3 for `mbench-share/3`.
+/// `mbench-share/2`, 3 for `mbench-share/3`, 4 for `mbench-share/4`.
 pub fn schema_version(id: &str) -> Option<u8> {
     match id {
         "mbench-share/1" | "lbench-share/1" => Some(1),
         "mbench-share/2" => Some(2),
         "mbench-share/3" => Some(3),
+        "mbench-share/4" => Some(4),
         _ => None,
     }
 }
@@ -325,6 +400,8 @@ pub fn schema_version(id: &str) -> Option<u8> {
 // validate.js). Any unknown or missing key fails the strict parse.
 const DOC_V1: [&str; 11] = ["schema", "client", "submission_id", "pack", "game", "runtime", "hw", "settings", "result", "validity", "date"];
 const DOC_V2: [&str; 12] = ["schema", "client", "submission_id", "pack", "game", "runtime", "hw", "settings", "result", "validity", "date", "personal"];
+const DOC_V4: [&str; 13] = ["schema", "client", "submission_id", "pack", "game", "runtime", "hw", "settings", "result", "validity", "date", "personal", "session"];
+const SESSION_KEYS: [&str; 5] = ["id", "test", "explosions", "part", "of"];
 const CLIENT_KEYS: [&str; 1] = ["tool_version"];
 const PACK_KEYS: [&str; 3] = ["pack_id", "pack_sha256", "route_sha256"];
 const GAME_KEYS: [&str; 3] = ["title_build", "game_exe_sha12", "save_bucket"];
@@ -382,7 +459,15 @@ fn exact_or_null(v: Option<&serde_json::Value>, keys: &[&str]) -> bool {
 
 fn shape_ok(v: &serde_json::Value, ver: u8) -> bool {
     let Some(d) = v.as_object() else { return false };
-    if !exact_keys(v, if ver == 1 { &DOC_V1 } else { &DOC_V2 }) {
+    let doc_keys: &[&str] = match ver {
+        1 => &DOC_V1,
+        2 | 3 => &DOC_V2,
+        _ => &DOC_V4,
+    };
+    if !exact_keys(v, doc_keys) {
+        return false;
+    }
+    if ver >= 4 && !exact_or_null(d.get("session"), &SESSION_KEYS) {
         return false;
     }
     let sections: [(&str, &[&str]); 7] = [
@@ -400,7 +485,7 @@ fn shape_ok(v: &serde_json::Value, ver: u8) -> bool {
         }
     }
     let Some(result) = d.get("result") else { return false };
-    if !exact_keys(result, if ver == 3 { &RESULT_V3_KEYS } else { &RESULT_KEYS }) {
+    if !exact_keys(result, if ver >= 3 { &RESULT_V3_KEYS } else { &RESULT_KEYS }) {
         return false;
     }
     let Some(scenes) = result.get("scenes").and_then(serde_json::Value::as_array) else { return false };
@@ -416,7 +501,7 @@ fn shape_ok(v: &serde_json::Value, ver: u8) -> bool {
         if ver >= 2 && !s.get("crowd").is_some_and(|x| exact_or_null(Some(x), &CROWD_KEYS)) {
             return false;
         }
-        if ver == 3
+        if ver >= 3
             && (!s.get("still").is_some_and(|x| exact_or_null(Some(x), &STILL_KEYS))
                 || !s.get("motion").is_some_and(|x| exact_or_null(Some(x), &MOTION_KEYS))
                 || !s.get("vram_headroom").is_some_and(|x| exact_or_null(Some(x), &VRAM_KEYS))
@@ -425,7 +510,7 @@ fn shape_ok(v: &serde_json::Value, ver: u8) -> bool {
             return false;
         }
     }
-    if ver == 3 {
+    if ver >= 3 {
         if !result.get("vram_headroom").is_some_and(|x| exact_or_null(Some(x), &VRAM_KEYS)) {
             return false;
         }
@@ -439,7 +524,9 @@ fn shape_ok(v: &serde_json::Value, ver: u8) -> bool {
 
 /// Strict parse of an `.lbshare` file: unknown schema, a document with unknown
 /// or missing keys for its version (a /1 document carrying /2 fields, a /2
-/// document carrying R32 /3 fields, etc.), or a document over 64 KB give `None`.
+/// document carrying R32 /3 fields, a /3 document carrying `session`, etc.), a
+/// /4 session that is not [`ShareSession::valid`] (wrong types are refused by the
+/// typed parse), or a document over 64 KB give `None`.
 pub fn parse(text: &str) -> Option<ShareDoc> {
     if text.len() > 64 * 1024 {
         return None;
@@ -451,5 +538,9 @@ pub fn parse(text: &str) -> Option<ShareDoc> {
     if !shape_ok(&v, ver) {
         return None;
     }
-    serde_json::from_str(text).ok()
+    let doc: ShareDoc = serde_json::from_str(text).ok()?;
+    if doc.session.as_ref().is_some_and(|s| !s.valid()) {
+        return None;
+    }
+    Some(doc)
 }

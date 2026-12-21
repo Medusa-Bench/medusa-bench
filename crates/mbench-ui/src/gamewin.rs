@@ -4,8 +4,12 @@
 //! was started in, and (b) has the image path of the test copy's game exe. A
 //! same-name process anywhere else (the main install!) is never chosen.
 //!
-//! Read-only: `GetWindowRect`, `IsWindow`, `GetWindowThreadProcessId`. Nothing
-//! is ever sent to, moved on or changed on the game window.
+//! Read-only: `GetWindowRect`, `IsWindow`, `IsWindowVisible`, `GetWindowThreadProcessId`.
+//! Nothing is ever sent to, moved on or changed on the game window.
+//!
+//! 0.1.5: a held window must stay visible, and every [`RERANK_EVERY`] the eligible windows
+//! (the same two rules) are ranked again, so a splash window that a runtime hides instead
+//! of closing is replaced by the real game window.
 
 use crate::spawn::Job;
 use std::sync::Arc;
@@ -105,6 +109,35 @@ fn rect_of(h: HWND) -> Option<RECT> {
     ((r.right - r.left) >= 200 && (r.bottom - r.top) >= 150).then_some(r)
 }
 
+/// 0.1.5: how often a held window is ranked again against the other eligible windows.
+pub const RERANK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The ranking of one process's windows (e9): the largest client area, then the foreground
+/// window; a genuine tie gives `None` (no overlay, fail closed).
+pub fn rank<T: Copy>(cands: impl IntoIterator<Item = (T, u64, bool)>) -> Option<T> {
+    let mut best: Option<(T, (u64, bool))> = None;
+    let mut tie = false;
+    for (w, area, fg) in cands {
+        let score = (area, fg);
+        match best {
+            None => best = Some((w, score)),
+            Some((_, bs)) if score > bs => {
+                best = Some((w, score));
+                tie = false;
+            }
+            Some((_, bs)) if score == bs => tie = true,
+            Some(_) => {}
+        }
+    }
+    best.filter(|_| !tie).map(|(w, _)| w)
+}
+
+/// 0.1.5: whether a held window may still be followed without a new search: it still exists,
+/// is visible, belongs to the same process, the process runs, and the last ranking is recent.
+pub fn keep_held(exists: bool, visible: bool, same_pid: bool, alive: bool, since_rank: std::time::Duration) -> bool {
+    exists && visible && same_pid && alive && since_rank < RERANK_EVERY
+}
+
 /// Follows the game window of one run.
 pub struct Tracker {
     job: Arc<Job>,
@@ -112,6 +145,8 @@ pub struct Tracker {
     /// The benchmark copy's own exe, also accepted when a runtime exe was chosen.
     alt: Option<String>,
     held: Option<(HWND, u32, Proc)>,
+    /// When the held window was last chosen by a full ranking.
+    ranked_at: std::time::Instant,
 }
 
 // SAFETY: window and process handles are plain values used from one thread.
@@ -121,7 +156,7 @@ impl Tracker {
     pub fn new(job: Arc<Job>, bench_root: &std::path::Path, runtime_exe: Option<&std::path::Path>) -> Option<Tracker> {
         let expected = expected_image(bench_root, runtime_exe)?;
         let alt = expected_image_for(bench_root).filter(|a| *a != expected);
-        Some(Tracker { job, expected, alt, held: None })
+        Some(Tracker { job, expected, alt, held: None, ranked_at: std::time::Instant::now() })
     }
 
     /// The current game window's rectangle (for the monitor of the game window).
@@ -131,21 +166,53 @@ impl Tracker {
 
     /// The game window's rectangle, or `None` (no overlay) on any doubt.
     pub fn tick(&mut self) -> Option<RECT> {
+        let mut still_valid = false;
         if let Some((h, pid, p)) = &self.held {
             // SAFETY: read-only checks on handles this tracker holds.
-            let ok = unsafe {
+            let (exists, visible, same, alive) = unsafe {
                 let mut now = 0u32;
-                IsWindow(Some(*h)).as_bool() && {
-                    GetWindowThreadProcessId(*h, Some(&mut now));
-                    now == *pid
-                } && WaitForSingleObject(p.0, 0) == WAIT_TIMEOUT
+                let exists = IsWindow(Some(*h)).as_bool();
+                GetWindowThreadProcessId(*h, Some(&mut now));
+                (exists, exists && IsWindowVisible(*h).as_bool(), now == *pid, WaitForSingleObject(p.0, 0) == WAIT_TIMEOUT)
             };
-            if ok {
+            if keep_held(exists, visible, same, alive, self.ranked_at.elapsed()) {
                 // SAFETY: as above.
                 return if unsafe { IsIconic(*h) }.as_bool() { None } else { rect_of(*h) };
             }
-            self.held = None;
+            still_valid = exists && visible && same && alive;
         }
+        // A new search: the held window was lost or hidden, or it is time to rank again.
+        match self.search() {
+            Some((h, pid, p)) => {
+                self.held = Some((h, pid, p));
+                self.ranked_at = std::time::Instant::now();
+                // SAFETY: read-only query.
+                if unsafe { IsIconic(h) }.as_bool() {
+                    None
+                } else {
+                    rect_of(h)
+                }
+            }
+            None if still_valid => {
+                // Nothing better found (for example a tie): keep the held window until the next ranking.
+                self.ranked_at = std::time::Instant::now();
+                let h = self.held.as_ref().map(|x| x.0)?;
+                // SAFETY: read-only query on the held window.
+                if unsafe { IsIconic(h) }.as_bool() {
+                    None
+                } else {
+                    rect_of(h)
+                }
+            }
+            None => {
+                self.held = None;
+                None
+            }
+        }
+    }
+
+    /// Every visible window of a process in the job with the expected image, ranked (e9).
+    fn search(&self) -> Option<(HWND, u32, Proc)> {
         let mut seen: Vec<u32> = Vec::new();
         for (h, pid) in windows_of() {
             if seen.contains(&pid) {
@@ -158,38 +225,18 @@ impl Tracker {
             let Some(p) = check_pid(pid, &self.job, &self.expected).or_else(|| self.alt.as_deref().and_then(|a| check_pid(pid, &self.job, a))) else { continue };
             // e9: rank this pid's visible windows by largest client area, then
             // foreground; a genuine tie leaves no overlay (fail closed).
+            // SAFETY: plain query.
             let fg = unsafe { GetForegroundWindow() };
-            let mut best: Option<(HWND, (u64, bool))> = None;
-            let mut tie = false;
-            for (wh, wp) in windows_of() {
-                if wp != pid || rect_of(wh).is_none() {
-                    continue;
-                }
+            let cands = windows_of().into_iter().filter(|(wh, wp)| *wp == pid && rect_of(*wh).is_some()).map(|(wh, _)| {
                 // SAFETY: read-only client-size query on a window handle.
                 let (cw, ch) = unsafe {
                     let mut cr = RECT::default();
                     if GetClientRect(wh, &mut cr).is_ok() { ((cr.right - cr.left).max(0) as u32, (cr.bottom - cr.top).max(0) as u32) } else { (0, 0) }
                 };
-                let score = (u64::from(cw) * u64::from(ch), wh == fg);
-                match best {
-                    None => {
-                        best = Some((wh, score));
-                        tie = false;
-                    }
-                    Some((_, bs)) => {
-                        if score > bs {
-                            best = Some((wh, score));
-                            tie = false;
-                        } else if score == bs {
-                            tie = true;
-                        }
-                    }
-                }
-            }
-            let (h, _) = best.filter(|_| !tie)?;
-            self.held = Some((h, pid, p));
-            // SAFETY: read-only query.
-            return if unsafe { IsIconic(h) }.as_bool() { None } else { rect_of(h) };
+                (wh, u64::from(cw) * u64::from(ch), wh == fg)
+            });
+            let h = rank(cands)?;
+            return Some((h, pid, p));
         }
         None
     }
@@ -230,6 +277,28 @@ mod tests {
         assert!(!accept(None, &want, true));
         // A UNC form never normalises.
         assert!(!accept(Some(&format!(r"\\srv\x\bin\{}", mbench_runtime::pins::larp_exe_folded())), &want, true));
+    }
+
+    /// 0.1.5: the HUD held a runtime's splash window after it was hidden (only IsWindow and
+    /// the pid were checked). A hidden or stale held window now triggers a new ranking among
+    /// the eligible windows (the job and exact-image rules stay those of the search).
+    #[test]
+    fn a_hidden_or_stale_held_window_is_ranked_again() {
+        use std::time::Duration;
+        let fresh = Duration::from_millis(500);
+        assert!(keep_held(true, true, true, true, fresh));
+        assert!(!keep_held(true, false, true, true, fresh), "a hidden splash is searched again");
+        assert!(!keep_held(false, true, true, true, fresh));
+        assert!(!keep_held(true, true, false, true, fresh));
+        assert!(!keep_held(true, true, true, false, fresh));
+        assert!(!keep_held(true, true, true, true, RERANK_EVERY), "every 2 s the windows are ranked again");
+        // The ranking: the larger game window beats a small splash; the foreground breaks a size tie;
+        // a genuine tie gives no window.
+        assert_eq!(rank([("splash", 640 * 360, true), ("game", 2560 * 1440, false)]), Some("game"));
+        assert_eq!(rank([("a", 100, false), ("b", 100, true)]), Some("b"));
+        assert_eq!(rank([("a", 100, false), ("b", 100, false)]), None);
+        assert_eq!(rank([("a", 100, false), ("b", 100, false), ("c", 200, false)]), Some("c"), "a tie below the best does not count");
+        assert_eq!(rank(Vec::<(&str, u64, bool)>::new()), None);
     }
 
     #[test]

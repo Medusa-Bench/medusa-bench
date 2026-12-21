@@ -16,6 +16,12 @@
 //! or anything after the last line ends the attempt. Nothing the helper
 //! prints is shown or kept except the validated code, the validated result
 //! address and the refusal code (shown as the launcher's own sentence).
+//!
+//! 0.1.5: the reason the site refuses a part is a closed code too (`UPLOAD_CONFLICT_*`,
+//! one per reason), never the helper's words. An older helper prints `UPLOAD_REJECTED`
+//! for all of them and still works; a code this launcher does not know gets a general
+//! sentence. `testdata/helper-upload-conflict.txt` is the helper's real output for each
+//! reason (its own test keeps the file current); [`tests`] feeds it through the reader.
 
 use std::io::Read;
 use std::sync::Mutex;
@@ -28,14 +34,12 @@ pub const NO_UPLOAD_ENV: &str = "MBENCH_NO_UPLOAD";
 const DEVICE_PREFIX: &str = "https://medusabench.com/device?code=";
 const RESULT_PREFIX: &str = "https://medusabench.com/r/";
 
-/// The launcher always uploads one file.
-pub const FILES: usize = 1;
 /// The longest helper line read (the longest refusal sentence is about 220 bytes).
 pub const MAX_LINE: usize = 512;
 /// The helper's file cap (`UPLOAD_MAX_FILES` in `mbench_fetch.rs`, 6 since 0.1.1).
 pub const HELPER_MAX_FILES: usize = 6;
 /// The longest stdout the contract allows: one `RESULT` line per file plus `CODE`,
-/// `APPROVED` and the last line (the launcher itself sends one file, so four lines).
+/// `APPROVED` and the last line.
 pub const MAX_LINES: usize = HELPER_MAX_FILES + 3;
 
 /// After a contract break while approved, the most output still read (and dropped).
@@ -110,6 +114,9 @@ pub struct Progress {
     /// Approved, and past the launcher's bound: the helper is left to finish.
     pub overdue: bool,
     pub results: Vec<Published>,
+    /// 0.1.4: the files this upload sends (one per part of the benchmark; 0 reads as 1):
+    /// the helper prints one `RESULT` line per file, and `OK` only after all of them.
+    pub files: usize,
     /// The last line seen (`OK` or `REFUSED`), or a contract break.
     pub end: Option<End>,
     /// The helper has exited and the end is final.
@@ -129,6 +136,27 @@ pub fn refusal_code_ok(c: &str) -> bool {
 }
 
 impl Progress {
+    /// A new attempt that sends `files` share files (one per part).
+    pub fn expecting(files: usize) -> Progress {
+        Progress { files, ..Progress::default() }
+    }
+
+    /// The `RESULT` lines this attempt expects (at least one).
+    pub fn want(&self) -> usize {
+        self.files.max(1)
+    }
+
+    /// Every file is on the website (all `RESULT` lines are in).
+    pub fn all_in(&self) -> bool {
+        self.results.len() == self.want()
+    }
+
+    /// The result to show and open: the first part's address. The website opens the
+    /// whole benchmark from any of its parts, so one link stands for all of them.
+    pub fn link(&self) -> Option<&Published> {
+        self.results.first()
+    }
+
     /// A finished attempt that never started a helper (`text` is the launcher's own sentence).
     pub fn not_started(text: &str) -> Progress {
         Progress { end: Some(End::NotStarted(text.to_string())), done: true, reader_done: true, ..Progress::default() }
@@ -188,7 +216,7 @@ impl Progress {
             return true;
         }
         if let Some(text) = l.strip_prefix("OK: ") {
-            if text.trim().is_empty() || !self.approved || self.results.len() != FILES {
+            if text.trim().is_empty() || !self.approved || !self.all_in() {
                 return false;
             }
             self.end = Some(End::Ok);
@@ -214,7 +242,7 @@ impl Progress {
             }
             ["RESULT", n, kind, url] if self.approved => {
                 let next = self.results.len() + 1;
-                if *n != next.to_string() || next > FILES || !result_url_ok(url) {
+                if *n != next.to_string() || next > self.want() || !result_url_ok(url) {
                     return false;
                 }
                 let existing = match *kind {
@@ -352,7 +380,7 @@ pub fn refusal_text(code: &str) -> &'static str {
         "UPLOAD_PRIVACY" => "The share file holds this PC's user or computer name, so nothing was sent.",
         "UPLOAD_SAME_FILE" => "The same result was given twice, so nothing was sent.",
         "UPLOAD_TOKEN_FOLDER" => "The folder that keeps your delete keys is missing or not protected, so nothing was sent. Remove the upload-tokens folder in your Medusa Bench data folder and try again.",
-        "UPLOAD_NETWORK" => "The connection to medusabench.com failed. Check your internet connection; if a link is shown above, that result is already on the website.",
+        "UPLOAD_NETWORK" => "The connection to medusabench.com failed. Check your internet connection and try again.",
         "UPLOAD_SESSION_FAILED" => "medusabench.com could not start an upload. Nothing was sent; try again later.",
         "UPLOAD_RATE_LIMITED" => "medusabench.com is receiving too many uploads from this connection. Wait a minute and try again.",
         "UPLOAD_BAD_ANSWER" => "medusabench.com sent an answer this version does not accept, so nothing more was sent.",
@@ -360,14 +388,38 @@ pub fn refusal_text(code: &str) -> &'static str {
         "UPLOAD_SESSION_LOST" => "The website no longer knows this approval. Upload again to get a new code.",
         "UPLOAD_EXPIRED" => "The approval code expired. Upload again to get a new code.",
         "UPLOAD_TIMEOUT" => "Nobody approved the upload in time. Nothing was sent.",
-        "UPLOAD_REJECTED" => "medusabench.com refused this result.",
-        "UPLOAD_TOKEN_NOT_SAVED" => "The result is on the website, but its delete key could not be saved on this PC, so only the site owner can remove it.",
+        "UPLOAD_REJECTED" => "medusabench.com refused the file it was sent, so nothing more was sent.",
+        "UPLOAD_TOKEN_NOT_SAVED" => "The upload reached medusabench.com, but a delete key could not be saved on this PC, so only the site owner can remove it.",
+        // 0.1.5: a part that cannot join its benchmark on the site, one sentence per reason.
+        "UPLOAD_CONFLICT_TEST" => "This part belongs to a different test than the benchmark already on the site, so the site will not add it to that benchmark.",
+        "UPLOAD_CONFLICT_PART_COUNT" => "The benchmark on the site has a different number of parts than this one, so the site will not add this part to it.",
+        "UPLOAD_CONFLICT_PACK" => "This part's scenes do not belong to this benchmark, or the site already has a part with the same scenes, so it was not added.",
+        "UPLOAD_CONFLICT_PART" => "The site already holds a different file for this part of the benchmark, so it was not added.",
+        "UPLOAD_CONFLICT_SETUP" => "The parts were measured with different settings or on different hardware, so the site will not join them into one benchmark.",
+        "UPLOAD_CONFLICT_FULL" => "The benchmark on the site already has all its parts, so this part was not added.",
+        "UPLOAD_CONFLICT_EXPIRED" => "The rest of this benchmark went to the site too long ago, so the site no longer adds parts to it.",
+        c if c == "UPLOAD_CONFLICT" || c.starts_with("UPLOAD_CONFLICT_") => CONFLICT_TEXT,
         _ => "The upload was refused. Nothing more was sent.",
     }
 }
 
+/// 0.1.5: a part that cannot join its benchmark, for a reason this launcher has no own sentence for.
+pub const CONFLICT_TEXT: &str = "The site would not add this part to the rest of this benchmark.";
+
+/// 0.1.5: the refusal line under the result link: the launcher's sentence, and for a
+/// benchmark of several parts the part the site refused (the first one not sent).
+pub fn refusal_line(code: &str, p: &Progress) -> String {
+    let t = refusal_text(code);
+    let refused_a_send = code == "UPLOAD_REJECTED" || code.starts_with("UPLOAD_CONFLICT");
+    if p.want() > 1 && p.approved && refused_a_send && !p.all_in() {
+        format!("Part {}: {t}", p.results.len() + 1)
+    } else {
+        t.to_string()
+    }
+}
+
 /// Every refusal code the helper prints for `upload` (docs/SITE-API.md).
-pub const REFUSAL_CODES: [&str; 20] = [
+pub const REFUSAL_CODES: [&str; 28] = [
     "FETCH_USAGE",
     "UPLOAD_DISABLED",
     "UPLOAD_FILE_INVALID",
@@ -388,27 +440,106 @@ pub const REFUSAL_CODES: [&str; 20] = [
     "UPLOAD_TIMEOUT",
     "UPLOAD_REJECTED",
     "UPLOAD_TOKEN_NOT_SAVED",
+    "UPLOAD_CONFLICT_TEST",
+    "UPLOAD_CONFLICT_PART_COUNT",
+    "UPLOAD_CONFLICT_PACK",
+    "UPLOAD_CONFLICT_PART",
+    "UPLOAD_CONFLICT_SETUP",
+    "UPLOAD_CONFLICT_FULL",
+    "UPLOAD_CONFLICT_EXPIRED",
+    "UPLOAD_CONFLICT",
 ];
 
-/// The consent's first line: exactly the files the upload sends, one result
-/// file per part, named. `parts` is the same list the upload is started from
-/// (0.1.3: it used to say "this result file only" while a run of several parts
-/// sends every part).
+/// 0.1.4: what one upload is, in words: one benchmark is one result, however many
+/// parts it has ("1 benchmark (4 parts)"; one part: "1 result").
+pub fn benchmark_words(parts: usize) -> String {
+    if parts > 1 {
+        format!("1 benchmark ({parts} parts)")
+    } else {
+        "1 result".into()
+    }
+}
+
+/// The consent's first line: exactly what the upload sends, from the same list the
+/// upload is started from. 0.1.4: a benchmark of several parts is one result (one
+/// file per part, named), never counted as several runs.
 pub fn consent_sent_line(parts: &[String]) -> String {
     const WHAT: &str = "scores, frame statistics, graphics card and driver, settings";
     const NOT: &str = "No user name and no folder paths.";
     match parts {
         [] | [_] => format!("What is sent: 1 result file ({WHAT}). {NOT}"),
-        _ => format!("What is sent: {} result files, one per part of this run ({}), each with {WHAT}. {NOT}", parts.len(), parts.join(", ")),
+        _ => format!("What is sent: 1 benchmark with {} parts ({}), one file per part, each with {WHAT}. {NOT}", parts.len(), parts.join(", ")),
     }
 }
 
-/// The consent's heading for an upload of `n` parts.
+/// The consent's heading for an upload of `n` parts (one benchmark either way).
 pub fn consent_title(n: usize) -> String {
     if n > 1 {
-        format!("Upload all {n} parts of this run to medusabench.com?")
+        format!("Upload this benchmark ({n} parts) to medusabench.com?")
     } else {
         "Upload this result to medusabench.com?".into()
+    }
+}
+
+/// 0.1.5: the helper is done and some, not all, parts of the benchmark are on the site
+/// (a refused part, a delete key not saved, a lost connection after the first part).
+pub fn partial(p: &Progress) -> bool {
+    p.done && !p.results.is_empty() && !p.all_in()
+}
+
+/// "Part 3", "Parts 2 and 3", "Parts 2, 3 and 4" for parts `from..=to` (1-based).
+fn parts_words(from: usize, to: usize) -> String {
+    let n: Vec<String> = (from..=to).map(|i| i.to_string()).collect();
+    match n.as_slice() {
+        [one] => format!("Part {one}"),
+        [rest @ .., last] => format!("Parts {} and {last}", rest.join(", ")),
+        [] => String::new(),
+    }
+}
+
+/// The colour role of [`published_head`]: success only when every part is on the site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Ok,
+    Warn,
+    Plain,
+}
+
+pub fn published_tone(p: &Progress) -> Tone {
+    if partial(p) {
+        Tone::Warn
+    } else if p.done && p.all_in() {
+        Tone::Ok
+    } else {
+        Tone::Plain
+    }
+}
+
+/// Under [`partial`]: "Upload the rest" sends the same files again; the site answers the
+/// parts it already holds with that result, so they are not stored twice.
+pub const UPLOAD_REST_NOTE: &str = "Upload the rest sends the whole benchmark again. Parts already on the site are not sent twice.";
+
+/// 0.1.4: the line over the result link while and after the upload runs: one benchmark,
+/// one result, whatever the part count. 0.1.5: never "Uploading" once the helper is done;
+/// a benchmark that is only partly on the site says which parts are missing and what that means.
+pub fn published_head(p: &Progress) -> String {
+    let n = p.want();
+    let k = p.results.len();
+    if k > 0 && p.results.iter().all(|r| r.existing) && p.all_in() {
+        return "Already on the website".into();
+    }
+    if p.all_in() && p.done {
+        return if n > 1 { format!("Uploaded: {}. It is public on medusabench.com.", benchmark_words(n)) } else { "Uploaded. The result is public on medusabench.com.".into() };
+    }
+    if partial(p) {
+        let is = if k == 1 { "is" } else { "are" };
+        let were = if n - k == 1 { "was" } else { "were" };
+        return format!("{k} of {n} parts {is} on medusabench.com. {} {were} not sent, so the site shows this benchmark as incomplete and does not rank it.", parts_words(k + 1, n));
+    }
+    if n > 1 {
+        format!("Uploading {}: {k} of {n} parts sent.", benchmark_words(n))
+    } else {
+        "Uploading to medusabench.com".into()
     }
 }
 
@@ -428,10 +559,119 @@ mod tests {
     pub(crate) const ID: &str = "abcdefghijklmnopqrstuvwxyz";
 
     fn run(lines: &[&str]) -> Progress {
+        run_n(lines, 1)
+    }
+
+    fn run_n(lines: &[&str], files: usize) -> Progress {
         let text: String = lines.iter().map(|l| format!("{l}\r\n")).collect();
-        let m = Mutex::new(Progress::default());
+        let m = Mutex::new(Progress::expecting(files));
         read_answer(text.as_bytes(), &m);
         m.into_inner().unwrap()
+    }
+
+    /// 0.1.4 fault: a benchmark of four parts sends four files and the helper prints
+    /// four RESULT lines; the reader expected one and called the second a broken answer.
+    /// It now takes one line per file sent, in order, and `OK` only after all of them.
+    #[test]
+    fn a_benchmark_of_several_parts_is_one_upload_with_one_link() {
+        let u = |c: char| format!("https://medusabench.com/r/{}", c.to_string().repeat(26));
+        let (a, b, c, d) = (u('a'), u('b'), u('c'), u('d'));
+        let lines = ["CODE abcd2345 600".to_string(), "APPROVED".into(), format!("RESULT 1 new {a}"), format!("RESULT 2 new {b}"), format!("RESULT 3 existing {c}"), format!("RESULT 4 new {d}"), "OK: 4 results are shared on medusabench.com.".into()];
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let mut p = run_n(&refs, 4);
+        assert_eq!(p.end, Some(End::Ok));
+        assert_eq!(p.results.len(), 4);
+        assert_eq!(p.link().map(|r| r.url.as_str()), Some(a.as_str()), "the first part's link stands for the benchmark");
+        p.finish(Finish::Exited, Some(0));
+        assert_eq!(published_head(&p), "Uploaded: 1 benchmark (4 parts). It is public on medusabench.com.");
+        // While sending: how many parts are in.
+        let mut q = run_n(&refs[..4], 4);
+        q.done = false;
+        assert_eq!(published_head(&q), "Uploading 1 benchmark (4 parts): 2 of 4 parts sent.");
+        // OK before every part is in, or one RESULT too many, breaks the contract.
+        assert!(run_n(&[refs[0], refs[1], refs[2], refs[6]], 4).broken());
+        assert!(run_n(&refs[..6], 3).broken());
+        assert!(run_n(&[refs[0], refs[1], refs[3]], 4).broken(), "out of order");
+        // Every part already there.
+        let all: Vec<String> = (1..=2).map(|n| format!("RESULT {n} existing {}", u('e'))).collect();
+        let mut e = run_n(&[refs[0], refs[1], &all[0], &all[1], "OK: done."], 2);
+        e.finish(Finish::Exited, Some(0));
+        assert_eq!(published_head(&e), "Already on the website");
+        // One part, as before.
+        let mut one = run(&[refs[0], refs[1], refs[2], "OK: 1 result is shared."]);
+        one.finish(Finish::Exited, Some(0));
+        assert_eq!(published_head(&one), "Uploaded. The result is public on medusabench.com.");
+        assert_eq!(Progress::default().want(), 1);
+    }
+
+    /// 0.1.5 fault: the site refused part 2 of a benchmark and the window said only
+    /// "medusabench.com refused this result." under a green "Uploading ... 1 of 3 parts sent."
+    /// The helper's real output for each reason (kept current by the helper's own test) is fed
+    /// through the reader here: each reason shows its own sentence, and the head says which
+    /// parts are missing, in the warning colour, never "Uploading" once the helper is done.
+    #[test]
+    fn a_refused_part_shows_its_reason_and_the_partial_state() {
+        let fixture = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/helper-upload-conflict.txt")).unwrap();
+        let want = [
+            ("test", "UPLOAD_CONFLICT_TEST"),
+            ("part_count", "UPLOAD_CONFLICT_PART_COUNT"),
+            ("pack", "UPLOAD_CONFLICT_PACK"),
+            ("part", "UPLOAD_CONFLICT_PART"),
+            ("setup", "UPLOAD_CONFLICT_SETUP"),
+            ("full", "UPLOAD_CONFLICT_FULL"),
+            ("expired", "UPLOAD_CONFLICT_EXPIRED"),
+            ("something_new", "UPLOAD_CONFLICT"),
+        ];
+        let mut blocks: Vec<(String, Vec<String>)> = Vec::new();
+        for l in fixture.lines().filter(|l| !l.starts_with('#')) {
+            if let Some(r) = l.strip_prefix("reason ") {
+                blocks.push((r.to_string(), Vec::new()));
+            } else if l != "end" {
+                blocks.last_mut().unwrap().1.push(l.to_string());
+            }
+        }
+        assert_eq!(blocks.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), want.map(|w| w.0).to_vec());
+        let mut seen = std::collections::HashSet::new();
+        for ((reason, lines), (_, code)) in blocks.iter().zip(want) {
+            let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let mut p = run_n(&refs, 3);
+            p.finish(Finish::Exited, Some(3));
+            assert_eq!(p.end, Some(End::Refused(code.to_string())), "{reason}");
+            let shown = refusal_line(code, &p);
+            assert!(shown.starts_with("Part 2: ") && shown.ends_with(refusal_text(code)), "{reason}: {shown}");
+            assert!(!shown.contains("site could not add"), "{reason}: the helper's words are never shown");
+            assert_ne!(refusal_text(code), refusal_text("UPLOAD_REJECTED"), "{reason}: the reason reaches the screen");
+            assert!(seen.insert(refusal_text(code)), "{reason}: its own sentence");
+            assert!(partial(&p) && published_tone(&p) == Tone::Warn);
+            assert_eq!(published_head(&p), "1 of 3 parts is on medusabench.com. Parts 2 and 3 were not sent, so the site shows this benchmark as incomplete and does not rank it.");
+        }
+        assert_eq!(refusal_text("UPLOAD_CONFLICT_NEWER"), CONFLICT_TEXT, "a newer helper's reason: the general sentence for a part that cannot join");
+        assert_eq!(refusal_text("UPLOAD_CONFLICT"), CONFLICT_TEXT);
+        // An older helper (no reason code) still works: the general refusal, the partial head.
+        let old = ["CODE abcd2345 600", "APPROVED", &format!("RESULT 1 new https://medusabench.com/r/{ID}"), "REFUSED UPLOAD_REJECTED: The site could not add this part to its benchmark (the parts do not match)."];
+        let mut p = run_n(&old, 3);
+        p.finish(Finish::Exited, Some(3));
+        assert_eq!(p.end, Some(End::Refused("UPLOAD_REJECTED".into())));
+        assert_eq!(refusal_line("UPLOAD_REJECTED", &p), format!("Part 2: {}", refusal_text("UPLOAD_REJECTED")));
+        assert!(partial(&p));
+        // The same benchmark while the helper still sends: plain, never a warning.
+        let mut q = run_n(&old[..3], 3);
+        assert!(!partial(&q) && published_tone(&q) == Tone::Plain);
+        assert_eq!(published_head(&q), "Uploading 1 benchmark (3 parts): 1 of 3 parts sent.");
+        // A lost connection after two of four parts, and a delete key not saved after one of two.
+        q = run_n(&["CODE abcd2345 600", "APPROVED", &format!("RESULT 1 new https://medusabench.com/r/{ID}"), &format!("RESULT 2 existing https://medusabench.com/r/{ID}"), "REFUSED UPLOAD_NETWORK: x."], 4);
+        q.finish(Finish::Exited, Some(3));
+        assert_eq!(published_head(&q), "2 of 4 parts are on medusabench.com. Parts 3 and 4 were not sent, so the site shows this benchmark as incomplete and does not rank it.");
+        assert_eq!(refusal_line("UPLOAD_NETWORK", &q), refusal_text("UPLOAD_NETWORK"), "only a refused send names the part");
+        q = run_n(&["CODE abcd2345 600", "APPROVED", &format!("RESULT 1 new https://medusabench.com/r/{ID}"), "REFUSED UPLOAD_TOKEN_NOT_SAVED: x."], 2);
+        q.finish(Finish::Exited, Some(3));
+        assert_eq!(published_head(&q), "1 of 2 parts is on medusabench.com. Part 2 was not sent, so the site shows this benchmark as incomplete and does not rank it.");
+        assert_eq!(parts_words(2, 4), "Parts 2, 3 and 4");
+        // Every part in, then a refusal (a delete key not saved on the last part): uploaded, green.
+        q = run_n(&["CODE abcd2345 600", "APPROVED", &format!("RESULT 1 new https://medusabench.com/r/{ID}"), "REFUSED UPLOAD_TOKEN_NOT_SAVED: x."], 1);
+        q.finish(Finish::Exited, Some(3));
+        assert!(!partial(&q) && published_tone(&q) == Tone::Ok);
+        assert_eq!(published_head(&q), "Uploaded. The result is public on medusabench.com.");
     }
 
     #[test]
@@ -643,9 +883,10 @@ mod tests {
     fn consent_counts_and_names_every_part_sent() {
         let three: Vec<String> = ["Flights", "Driving", "Explosions"].map(String::from).to_vec();
         let l = consent_sent_line(&three);
-        assert!(l.starts_with("What is sent: 3 result files, one per part of this run (Flights, Driving, Explosions)"), "{l}");
-        assert!(!l.contains("only"), "{l}");
-        assert_eq!(consent_title(3), "Upload all 3 parts of this run to medusabench.com?");
+        assert!(l.starts_with("What is sent: 1 benchmark with 3 parts (Flights, Driving, Explosions), one file per part"), "{l}");
+        assert!(!l.contains("only") && !l.contains("runs") && !l.contains("3 result"), "0.1.4: one benchmark, never counted as runs: {l}");
+        assert_eq!(consent_title(3), "Upload this benchmark (3 parts) to medusabench.com?");
+        assert_eq!(benchmark_words(4), "1 benchmark (4 parts)");
         assert!(consent_sent_line(&["Flights".into()]).starts_with("What is sent: 1 result file ("));
         assert_eq!(consent_title(1), "Upload this result to medusabench.com?");
     }

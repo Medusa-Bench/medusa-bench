@@ -14,6 +14,7 @@ use crate::args::{self, Choice, Pack, EVERY};
 use crate::compare::{self, Comparison};
 use crate::consent;
 use crate::errors;
+use crate::eta;
 use crate::gamewin::Tracker;
 use crate::gfx::{self, Canvas, ImageId, RectF};
 use crate::history::{self, HistoryEntry, HistoryStatus, Row};
@@ -63,6 +64,8 @@ mod views_details;
 mod views_history;
 #[path = "views_results.rs"]
 mod views_results;
+/// 0.1.5: History shows a benchmark's combined score with the Results page's own rule.
+pub(crate) use views_results::combine_reports;
 #[path = "views_setup.rs"]
 mod views_setup;
 #[path = "views_start.rs"]
@@ -327,6 +330,9 @@ struct Wiz {
 /// from the PC at export time). The GPU and driver come from the run's own records when it
 /// has them. The document passes the plausibility validator and the host privacy self-test
 /// first. 0.1.2: also rebuilt (same id) when its validity is not the card's verdict.
+/// 0.1.4: the file is `mbench-share/4` with the benchmark this part belongs to (its
+/// `session`; a benchmark saved before 0.1.4 gets its one id here, for all its parts); an
+/// older file, or one whose session differs, is rebuilt once with the same id.
 /// Returns the file's full path and whether the file already there was kept as it was.
 fn export_lbshare(env: &mbench_detect::scan::HostEnv, dir: &std::path::Path) -> Result<(PathBuf, bool), String> {
     let name = format!("result.{}", mbench_score::share::EXT);
@@ -342,17 +348,19 @@ fn export_lbshare(env: &mbench_detect::scan::HostEnv, dir: &std::path::Path) -> 
         None
     };
     let (gpu, source) = crate::report::gpu_for_dir(dir);
+    let session = mbench_score::session::of_dir_or_mint(dir, &args::infer_test);
     if let Some(o) = &old {
         // 0.1.2: an older file whose validity is not the card's verdict (an older
         // build counted an unscored scene's exclusion) is rebuilt too.
         let verdict = mbench_score::build_card(&[mbench_score::load::load_run(dir, None)], gpu.clone()).verdict();
         let same_verdict = o.validity.valid == verdict.valid && o.validity.codes == verdict.codes;
-        if same_verdict && !share_gpu_outdated(o, gpu.as_ref().filter(|_| source == crate::report::GpuSource::Recorded)) {
+        let same_session = o.schema == mbench_score::share::SCHEMA && o.session == session;
+        if same_verdict && same_session && !share_gpu_outdated(o, gpu.as_ref().filter(|_| source == crate::report::GpuSource::Recorded)) {
             return Ok((existing, true));
         }
     }
     let id = old.as_ref().map_or_else(mbench_score::share::new_submission_id, |o| o.submission_id.clone());
-    let (json, doc) = match share_doc_of(env, dir, gpu, &id) {
+    let (json, doc) = match share_doc_of(env, dir, gpu, &id, session) {
         Ok(v) => v,
         // The run cannot be rebuilt (for example it no longer scores): keep the file it has.
         Err(_) if old.is_some() => return Ok((existing, true)),
@@ -384,7 +392,7 @@ fn share_gpu_outdated(old: &mbench_score::share::ShareDoc, recorded: Option<&mbe
 }
 
 /// The checked share document of one run folder: its JSON and the document.
-fn share_doc_of(env: &mbench_detect::scan::HostEnv, dir: &std::path::Path, gpu: Option<mbench_score::GpuInfo>, id: &str) -> Result<(String, mbench_score::share::ShareDoc), String> {
+fn share_doc_of(env: &mbench_detect::scan::HostEnv, dir: &std::path::Path, gpu: Option<mbench_score::GpuInfo>, id: &str, session: Option<mbench_score::share::ShareSession>) -> Result<(String, mbench_score::share::ShareDoc), String> {
     let run = mbench_score::load::load_run(dir, None);
     let card = mbench_score::build_card(&[run], gpu);
     if card.partial {
@@ -393,7 +401,8 @@ fn share_doc_of(env: &mbench_detect::scan::HostEnv, dir: &std::path::Path, gpu: 
     if card.score.is_none() {
         return Err("This part has no score, so it cannot be shared.".into());
     }
-    let doc = mbench_score::share::from_card(&card, id);
+    let mut doc = mbench_score::share::from_card(&card, id);
+    doc.session = session;
     if !mbench_score::validate::is_ok(&mbench_score::validate::validate(&doc)) {
         return Err("This part's numbers did not pass the share check (odd or inconsistent values), so it cannot be shared.".into());
     }
@@ -557,6 +566,10 @@ struct App {
     consent_slot: Arc<Mutex<Option<(bool, consent::Answer)>>>,
     /// The choice the current chain was started with (its name on Running and Results).
     chain_choice: Choice,
+    /// 0.1.4: the benchmark the current chain runs, fixed once per press of Start (id, test,
+    /// explosions, the warm-up lead and the part count) and reused for every launch of it.
+    /// 0.1.5: never recomputed from `warm_lead`, which a History refresh clears mid-chain.
+    bench_plan: Option<BenchPlan>,
     // Run lifecycle.
     run: Option<Run>,
     chain: Vec<Pack>,
@@ -576,6 +589,8 @@ struct App {
     tracker: Option<Tracker>,
     view: Option<View>,
     progress_smooth: view::Smooth,
+    /// 0.1.5: the time left of the running benchmark.
+    eta: eta::Eta,
     scene_timing: SceneTiming,
     error: Option<String>,
     /// g10 leftover: the code of [`Self::error`] when it came from a first start (its card
@@ -1024,7 +1039,7 @@ impl App {
     #[cfg(test)]
     fn launch_plan_for(&self, pack: Pack, parts: &[Pack]) -> std::io::Result<spawn::LaunchPlan> {
         let (pm, rt) = self.launch_inputs();
-        spawn::launch_plan(&self.host, pack, parts, pm, self.fx, self.setup, self.hud.on(), false, rt.as_deref())
+        spawn::launch_plan(&self.host, pack, parts, pm, self.fx, self.setup, self.hud.on(), false, rt.as_deref(), None)
     }
 
     /// R31: the package root whose saves the run will use: a runner's own data
@@ -1788,10 +1803,13 @@ impl App {
         // Only the unmeasured warm-up launch is shortened; every scored part runs in full.
         let (ovl, quick) = (self.hud.on(), warm_pack.is_some());
         let first_parts: Vec<Pack> = if warm_pack.is_none() { session.clone() } else { Vec::new() };
+        // 0.1.4: one id for the whole benchmark (every scored launch of this Start).
+        let bench_plan = BenchPlan::new(choice, &mbench_score::share::new_submission_id(), &chain, &session, warm_pack.is_some());
+        let bench = bench_plan.at(chain.len(), !session.is_empty(), 0);
         let ignore_cargo = std::mem::take(&mut self.ignore_cargo);
         match precheck::decide_detail_with(first, &facts, &precheck::game_exe(), ignore_cargo) {
             Err(b) => self.note_block(b),
-            Ok(()) => match launch_one(&self.host, first, &first_parts, pm, fx, setup, ovl, quick, rt.as_deref()) {
+            Ok(()) => match launch_one(&self.host, first, &first_parts, pm, fx, setup, ovl, quick, rt.as_deref(), bench.as_ref()) {
                 Err(_) => {
                     self.message = "Could not start mbench.".into();
                     self.pre_block = true;
@@ -1806,6 +1824,7 @@ impl App {
                     self.warm_ranges.clear();
                     self.chain = chain;
                     self.chain_choice = choice;
+                    self.bench_plan = Some(bench_plan);
                     self.session = session;
                     self.chain_i = 0;
                     self.chain_started = Some(Instant::now());
@@ -1818,6 +1837,7 @@ impl App {
                     self.gate = Gate::new();
                     self.view = None;
                     self.progress_smooth.reset();
+                    self.eta = eta::Eta::new();
                     self.scene_timing.reset();
                     self.finished = None;
                     self.shown = None;
@@ -1833,14 +1853,16 @@ impl App {
         }
     }
 
-    /// 0.1.3: the running test's planned length in seconds (its shown estimate),
-    /// for the ETA before progress gives a rate; `None` with a warm-up lead.
-    fn run_plan_s(&self) -> Option<u64> {
-        if self.warm_lead {
-            return None;
-        }
-        let fx = self.session.iter().chain(self.chain.iter()).any(|p| p.is_fx());
-        Some(u64::from(self.chain_choice.minutes(fx)) * 60)
+    /// 0.1.5: the scenes of every launch of the running benchmark, for [`eta`] (the warm-up
+    /// launch runs quick: its first three scenes).
+    fn eta_plan(&self) -> Vec<Vec<eta::SceneTime>> {
+        (0..self.chain.len())
+            .map(|i| {
+                let parts = self.session_parts_at(i);
+                let quick = self.warm_lead && i == 0;
+                eta::launch_plan(if parts.is_empty() { &self.chain[i..=i] } else { parts }, quick)
+            })
+            .collect()
     }
 
     fn session_parts_at(&self, i: usize) -> &[Pack] {
@@ -2095,7 +2117,7 @@ impl App {
             return;
         }
         self.share_msg.clear();
-        // 0.1.2: every part of a one-launch run goes in the one upload.
+        // 0.1.2: every part of a one-launch run goes in the one upload (0.1.4: one benchmark, one result).
         let mut files: Vec<PathBuf> = Vec::new();
         let parts = self.upload_parts();
         let many = parts.len() > 1;
@@ -2114,7 +2136,7 @@ impl App {
             Some((exe, argv)) => match spawn::fetch_helper(&self.host).ok_or(spawn::UPLOAD_NO_HELPER).and_then(|_| spawn::upload_argv(&files).ok_or(spawn::UPLOAD_BAD_FILE)) {
                 Ok(real) => {
                     self.upload_argv_seen = real;
-                    spawn::spawn_upload(&exe, &argv, Duration::from_secs(30)).map_err(|_| spawn::UPLOAD_NOT_STARTED)
+                    spawn::spawn_upload_n(&exe, &argv, Duration::from_secs(30), files.len()).map_err(|_| spawn::UPLOAD_NOT_STARTED)
                 }
                 Err(e) => Err(e),
             },
@@ -2155,7 +2177,7 @@ impl App {
             return Some("Open a result first.".into());
         }
         if parts.len() > spawn::UPLOAD_MAX_FILES {
-            return Some(format!("This run has {} parts; one upload takes at most {}.", parts.len(), spawn::UPLOAD_MAX_FILES));
+            return Some(format!("This benchmark has {} parts; one upload takes at most {}.", parts.len(), spawn::UPLOAD_MAX_FILES));
         }
         let many = parts.len() > 1;
         parts.iter().find_map(|p| crate::report::not_valid_text(&p.report.verdict, many.then(|| views_results::part_tab_label(&p.report.pack_id, &p.test_label)).as_deref()))
@@ -3213,11 +3235,11 @@ impl App {
                 self.upload_note = if spawn::open_upload_approval(&code) { String::new() } else { "Could not open the browser. Type the address below instead.".into() };
             }
             Act::UploadOpenResult => {
-                let url = self.upload_view.results.last().map(|r| r.url.clone()).unwrap_or_default();
+                let url = self.upload_view.link().map(|r| r.url.clone()).unwrap_or_default();
                 self.upload_note = if spawn::open_upload_result(&url) { String::new() } else { "Could not open the result page.".into() };
             }
             Act::UploadCopyLink => {
-                let url = self.upload_view.results.last().map(|r| r.url.clone()).filter(|u| crate::upload::result_url_ok(u));
+                let url = self.upload_view.link().map(|r| r.url.clone()).filter(|u| crate::upload::result_url_ok(u));
                 self.upload_note = match url {
                     Some(u) if spawn::copy_text(&u) => "Link copied.".into(),
                     _ => "Could not copy the link.".into(),
@@ -3710,35 +3732,49 @@ impl App {
             (s.progress.clone(), s.stage_changed.elapsed(), s.readers_done, s.error.clone(), s.hud.clone())
         };
         let pack = run.pack;
-        let elapsed = run.started.elapsed().as_secs();
+        let launch_ms = run.started.elapsed().as_millis() as u64;
+        let elapsed = launch_ms / 1000;
         let mut v = view::derive(progress.as_ref(), pack, elapsed, since.as_millis() as u64);
-        let weights: Vec<u32> = (0..self.chain.len()).map(|i| if self.session_parts_at(i).is_empty() { self.chain[i].weight() } else { self.session.iter().map(|p| p.weight()).sum() }).collect();
-        let total_elapsed = self.chain_started.map_or(elapsed, |t| t.elapsed().as_secs());
-        let overall = view::chain_pct(&weights, self.chain_i, v.overall_pct);
+        let total_ms = self.chain_started.map_or(launch_ms, |t| t.elapsed().as_millis() as u64);
+        let total_elapsed = total_ms / 1000;
         let one = self.session_parts_at(self.chain_i).to_vec();
         let part = progress.as_ref().and_then(|p| match p.scene {
             (Some(j), Some(m)) => args::part_of_scene(&one, j, m),
             _ => None,
         });
         let elapsed_for_view = if !one.is_empty() || self.chain.len() > 1 { total_elapsed } else { elapsed };
+        // 0.1.5: one source for every "Part x/y" (the one-launch session, a chain of launches
+        // and the advanced panel): the benchmark fixed at Start.
+        let pi = part.map(|(i, _, _)| i).unwrap_or(0).min(one.len().saturating_sub(1));
+        let nums = part_numbers(self.bench_plan.as_ref(), self.warm_lead, self.chain.len(), self.chain_i, one.len(), pi);
         if !one.is_empty() {
-            v.scene_text = view::session_scene_text(&one, part);
+            let jm = progress.as_ref().and_then(|p| p.scene.0.zip(p.scene.1));
+            v.scene_text = view::session_scene_text_of(&one, jm, nums.map_or(one.len(), |n| n.1));
         } else if self.chain.len() > 1 {
-            v.scene_text = if self.warm_lead && self.chain_i == 0 {
-                format!("Warm-up, not scored ({}). The benchmark follows.", if v.scene_text.is_empty() { pack.short().to_string() } else { v.scene_text })
-            } else {
-                format!("Part {}/{}: {}", self.chain_i + 1 - usize::from(self.warm_lead), self.chain.len() - usize::from(self.warm_lead), if v.scene_text.is_empty() { pack.short().to_string() } else { v.scene_text })
+            // 0.1.5: the numbers come from the benchmark fixed at Start (a History refresh
+            // clears `warm_lead` mid-chain, which made part k of n read k of n+1).
+            let lead = self.bench_plan.as_ref().map_or(usize::from(self.warm_lead), |b| b.lead);
+            v.scene_text = match nums {
+                Some((x, y)) if !(lead == 1 && self.chain_i == 0) => format!("Part {x}/{y}: {}", if v.scene_text.is_empty() { pack.short().to_string() } else { v.scene_text }),
+                _ => format!("Warm-up, not scored ({}). The benchmark follows.", if v.scene_text.is_empty() { pack.short().to_string() } else { v.scene_text }),
             };
         }
-        // Displayed progress is monotonic and the ETA is smoothed from the rate of progress.
-        // Only the last part's Done is the whole chain finishing; a part's Refused is not.
+        // 0.1.5: one estimate of the time left of the whole benchmark (every launch, part and
+        // scene) for the "Left" fact, the footer ETA, the HUD strip and both percents; the
+        // overall percent is the time spent against spent plus left, so it follows the clock.
+        // Displayed progress is monotonic. Only the last part's Done is the whole chain
+        // finishing; a part's Refused is not.
         let part_state = view::PartState::of(progress.as_ref().map(|p| p.stage));
         let scene_key = progress.as_ref().map_or((None, None), |p| p.scene);
         let chain_pos = (self.chain_i, self.chain.len());
-        // 0.1.3: the ETA from the start, from the test's planned length (not for a warm-up lead).
-        let plan_s = self.run_plan_s();
-        self.progress_smooth.set_plan(plan_s);
-        let (overall_s, scene_s, eta_s) = self.progress_smooth.update(overall, scene_key, v.scene_pct, elapsed_for_view, part_state, chain_pos);
+        let plan = self.eta_plan();
+        let est = self.eta.update(&plan, &eta::At { launch: self.chain_i, scene: scene_key, stage: progress.as_ref().map(|p| p.stage), launch_ms });
+        let (overall, scene_pct) = match est.left_ms {
+            Some(left) => (eta::overall_pct(total_ms, left), est.scene_pct),
+            None => (v.overall_pct, v.scene_pct),
+        };
+        let left_s = est.left_ms.map(|l| l.div_ceil(1000));
+        let (overall_s, scene_s, eta_s) = self.progress_smooth.update(overall, scene_key, scene_pct, left_s, part_state, chain_pos);
         v.overall_pct = overall_s;
         v.scene_pct = scene_s;
         v.eta = eta_s;
@@ -3751,13 +3787,10 @@ impl App {
         // Per-scene timing for the advanced panel (wall clock, reset per part).
         let launch = progress.as_ref().map_or((1, 1), |p| p.launch);
         let timing = self.scene_timing.update(launch, scene_key, elapsed_for_view);
-        let part_label = if !one.is_empty() {
-            let pi = part.map(|(i, _, _)| i).unwrap_or(0).min(one.len().saturating_sub(1));
-            format!("Part {}/{}: {}", pi + 1, one.len(), one[pi].short())
-        } else if self.chain.len() > 1 {
-            format!("Part {}/{}: {}", self.chain_i + 1, self.chain.len(), pack.short())
-        } else {
-            format!("Part 1/1: {}", pack.short())
+        let part_label = match (nums, one.get(pi)) {
+            (Some((x, y)), Some(p)) => format!("Part {x}/{y}: {}", p.short()),
+            (Some((x, y)), None) => format!("Part {x}/{y}: {}", pack.short()),
+            (None, _) => format!("Warm-up, not scored: {}", pack.short()),
         };
         let scene_label = match &progress {
             Some(p) => match p.scene {
@@ -3783,7 +3816,7 @@ impl App {
                         Some(p) if !one.is_empty() => (format!("Part {}/{}   {}", part.map_or(1, |x| x.0 + 1), one.len(), view::overlay_line_fmt(p, view_scene_pct, &view_eta, elapsed_for_view)), strip_pct),
                         Some(p) if self.chain.len() > 1 => (format!("Part {}/{}   {}", self.chain_i + 1, self.chain.len(), view::overlay_line_fmt(p, view_scene_pct, &view_eta, elapsed_for_view)), strip_pct),
                         Some(p) => (view::overlay_line_fmt(p, view_scene_pct, &view_eta, elapsed_for_view), strip_pct),
-                        None => (format!("Starting the game   ETA {}   elapsed {}", view::planned_eta(plan_s, elapsed_for_view), view::mmss(elapsed_for_view)), 0),
+                        None => (format!("Starting the game   ETA {}   elapsed {}", view_eta, view::mmss(elapsed_for_view)), 0),
                     };
                     let detail = overlay::detail(&overlay::DetailInput {
                         line: &line,
@@ -3933,10 +3966,11 @@ impl App {
         let parts = self.session_parts_at(self.chain_i).to_vec();
         // A later launch is always a scored part (the warm-up is the first), never shortened.
         let quick = false;
+        let bench = self.bench_plan.as_ref().and_then(|b| b.at(self.chain.len(), !self.session.is_empty(), self.chain_i));
         match precheck::decide_detail(pack, &facts, &precheck::game_exe()) {
             Err(b) if b.refusal == precheck::Refusal::GameRunning && since.elapsed() < Duration::from_secs(60) => {}
             Err(b) => self.stop_chain(&b.text()),
-            Ok(()) => match launch_one(&self.host, pack, &parts, pm, fx, setup, ovl, quick, rt.as_deref()) {
+            Ok(()) => match launch_one(&self.host, pack, &parts, pm, fx, setup, ovl, quick, rt.as_deref(), bench.as_ref()) {
                 Ok(run) => {
                     self.tracker = run.job.clone().and_then(|j| Tracker::new(j, &self.host.config.bench_root, rt.as_deref()));
                     self.run = Some(run);
@@ -3944,6 +3978,7 @@ impl App {
                     self.exited_at = None;
                     self.gate = Gate::new();
                     self.progress_smooth.reset();
+                    self.eta = eta::Eta::new();
                     self.scene_timing.reset();
                     self.message.clear();
                 }
@@ -4255,6 +4290,7 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
         consent: None,
         consent_slot: Arc::new(Mutex::new(None)),
         chain_choice: Choice::Standard,
+        bench_plan: None,
         run: None,
         chain: Vec::new(),
         session: Vec::new(),
@@ -4273,6 +4309,7 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
         tracker: None,
         view: None,
         progress_smooth: view::Smooth::new(),
+        eta: eta::Eta::new(),
         scene_timing: SceneTiming::new(),
         error: None,
         first_start_error: None,
@@ -4486,11 +4523,77 @@ fn plan_start(choice: Choice, fx: bool, wants_warm: bool, avail: &[Pack]) -> Res
 }
 
 #[allow(clippy::too_many_arguments)]
-fn launch_one(host: &Host, pack: Pack, parts: &[Pack], pm: bool, fx: bool, setup: Setup, ovl: bool, quick: bool, rt: Option<&std::path::Path>) -> std::io::Result<spawn::Run> {
+fn launch_one(host: &Host, pack: Pack, parts: &[Pack], pm: bool, fx: bool, setup: Setup, ovl: bool, quick: bool, rt: Option<&std::path::Path>, bench: Option<&args::Bench>) -> std::io::Result<spawn::Run> {
     if parts.is_empty() {
-        spawn::launch(host, pack, pm, fx, setup, ovl, quick, rt)
+        spawn::launch(host, pack, pm, fx, setup, ovl, quick, rt, bench)
     } else {
-        spawn::launch_session(host, parts, pm, fx, setup, ovl, quick, rt)
+        spawn::launch_session(host, parts, pm, fx, setup, ovl, quick, rt, bench)
+    }
+}
+
+/// 0.1.4: the benchmark launch `i` of `chain` belongs to: none for the unmeasured warm-up
+/// (the first launch when `warm`); the chained parts of the one-launch `session` (the last
+/// launch) number themselves; a benchmark run one launch per part (no one-launch session,
+/// or the fallback after SESSION_CHAIN) gives each launch its place. `id` is the same for
+/// every launch of one Start.
+#[cfg(test)]
+fn bench_at(choice: Choice, id: &str, chain: &[Pack], session: &[Pack], warm: bool, i: usize) -> Option<args::Bench> {
+    BenchPlan::new(choice, id, chain, session, warm).at(chain.len(), !session.is_empty(), i)
+}
+
+/// 0.1.5: the facts of one benchmark, fixed when Start is pressed: its flags (no place),
+/// the warm-up lead (0 or 1 launch before the parts) and its part count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BenchPlan {
+    bench: args::Bench,
+    lead: usize,
+    of: usize,
+}
+
+/// 0.1.5: the "Part x/y" numbers of what runs now, on every path, from the benchmark fixed at
+/// Start: in the one-launch session (`session_len` parts, the current one `part_in_session`)
+/// part `part_in_session + 1` of the plan's count; in a chain of launches the plan's number of
+/// launch `chain_i`; one launch alone is part 1 of 1. `None` for the warm-up launch. Without a
+/// plan (an older state) the counts fall back to the chain and the warm-up flag.
+fn part_numbers(plan: Option<&BenchPlan>, warm_lead: bool, chain_len: usize, chain_i: usize, session_len: usize, part_in_session: usize) -> Option<(usize, usize)> {
+    if session_len > 0 {
+        return Some((part_in_session + 1, plan.map_or(session_len, |b| b.of)));
+    }
+    if chain_len > 1 {
+        return match plan {
+            Some(b) => b.part_label(chain_i),
+            None => {
+                let lead = usize::from(warm_lead);
+                (chain_i >= lead).then(|| (chain_i + 1 - lead, chain_len - lead))
+            }
+        };
+    }
+    Some((1, plan.map_or(1, |b| b.of.max(1))))
+}
+
+impl BenchPlan {
+    /// The plan of one Start: `chain` and `session` as [`plan_start`] gives them.
+    fn new(choice: Choice, id: &str, chain: &[Pack], session: &[Pack], warm: bool) -> BenchPlan {
+        let lead = usize::from(warm);
+        let parts: &[Pack] = if session.is_empty() { chain.get(lead..).unwrap_or(&[]) } else { session };
+        BenchPlan { bench: args::Bench { id: id.to_string(), test: choice.test_word(), explosions: parts.iter().any(|p| p.is_fx()), part: None }, lead, of: parts.len() }
+    }
+
+    /// The flags of launch `i` of a chain of `chain_len` launches (the last one is the
+    /// one-launch session when `one_session`). After the SESSION_CHAIN fallback the chain
+    /// holds one launch per part, so launch `i` is part `i - lead + 1` of the same count.
+    fn at(&self, chain_len: usize, one_session: bool, i: usize) -> Option<args::Bench> {
+        if i < self.lead || i >= chain_len {
+            return None;
+        }
+        let one_launch = one_session && i + 1 == chain_len;
+        let part = (!one_launch && self.of > 1).then(|| (u8::try_from(i - self.lead + 1).unwrap_or(u8::MAX), u8::try_from(self.of).unwrap_or(u8::MAX)));
+        Some(args::Bench { part, ..self.bench.clone() })
+    }
+
+    /// The "Part x/y" numbers of launch `i` (`None` for the warm-up).
+    fn part_label(&self, i: usize) -> Option<(usize, usize)> {
+        (i >= self.lead).then(|| (i - self.lead + 1, self.of))
     }
 }
 
@@ -5510,7 +5613,7 @@ mod tests {
             assert_eq!(app.offered, vec![Pack::V02, Pack::V02Fx]);
             app.fx = true;
             for (v, title, meta) in [
-                (Choice::Standard, "Standard benchmark", "About 15 minutes"),
+                (Choice::Standard, "Standard benchmark", "About 12 minutes"),
                 (Choice::Extended, "Extended benchmark", "About 15 minutes"),
                 (Choice::Night, "Night benchmark", "About 12 minutes"),
                 (Choice::Skyline, "City skyline", "About 17 minutes"),
@@ -6362,7 +6465,7 @@ mod tests {
                 "Scene 1 (Flight 1)",
                 "Frame times: p50 12.34 ms, p90 18.44 ms, p95 21.04 ms, p99.9 40.24 ms, min frame 21.3 fps, over 33 ms 2.1 %, over 50 ms 0.4 %, worst 1 s 28.4 fps",
                 "Still luma: mean 42.3, dark <8 12.5 %, bright >250 0.8 %, saturated-bright 3.1 %, frame generation tag on",
-                "Camera motion: yaw span 180.0 deg, angular rate 12.30 deg/s mean, 45.00 deg/s max, translation 3.20 m/s mean, 8.90 m/s max, FOV 75.0-110.0 deg, path 30.0 s in a 30 s window",
+                "Camera motion: yaw span 180.0 deg, angular rate 12.30 deg/s mean, 45.00 deg/s max, translation 3.20 m/s mean, 8.90 m/s max, FOV 75.0-110.0 deg, path 30.0 s in a 30 s measured stretch",
                 "VRAM headroom: peak 88.5 % of budget (12400 of 16384 MB), 5.2 s above 90 % (17.3 % of 30.0 s), budget drops 1",
                 "Frame generation ratio (displayed / rendered): 1.42x",
                 "Warnings: NIGHT_BLIND (night still is nearly black), CROWD_HIGH (crowd is above the expected band)",
@@ -7951,7 +8054,7 @@ mod tests {
             scene_pct: Some(42),
             overall_pct: 37,
             part: "Part 1/2: v0.2 Flights",
-            event: Some("window 1 measured"),
+            event: Some("scene 1 measured"),
             timing: overlay::SceneTimingView { current_s: Some(41), last_s: Some(65), avg_s: Some(62), done: 2 },
         });
         assert!(write_shot(&dir, "ui-overlay-advanced.bmp", &crate::hud::render_bmp(overlay::HudLevel::Advanced, &crate::hud::HudData::live(&od, None, false, Vec::new(), 432), 1.0)), "write ui-overlay-advanced");
@@ -7972,7 +8075,7 @@ mod tests {
             assert!(hit_named(app, "test-card-2").is_none(), "legacy cards are gone");
             assert!(hit_named(app, "test-card-3").is_none(), "motion/extra cards are gone");
             assert!(has_text(app, "Standard benchmark"));
-            assert!(has_text(app, "About 15 minutes"));
+            assert!(has_text(app, "About 12 minutes"));
             assert!(has_text(app, "Warm up shaders first (runs the first part once, not scored)"));
             assert!(!has_text(app, "adds about 10 minutes"), "the warm-up length varies with the benchmark's first part");
             assert!(tap_named(app, "test-card-1", 1120, 1400));
@@ -8363,6 +8466,70 @@ mod tests {
     }
 
 
+    /// 0.1.4: a part of a benchmark saved before 0.1.4 (no id anywhere) exports as
+    /// `mbench-share/4`: one id is minted once for the whole benchmark, in its
+    /// `session.json`, and every part's file carries it with its own place; a part's
+    /// older /3 file is rebuilt once with the same submission id, then reused.
+    #[test]
+    fn export_writes_one_benchmark_id_for_all_parts_and_rebuilds_an_older_file_once() {
+        use mbench_testkit as tk;
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mbench-score/tests/fixtures/director-1797090671112");
+        let tmp = tk::temp();
+        let day = tmp.path();
+        let launch = "director-1797090671112";
+        tk::put(day, &format!("{launch}/session.json"), format!(r#"{{"schema": "mbench-session/1", "parts": [{{"folder": "{launch}-p1", "pack_id": "v02", "first_scene": 0, "scenes": 2}}, {{"folder": "{launch}-p2", "pack_id": "v02-drive", "first_scene": 2, "scenes": 1}}]}}"#));
+        let parts: Vec<PathBuf> = (1..=2)
+            .map(|k| {
+                let d = format!("{launch}-p{k}");
+                // The scored run-folder layout of the fixture (as mbench-score's tests lay it out).
+                for (from, to) in [("director.txt", "vh/lbench-director.log"), ("vicehook.txt", "vh/ViceHook.log"), ("meter.txt", "logs/play.log"), ("summary.json", "summary.json")] {
+                    tk::put(day, &format!("{d}/{to}"), std::fs::read(fixture.join(from)).unwrap());
+                }
+                tk::put(day, &format!("{d}/session-part.json"), format!(r#"{{"schema":"mbench-session-part/1","launch_folder":"{launch}","part":{k},"of":2}}"#));
+                let rec = mbench_score::record::PackRunRecord::new(if k == 1 { "v02" } else { "v02-drive" }, &"a".repeat(64), 1797090671112, Some(0));
+                tk::put(day, &format!("{d}/pack-run.json"), rec.to_json());
+                day.join(d)
+            })
+            .collect();
+        // Part 1 already has a share file from 0.1.3 (`mbench-share/3`, no session).
+        let card = mbench_score::build_card(&[mbench_score::load::load_run(&parts[0], None)], None);
+        assert!(card.score.is_some() && !card.partial, "the fixture scores in this layout");
+        let mut v3 = mbench_score::share::from_card(&card, "fedcba9876543210fedcba9876543210");
+        v3.schema = mbench_score::share::SCHEMA_V3.into();
+        tk::put(&parts[0], "result.lbshare", mbench_score::share::to_json(&v3));
+        assert!(mbench_score::share::parse(&std::fs::read_to_string(parts[0].join("result.lbshare")).unwrap()).is_some(), "a valid /3 file");
+        let fake = mbench_testkit::FakeProfile::new();
+        let read = |d: &std::path::Path| mbench_score::share::parse(&std::fs::read_to_string(d.join("result.lbshare")).unwrap()).expect("parses");
+        if let Err(e) = share_doc_of(&fake.host_env(), &parts[0], crate::report::gpu_for_dir(&parts[0]).0, "fedcba9876543210fedcba9876543210", None) {
+            panic!("the part can be shared: {e}");
+        }
+        let (_, kept) = export_lbshare(&fake.host_env(), &parts[0]).expect("export part 1");
+        assert!(!kept, "the /3 file is rebuilt");
+        let d1 = read(&parts[0]);
+        assert_eq!((d1.schema.as_str(), d1.submission_id.as_str()), (mbench_score::share::SCHEMA, "fedcba9876543210fedcba9876543210"), "same submission id");
+        let s1 = d1.session.clone().expect("a session");
+        assert_eq!((s1.test.as_str(), s1.explosions, s1.part, s1.of), ("standard", false, 1, 2));
+        let index = std::fs::read_to_string(day.join(launch).join("session.json")).unwrap();
+        assert!(index.contains(&format!("\"session_id\": \"{}\"", s1.id)) && index.contains("\"folder\": \"director-1797090671112-p2\""), "the id is kept for the whole benchmark: {index}");
+        let (_, kept2) = export_lbshare(&fake.host_env(), &parts[1]).expect("export part 2");
+        assert!(!kept2);
+        let s2 = read(&parts[1]).session.expect("a session");
+        assert_eq!((s2.id.as_str(), s2.part, s2.of), (s1.id.as_str(), 2, 2), "one id for every part");
+        assert_ne!(read(&parts[1]).submission_id, d1.submission_id);
+        // Once rebuilt, the file is reused as it is.
+        let before = std::fs::read(parts[0].join("result.lbshare")).unwrap();
+        assert!(export_lbshare(&fake.host_env(), &parts[0]).unwrap().1);
+        assert_eq!(std::fs::read(parts[0].join("result.lbshare")).unwrap(), before);
+        // A plain run folder (no benchmark) writes `session: null`.
+        let plain = tk::mkdir(day, "director-1797090671199");
+        for (from, to) in [("director.txt", "vh/lbench-director.log"), ("vicehook.txt", "vh/ViceHook.log"), ("meter.txt", "logs/play.log"), ("summary.json", "summary.json")] {
+            tk::put(&plain, to, std::fs::read(fixture.join(from)).unwrap());
+        }
+        tk::put(&plain, "pack-run.json", mbench_score::record::PackRunRecord::new("v02", &"a".repeat(64), 1797090671199, Some(0)).to_json());
+        export_lbshare(&fake.host_env(), &plain).expect("export plain");
+        assert!(std::fs::read_to_string(plain.join("result.lbshare")).unwrap().contains("\"session\": null"));
+    }
+
     #[test]
     fn export_lbshare_rebuilds_an_older_file_once_when_the_recorded_gpu_differs() {
         use mbench_testkit as tk;
@@ -8502,7 +8669,7 @@ mod tests {
             app.results_tab = ResultsTab::Details;
             frame(app, 1120, 1400);
             let all = texts(app).join("\n");
-            for needle in ["Frames per second by scene", "white tick: 1% low", "Flight 1", "61.2 fps", "Frame time over the run", "Each point is one measured window.", "Dashed line: p99 frame time", "Stutters over the run", "6 frames over 50 ms in 2 windows. The worst windows are in Flight 2.", "Hardware and settings", "Setting 0", "Setting 21", "Test GPU 9000", "Driver"] {
+            for needle in ["Frames per second by scene", "white tick: 1% low", "Flight 1", "61.2 fps", "Frame time over the run", "Each point is one measured stretch of play.", "Dashed line: p99 frame time", "Stutters over the run", "6 frames over 50 ms in 2 measured stretches. The worst are in Flight 2.", "Hardware and settings", "Setting 0", "Setting 21", "Test GPU 9000", "Driver"] {
                 assert!(all.contains(needle), "missing {needle:?} in {all}");
             }
             assert!(violations(app).is_empty(), "{:?}", violations(app));
@@ -8512,15 +8679,15 @@ mod tests {
             one.windows = vec![report::WinRow { scene: 0, secs: 10.0, hitches: 1 }];
             app.shown = Some(shown_of("Quick check", "2026-12-15 10:33", one, None));
             frame(app, 1120, 1400);
-            assert!(has_text(app, "Only one window was recorded, so the line is flat."));
+            assert!(has_text(app, "Only one stretch was measured, so the line is flat."));
             assert!(violations(app).is_empty(), "{:?}", violations(app));
 
             app.shown = Some(shown_of("Quick check", "2026-12-15 10:33", Report::empty(), None));
             frame(app, 1120, 1200);
             let empty = texts(app).join("\n");
             assert!(empty.contains("No scene results were recorded in this run."), "{empty}");
-            assert!(empty.contains("No frame-time windows were recorded for this run."), "{empty}");
-            assert!(empty.contains("No stutter windows were recorded for this run."), "{empty}");
+            assert!(empty.contains("No frame times were recorded for this run."), "{empty}");
+            assert!(empty.contains("No stutter data was recorded for this run."), "{empty}");
             assert!(empty.contains("not recorded in this run"), "{empty}");
             assert!(violations(app).is_empty(), "{:?}", violations(app));
 
@@ -8681,6 +8848,8 @@ mod tests {
             let e1 = hentry("2026-12-15 09:05", "Quick check", "v02", d1.clone(), HistoryStatus::EndedEarly, Some(55.9), Some(33.8), Some(27.1));
             let mut e2 = hentry("2026-12-14 20:00", "Full benchmark", "v02+v02-drive", d2.clone(), HistoryStatus::Valid, None, None, None);
             e2.chained = true;
+            // 0.1.5: a benchmark of several parts shows its combined score, as `list_entries` builds it.
+            (e2.score_text, e2.fps_text, e2.low1_text) = ("71.3 (partial)".into(), "44.4".into(), "34.9".into());
             e2.parts = vec![
                 hpart(d2.clone(), "v02", "v0.2 Flights", Some(72.4), Some(43.6), Some(34.8), HistoryStatus::Valid),
                 hpart(d3.clone(), "v02-drive", "v0.2 Driving", Some(70.1), Some(45.1), Some(35.0), HistoryStatus::Partial),
@@ -8693,7 +8862,7 @@ mod tests {
             app.results_tab = ResultsTab::History;
             frame(app, 1120, 1200);
             let all = texts(app).join("\n");
-            for needle in ["When", "Test", "Score", "FPS", "1% low", "Settings", "Status", "Quick check", "Ended early", "Full benchmark", "2 parts", "Personal", "4 runs, last 50 kept"] {
+            for needle in ["When", "Test", "Score", "FPS", "1% low", "Settings", "Status", "Quick check", "Ended early", "Full benchmark", "71.3 (partial)", "44.4", "34.9", "Personal", "4 runs, last 50 kept"] {
                 assert!(all.contains(needle), "missing {needle:?} in {all}");
             }
             assert!(hit_named(app, "hist-row-0").is_some());
@@ -9718,7 +9887,9 @@ mod tests {
         for (i, p) in plan.chain.iter().enumerate() {
             let parts: &[Pack] = if !plan.session.is_empty() && i + 1 == plan.chain.len() { &plan.session } else { &[] };
             let q = plan.warm.is_some() && i == 0;
-            let lp = spawn::launch_plan(host, *p, parts, pm, fx, setup, hud.on(), q, None).expect("launch plan");
+            // 0.1.4: the benchmark flags with a fixed id (the real one is random per Start).
+            let bench = bench_at(choice, "0123456789abcdef0123456789abcdef", &plan.chain, &plan.session, plan.warm.is_some(), i);
+            let lp = spawn::launch_plan(host, *p, parts, pm, fx, setup, hud.on(), q, None, bench.as_ref()).expect("launch plan");
             assert!(p.launchable() && parts.iter().all(|q| q.launchable()), "a legacy pack in the chain");
             let line: Vec<String> = lp.argv.iter().map(|a| a.to_string_lossy().into_owned()).collect();
             assert!(!line.iter().any(|a| a.ends_with(r"\v01") || a.ends_with(r"\v01-fx") || a.ends_with(r"\v01-quick") || a.contains(r"\test\")), "{line:?}");
@@ -10057,7 +10228,7 @@ mod tests {
             assert!(sa.iter().any(|x| x == "--presentmon"), "{sa:?}");
             assert_eq!(sess.pm_env.as_deref(), Some(pm_path.as_str()));
             // PresentMon is fully wired for runners: the shared builder emits both when asked.
-            let forced = spawn::launch_plan(&app.host, Pack::V02, &[], true, false, app.setup, false, true, Some(&runner.exe)).unwrap();
+            let forced = spawn::launch_plan(&app.host, Pack::V02, &[], true, false, app.setup, false, true, Some(&runner.exe), None).unwrap();
             let fa = flat(&forced);
             assert!(fa.iter().any(|x| x == "--runtime") && fa.iter().any(|x| x == "--presentmon") && forced.pm_env.is_some(), "{fa:?}");
 
@@ -11660,6 +11831,65 @@ mod tests {
     /// OL2: every benchmark choice plans ONE session launch; a session the runner refuses
     /// before the game starts (SESSION_CHAIN) falls back to one launch per part and says so,
     /// and each part then runs as its own `pack run --pack` under its own step.
+    /// 0.1.5 fault: a History refresh during a chain cleared `warm_lead`, and the part
+    /// numbers were recomputed from it: part k of n became k+1 of n+1. The benchmark's
+    /// facts are now fixed at Start and survive that refresh.
+    #[test]
+    fn part_numbers_survive_a_history_refresh_during_a_warm_chain() {
+        with_app(|app| {
+            let parts = Choice::Night.parts(true);
+            let mut chain = vec![parts[0]];
+            chain.extend(parts.iter().copied());
+            app.chain = chain.clone();
+            app.session = Vec::new();
+            app.warm_lead = true;
+            app.bench_plan = Some(BenchPlan::new(Choice::Night, "00112233445566778899aabbccddeeff", &chain, &[], true));
+            app.load_history(Vec::new());
+            assert!(!app.warm_lead, "the refresh clears the warm-up flag");
+            let plan = app.bench_plan.clone().unwrap();
+            assert_eq!(plan.at(chain.len(), false, 0), None, "the warm-up is not a part");
+            for i in 1..chain.len() {
+                let b = plan.at(chain.len(), false, i).expect("a part");
+                assert_eq!((b.part, b.test, b.explosions), (Some((i as u8, parts.len() as u8)), "night", true));
+                assert_eq!(plan.part_label(i), Some((i, parts.len())));
+            }
+            assert_eq!(plan.part_label(0), None, "the warm-up has no part number");
+            // A one-launch session after a warm-up: the session launch numbers its own parts.
+            let one = BenchPlan::new(Choice::Night, "00112233445566778899aabbccddeeff", &[parts[0], parts[0]], &parts, true);
+            assert_eq!((one.lead, one.of), (1, parts.len()));
+            assert_eq!(one.at(2, true, 1).map(|b| b.part), Some(None));
+            app.bench_plan = None;
+            app.chain.clear();
+        });
+    }
+
+    /// 0.1.5: the "Part x/y" label of the default one-launch path read the session list, not the
+    /// benchmark fixed at Start (only the chain path was fixed). Every path now reads BenchPlan.
+    #[test]
+    fn part_labels_read_the_benchmark_plan_on_every_path() {
+        let parts = Choice::Standard.parts(true);
+        let id = "00112233445566778899aabbccddeeff";
+        // The default: a warm-up launch, then one launch with every part.
+        let one = BenchPlan::new(Choice::Standard, id, &[parts[0], parts[0]], &parts, true);
+        for i in 0..parts.len() {
+            assert_eq!(part_numbers(Some(&one), false, 2, 1, parts.len(), i), Some((i + 1, parts.len())), "one launch, part {i}");
+        }
+        // The plan's count wins over the list (it is what the benchmark was started as).
+        let fixed = BenchPlan { of: 3, ..one.clone() };
+        assert_eq!(part_numbers(Some(&fixed), false, 2, 1, 2, 1), Some((2, 3)));
+        // One launch per part after a warm-up: the warm-up has no number, the parts count from 1,
+        // also after a History refresh cleared the warm-up flag.
+        let chain: Vec<Pack> = std::iter::once(parts[0]).chain(parts.iter().copied()).collect();
+        let per = BenchPlan::new(Choice::Standard, id, &chain, &[], true);
+        assert_eq!(part_numbers(Some(&per), false, chain.len(), 0, 0, 0), None);
+        assert_eq!(part_numbers(Some(&per), false, chain.len(), 2, 0, 0), Some((2, parts.len())));
+        // No plan (an older state): the chain and the warm-up flag decide, as before.
+        assert_eq!(part_numbers(None, true, chain.len(), 2, 0, 0), Some((2, parts.len())));
+        assert_eq!(part_numbers(None, false, 1, 0, 0, 0), Some((1, 1)));
+        // The shown text uses the plan's count.
+        assert!(view::session_scene_text_of(&parts, Some((5, 6)), 3).starts_with("Part 2/3: "));
+    }
+
     #[test]
     fn ol2_refused_session_falls_back_to_one_launch_per_part() {
         for c in args::BENCH_CHOICES {
@@ -11674,17 +11904,31 @@ mod tests {
             app.chain = plan.chain.clone();
             app.session = plan.session.clone();
             app.chain_i = 0;
+            app.chain_choice = Choice::Night;
+            let id = "00112233445566778899aabbccddeeff";
+            app.bench_plan = Some(BenchPlan::new(app.chain_choice, id, &app.chain, &app.session, false));
+            // 0.1.4: the one launch carries the benchmark; its parts number themselves.
+            let one = bench_at(app.chain_choice, id, &app.chain, &app.session, false, 0).expect("a benchmark");
+            assert_eq!((one.test, one.explosions, one.part), ("night", true, None));
             let stub = std::path::Path::new(r"C:\Windows\System32\ping.exe");
             app.run = Some(spawn::test_spawn(stub, &["-n", "1", "127.0.0.1"], parts[0]).unwrap());
             app.finish(1, Some("SESSION_CHAIN".into()));
             assert_eq!(app.chain, parts, "every part gets its own launch");
             assert!(app.session.is_empty() && app.chain_i == 0 && app.chain_wait.is_some() && app.error.is_none() && app.run.is_none());
             assert_eq!(app.message, "These parts cannot share one launch here. Starting them one by one...");
-            for p in &parts {
-                let lp = spawn::launch_plan(&app.host, *p, &[], false, true, app.setup, false, false, None).expect("launch plan");
+            for (i, p) in parts.iter().enumerate() {
+                // 0.1.4: each launch is part i of n of the same benchmark (one id).
+                let bench = app.bench_plan.as_ref().and_then(|b| b.at(app.chain.len(), !app.session.is_empty(), i)).expect("a benchmark");
+                assert_eq!((bench.id.as_str(), bench.test, bench.explosions, bench.part), ("00112233445566778899aabbccddeeff", "night", true, Some((i as u8 + 1, parts.len() as u8))));
+                let lp = spawn::launch_plan(&app.host, *p, &[], false, true, app.setup, false, false, None, Some(&bench)).expect("launch plan");
                 let a: Vec<String> = lp.argv.iter().map(|x| x.to_string_lossy().into_owned()).collect();
                 assert!(a.windows(2).any(|w| w[0] == "--probe" && w[1] == p.probe()) && a.contains(&"--pack".to_string()) && !a.contains(&"--session".to_string()), "{a:?}");
+                assert!(a.windows(2).any(|w| w[0] == "--bench-part" && w[1] == (i + 1).to_string()) && a.windows(2).any(|w| w[0] == "--bench-of" && w[1] == parts.len().to_string()), "{a:?}");
             }
+            // The unmeasured warm-up is never a part of the benchmark; Explosions only is one part.
+            assert_eq!(bench_at(Choice::Standard, id, &[Pack::V02, Pack::V02], &[Pack::V02, Pack::V02Drive], true, 0), None);
+            let fx_only = bench_at(Choice::ExplosionsOnly, id, &[Pack::V02Fx], &[], false, 0).expect("one part");
+            assert_eq!((fx_only.test, fx_only.explosions, fx_only.part), ("explosions", true, None));
             app.chain_wait = None;
         });
     }
@@ -12000,6 +12244,43 @@ mod tests {
         });
     }
 
+    /// 0.1.5 fault: part 2 of 3 refused showed a green "Uploading 1 benchmark (3 parts): 1 of 3
+    /// parts sent." after the helper had stopped, a refusal sentence with no reason and no button
+    /// to go on. Now: the partial state in the warning colour, the reason for that part, and
+    /// "Upload the rest", which asks for consent again.
+    #[test]
+    fn a_partly_uploaded_benchmark_says_what_is_missing_why_and_offers_the_rest() {
+        use crate::upload::{published_head, refusal_text, Finish, Progress, UPLOAD_REST_NOTE};
+        let tmp = mbench_testkit::temp();
+        let run = upload_fixture_run(tmp.path());
+        let fixture = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/helper-upload-conflict.txt")).unwrap();
+        let block: Vec<&str> = fixture.lines().skip_while(|l| *l != "reason setup").skip(1).take_while(|l| *l != "end").collect();
+        assert_eq!(block.len(), 4, "{block:?}");
+        with_app(|app| {
+            upload_ready(app, &run, "exit /b 0");
+            app.upload_run = None;
+            app.upload_stage = UploadStage::Active;
+            let mut p = Progress::expecting(3);
+            for l in &block {
+                p.feed(l.as_bytes());
+            }
+            p.reader_done = true;
+            p.finish(Finish::Exited, Some(3));
+            app.upload_view = p;
+            frame(app, 1120, 800);
+            let all = texts(app).join("\n");
+            assert!(has_text_exact(app, &published_head(&app.upload_view.clone())), "{all}");
+            assert!(all.contains("1 of 3 parts is on medusabench.com. Parts 2 and 3 were not sent"), "{all}");
+            assert!(has_text_exact(app, &format!("Part 2: {}", refusal_text("UPLOAD_CONFLICT_SETUP"))), "{all}");
+            assert!(has_text_exact(app, UPLOAD_REST_NOTE), "{all}");
+            assert!(!all.contains("Uploading") && !all.contains("could not add this part"), "{all}");
+            upload_audit(app, "partial", &["upload-rest", "upload-open-result", "upload-copy-link"]);
+            assert!(hit_named(app, "upload-again").is_none(), "one way on: Upload the rest");
+            assert!(tap_named(app, "upload-rest", 1120, 800));
+            assert_eq!(app.upload_stage, UploadStage::Consent, "the rest goes through the consent again");
+        });
+    }
+
     #[test]
     fn upload_code_screen_opens_only_the_approval_address_and_cancel_ends_the_helper() {
         let tmp = mbench_testkit::temp();
@@ -12120,24 +12401,34 @@ mod tests {
         };
         let mut fx = valid_report(50.0);
         fx.pack_id = "v02-fx-close".into();
+        let url = |c: char| format!("https://medusabench.com/r/{}", c.to_string().repeat(26));
         with_app(|app| {
-            upload_ready(app, &runs[0], "echo CODE abcd2345 600& exit /b 0");
+            // 0.1.4: the helper prints one RESULT line per file (three here); the window shows one result.
+            upload_ready(app, &runs[0], &format!("echo CODE abcd2345 600& echo APPROVED& echo RESULT 1 new {}& echo RESULT 2 new {}& echo RESULT 3 existing {}& echo OK: 3 results are shared on medusabench.com.& exit /b 0", url('a'), url('b'), url('c')));
             app.results = parts(fx.clone());
             app.sel_part = 0;
             app.shown = Some(app.results[0].clone());
             frame(app, 1120, 800);
-            assert!(texts(app).join("\n").contains("Upload sends all 3 parts of this run together."), "{:?}", texts(app));
+            assert!(texts(app).join("\n").contains("Upload sends this benchmark as one result, with all 3 parts."), "{:?}", texts(app));
             assert!(tap_named(app, "share-upload", 1120, 800));
             // 0.1.3: the consent states what the upload sends, from the same list.
             frame(app, 1120, 800);
             let all = texts(app).join("\n");
-            assert!(all.contains("Upload all 3 parts of this run to medusabench.com?"), "{all}");
-            assert!(all.contains("What is sent: 3 result files, one per part of this run (Flights, Driving, Explosions)"), "{all}");
-            assert!(!all.contains("this result file only"), "{all}");
+            assert!(all.contains("Upload this benchmark (3 parts) to medusabench.com?"), "{all}");
+            assert!(all.contains("What is sent: 1 benchmark with 3 parts (Flights, Driving, Explosions), one file per part"), "{all}");
+            assert!(!all.contains("this result file only") && !all.contains("3 result files"), "{all}");
             assert!(tap_named(app, "upload-confirm", 1120, 800));
             let want: Vec<std::ffi::OsString> = std::iter::once("upload".into()).chain(runs.iter().flat_map(|r| [std::ffi::OsString::from("--file"), r.join("result.lbshare").into_os_string()])).collect();
             assert_eq!(app.upload_argv_seen, want, "every part, in order");
             upload_wait(app);
+            // 0.1.4 fault: the second RESULT line used to break the upload. Now: one benchmark,
+            // one link (the first part's), the other parts' links kept out of the view.
+            assert_eq!(app.upload_view.end, Some(crate::upload::End::Ok), "{:?}", app.upload_view);
+            let all = texts(app).join("\n");
+            assert!(all.contains("Uploaded: 1 benchmark (3 parts). It is public on medusabench.com."), "{all}");
+            assert!(all.contains(&url('a')) && !all.contains(&url('b')) && !all.contains(&url('c')), "{all}");
+            assert!(!all.contains(crate::upload::BROKEN_TEXT), "{all}");
+            upload_audit(app, "uploaded benchmark", &["upload-open-result", "upload-copy-link"]);
         });
         // The third part lost a scored scene: Upload is shown disabled with the reason.
         let mut bad = fx.clone();

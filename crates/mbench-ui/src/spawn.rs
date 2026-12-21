@@ -160,7 +160,7 @@ pub struct LaunchPlan {
 /// recording is wired for runner runtimes too, so `--runtime` and `--presentmon`
 /// travel together when PresentMon is ticked.
 #[allow(clippy::too_many_arguments)]
-pub fn launch_plan(host: &Host, pack: Pack, parts: &[Pack], presentmon: bool, fx_opt_in: bool, setup: crate::profile::Setup, overlay: bool, quick: bool, runtime: Option<&Path>) -> io::Result<LaunchPlan> {
+pub fn launch_plan(host: &Host, pack: Pack, parts: &[Pack], presentmon: bool, fx_opt_in: bool, setup: crate::profile::Setup, overlay: bool, quick: bool, runtime: Option<&Path>, bench: Option<&args::Bench>) -> io::Result<LaunchPlan> {
     let mut argv = if parts.is_empty() {
         args::argv_setup(pack, &host.repo_root, presentmon, fx_opt_in, setup).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "args"))?
     } else {
@@ -175,6 +175,8 @@ pub fn launch_plan(host: &Host, pack: Pack, parts: &[Pack], presentmon: bool, fx
     argv.extend(args::quick_args(quick, if parts.is_empty() { pack } else { parts[0] }));
     // T3: the "Run with" pick.
     argv.extend(args::runtime_args(runtime));
+    // 0.1.4: the benchmark this launch belongs to (never the unmeasured warm-up).
+    argv.extend(args::bench_args(bench));
     let pm_env = args::presentmon_env(&host.config, presentmon);
     Ok(LaunchPlan { argv, pm_env })
 }
@@ -182,9 +184,9 @@ pub fn launch_plan(host: &Host, pack: Pack, parts: &[Pack], presentmon: bool, fx
 /// Start `mbench pack run` for an entry of the closed table. The caller has
 /// already passed the pre-checks.
 #[allow(clippy::too_many_arguments)]
-pub fn launch(host: &Host, pack: Pack, presentmon: bool, fx_opt_in: bool, setup: crate::profile::Setup, overlay: bool, quick: bool, runtime: Option<&Path>) -> io::Result<Run> {
+pub fn launch(host: &Host, pack: Pack, presentmon: bool, fx_opt_in: bool, setup: crate::profile::Setup, overlay: bool, quick: bool, runtime: Option<&Path>, bench: Option<&args::Bench>) -> io::Result<Run> {
     let exe = host.mbench_exe.clone().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "mbench.exe"))?;
-    let plan = launch_plan(host, pack, &[], presentmon, fx_opt_in, setup, overlay, quick, runtime)?;
+    let plan = launch_plan(host, pack, &[], presentmon, fx_opt_in, setup, overlay, quick, runtime, bench)?;
     spawn_exe(&exe, &plan.argv, plan.pm_env.as_deref(), pack)
 }
 
@@ -192,10 +194,10 @@ pub fn launch(host: &Host, pack: Pack, presentmon: bool, fx_opt_in: bool, setup:
 /// --probe vs-full`). The run is tagged with the first part; the caller has
 /// already passed the pre-checks and [`args::one_launch`].
 #[allow(clippy::too_many_arguments)]
-pub fn launch_session(host: &Host, parts: &[Pack], presentmon: bool, fx_opt_in: bool, setup: crate::profile::Setup, overlay: bool, quick: bool, runtime: Option<&Path>) -> io::Result<Run> {
+pub fn launch_session(host: &Host, parts: &[Pack], presentmon: bool, fx_opt_in: bool, setup: crate::profile::Setup, overlay: bool, quick: bool, runtime: Option<&Path>, bench: Option<&args::Bench>) -> io::Result<Run> {
     let exe = host.mbench_exe.clone().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "mbench.exe"))?;
     let first = *parts.first().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "args"))?;
-    let plan = launch_plan(host, first, parts, presentmon, fx_opt_in, setup, overlay, quick, runtime)?;
+    let plan = launch_plan(host, first, parts, presentmon, fx_opt_in, setup, overlay, quick, runtime, bench)?;
     spawn_exe(&exe, &plan.argv, plan.pm_env.as_deref(), first)
 }
 
@@ -548,7 +550,8 @@ pub fn fetch_helper(host: &Host) -> Option<PathBuf> {
 }
 
 /// Plain sentence shown when the online helper is not beside the benchmark tool.
-pub const FETCH_NO_HELPER: &str = "The online helper (mbench-fetch.exe) is not next to the benchmark tool. Put PresentMon-2.6.1-x64.exe in the bundle folder inside the app folder beside the launcher and press Install the tools again.";
+/// 0.1.5: it gave PresentMon advice for a missing helper; the fix for a missing helper is a reinstall.
+pub const FETCH_NO_HELPER: &str = "The online helper (mbench-fetch.exe) is not next to the benchmark tool, so nothing can be downloaded. Reinstall Medusa Bench, then try again.";
 
 /// Runs the online PresentMon fetch through an injected runner (tests pass a fake
 /// instead of starting a process). `helper` None means the helper file is absent.
@@ -1134,8 +1137,12 @@ fn shell_open_web(url: &str) -> bool {
 // is already approved, in which case it finishes and saves the delete keys
 // (L5; the helper also has its own hard deadline).
 
-/// The launcher's bound for one upload: the longest approval code (900 s)
-/// plus time to send one file. Past it the helper tree is stopped.
+/// The launcher's bound for an upload that is not approved yet: the longest approval
+/// code (900 s) plus the session request, with room to spare. Past it a helper that is
+/// still waiting for its approval is stopped. An approved helper is never stopped: it
+/// sends up to [`UPLOAD_MAX_FILES`] files under its own hard deadline (35 minutes, see
+/// `UPLOAD_HARD_DEADLINE` in `mbench_fetch.rs`); past this bound the window only says
+/// it is taking longer (`Progress::overdue`).
 pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
 /// After Cancel, how long the watcher waits for an `APPROVED` line already
@@ -1165,7 +1172,8 @@ where
 }
 
 /// Most share files one upload carries (the helper's limit: one run of up to six parts).
-pub const UPLOAD_MAX_FILES: usize = 6;
+/// 0.1.5: one source: the reader's copy of the helper's cap, which a test ties to the helper.
+pub const UPLOAD_MAX_FILES: usize = crate::upload::HELPER_MAX_FILES;
 
 /// The helper's command line for the share files of one run, exactly as it
 /// documents: `upload --file <path> [--file <path> ...]` (0.1.2: every part of
@@ -1223,11 +1231,17 @@ impl Drop for UploadRun {
     }
 }
 
+/// Tests: [`spawn_upload_n`] for one file.
+#[cfg(test)]
+pub(crate) fn spawn_upload(exe: &Path, argv: &[OsString], timeout: Duration) -> io::Result<UploadRun> {
+    spawn_upload_n(exe, argv, timeout, 1)
+}
+
 /// Start the upload of one run's share files with the helper beside `mbench.exe`.
 pub fn start_upload(host: &Host, files: &[PathBuf]) -> Result<UploadRun, &'static str> {
     let helper = fetch_helper(host).ok_or(UPLOAD_NO_HELPER)?;
     let argv = upload_argv(files).ok_or(UPLOAD_BAD_FILE)?;
-    spawn_upload(&helper, &argv, UPLOAD_TIMEOUT).map_err(|_| UPLOAD_NOT_STARTED)
+    spawn_upload_n(&helper, &argv, UPLOAD_TIMEOUT, files.len()).map_err(|_| UPLOAD_NOT_STARTED)
 }
 
 /// Start `exe argv` as an upload helper: no shell, no window, stdin a pipe
@@ -1238,10 +1252,12 @@ pub fn start_upload(host: &Host, files: &[PathBuf]) -> Result<UploadRun, &'stati
 /// approval the helper ends itself when the stdin pipe closes. A supervisor
 /// thread stops the job on Cancel, on a contract break and past `timeout`
 /// (all before approval only), then writes the final word into the progress.
-pub(crate) fn spawn_upload(exe: &Path, argv: &[OsString], timeout: Duration) -> io::Result<UploadRun> {
+/// 0.1.4: `files` is the number of share files sent (the helper prints one `RESULT`
+/// line per file; the reader expects exactly that many).
+pub(crate) fn spawn_upload_n(exe: &Path, argv: &[OsString], timeout: Duration, files: usize) -> io::Result<UploadRun> {
     use crate::upload::{read_answer, Finish, Progress};
     use std::sync::atomic::{AtomicBool, Ordering};
-    let progress = Arc::new(Mutex::new(Progress::default()));
+    let progress = Arc::new(Mutex::new(Progress::expecting(files)));
     let cancel = Arc::new(AtomicBool::new(false));
     let (p, c) = (Arc::clone(&progress), Arc::clone(&cancel));
     let (exe, argv) = (exe.to_path_buf(), argv.to_vec());

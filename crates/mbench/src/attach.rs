@@ -124,6 +124,9 @@ pub mod codes {
     /// The screen is off: refused before the countdown, or the run result (and the
     /// window exclusion) when the capture saw no frames while the screen was off.
     pub const DISPLAY_OFF: &str = crate::director_run::codes::DISPLAY_OFF;
+    /// 0.1.5: a Windows Remote Desktop session (the pack run's code and sentence): refused
+    /// before the countdown, and named first when a capture saw no frames.
+    pub const REMOTE_DESKTOP: &str = crate::director_run::codes::REMOTE_DESKTOP;
 }
 
 /// PresentMon's code for a capture in which the game presented no frames at all.
@@ -134,7 +137,7 @@ pub const TOO_FEW_FRAMES: &str = "The game showed too few frames in the window. 
 
 /// Every code, for the catalogue check.
 #[cfg(test)]
-pub const ALL_CODES: [&str; 25] = [
+pub const ALL_CODES: [&str; 26] = [
     codes::ARGS,
     codes::PID_REFUSED,
     codes::OTHER_SESSION,
@@ -159,6 +162,7 @@ pub const ALL_CODES: [&str; 25] = [
     codes::FEW_FRAMES,
     codes::NO_FRAMES,
     codes::DISPLAY_OFF,
+    codes::REMOTE_DESKTOP,
     "OK",
 ];
 
@@ -191,6 +195,7 @@ pub fn sentence(code: &str) -> &'static str {
         codes::FEW_FRAMES => "The game showed too few frames in the window. The usual reasons: the game window is minimised or covered, or the game is paused in a state that draws nothing.",
         codes::NO_FRAMES => "No frames were seen in this window.",
         codes::DISPLAY_OFF => crate::director_run::DISPLAY_OFF_MESSAGE,
+        codes::REMOTE_DESKTOP => crate::director_run::REMOTE_DESKTOP_MESSAGE,
         _ => "Unknown code.",
     }
 }
@@ -292,6 +297,8 @@ pub trait Host {
     fn session_ok(&self) -> bool;
     /// The console display is reported off (`Unknown` is not off: fail open).
     fn display_off(&self) -> bool;
+    /// 0.1.5: a Windows Remote Desktop session (the console screen then also reads off).
+    fn remote_session(&self) -> bool;
     fn own_pid(&self) -> u32;
     /// Folders of our own install (the program's folder and its app root).
     fn own_install(&self) -> Vec<PathBuf>;
@@ -635,6 +642,11 @@ fn still_bound(host: &dyn Host, target: &Target, gt: &GameTarget) -> bool {
 /// changed before the capture.
 pub fn measure(args: &Args, target: &Target, host: &dyn Host, clock: &dyn Clock) -> Result<Measured, Refusal> {
     host.pm_ready().map_err(|c| Refusal::with(codes::PRESENTMON_UNAVAILABLE, c))?;
+    // 0.1.5: Remote Desktop first, with its own sentence (as the pack run does): under RDP
+    // the console screen also reads off, which said "The screen is off".
+    if host.remote_session() {
+        return Err(Refusal::new(codes::REMOTE_DESKTOP));
+    }
     // A screen that is off shows no frames, so PresentMon would see none.
     if host.display_off() {
         return Err(Refusal::new(codes::DISPLAY_OFF));
@@ -694,7 +706,9 @@ pub fn measure(args: &Args, target: &Target, host: &dyn Host, clock: &dyn Clock)
     // again; a screen that is off or a locked Windows is the reason (instead of the
     // generic capture failure).
     let screen_reason = if cap.code == PM_NO_FRAMES_CODE && host.bound_alive() {
-        if host.display_off() {
+        if host.remote_session() {
+            Some(codes::REMOTE_DESKTOP)
+        } else if host.display_off() {
             Some(codes::DISPLAY_OFF)
         } else if !host.session_ok() {
             Some(codes::SESSION_LOCKED)
@@ -902,7 +916,7 @@ pub fn summary_text(m: &Measured) -> String {
         )),
         None => o.push_str(&format!("combined: none. {}: {}\n", codes::NO_VALID_WINDOW, sentence(codes::NO_VALID_WINDOW))),
     }
-    if [codes::TARGET_LOST, codes::DISPLAY_OFF, codes::SESSION_LOCKED, codes::FOCUS_LOST].contains(&m.result_code()) {
+    if [codes::TARGET_LOST, codes::DISPLAY_OFF, codes::REMOTE_DESKTOP, codes::SESSION_LOCKED, codes::FOCUS_LOST].contains(&m.result_code()) {
         o.push_str(&format!("result: {}: {}\n", m.result_code(), m.result_message()));
     } else if m.focus_lost_with_frames() {
         o.push_str(&format!("note: {FOCUS_LOST_CAPTURED}\n"));
@@ -1065,6 +1079,10 @@ impl Host for OsHost {
 
     fn display_off(&self) -> bool {
         mbench_sweep::screen::console_display().is_off()
+    }
+
+    fn remote_session(&self) -> bool {
+        mbench_sweep::screen::remote_session()
     }
 
     fn own_pid(&self) -> u32 {
@@ -1321,6 +1339,8 @@ mod tests {
         /// The answers of successive screen reads (empty: on); the reads made.
         screen_off: RefCell<Vec<bool>>,
         screen_reads: Cell<u32>,
+        /// 0.1.5: a Remote Desktop session.
+        remote: Cell<bool>,
     }
 
     impl<'c> FakeHost<'c> {
@@ -1343,6 +1363,7 @@ mod tests {
                 lines: RefCell::new(Vec::new()),
                 screen_off: RefCell::new(Vec::new()),
                 screen_reads: Cell::new(0),
+                remote: Cell::new(false),
             }
         }
     }
@@ -1350,6 +1371,9 @@ mod tests {
     impl Host for FakeHost<'_> {
         fn session_ok(&self) -> bool {
             self.session
+        }
+        fn remote_session(&self) -> bool {
+            self.remote.get()
         }
         fn display_off(&self) -> bool {
             self.screen_reads.set(self.screen_reads.get() + 1);
@@ -1544,6 +1568,20 @@ mod tests {
 
     /// G-2: a screen that is off refuses before the countdown (nothing captured);
     /// a no-frame capture leads with DISPLAY_OFF only when the recheck says off.
+    /// 0.1.5: under Remote Desktop the screen also reads off; attach names Remote Desktop with
+    /// the pack run's sentence before the countdown (nothing captured), and before the screen.
+    #[test]
+    fn remote_desktop_is_named_before_the_screen() {
+        let c = FakeClock::new();
+        let h = FakeHost::new(&c);
+        h.remote.set(true);
+        h.screen_off.borrow_mut().push(true);
+        assert_eq!(run(&args(2, 5), &h, &c).unwrap_err(), Refusal::new(codes::REMOTE_DESKTOP));
+        assert_eq!(h.asked_seconds.get(), None, "no capture started");
+        assert_eq!(h.screen_reads.get(), 0, "Remote Desktop is checked first");
+        assert_eq!(sentence(codes::REMOTE_DESKTOP), crate::director_run::REMOTE_DESKTOP_MESSAGE);
+    }
+
     #[test]
     fn display_off_refuses_first_and_explains_a_no_frame_capture() {
         let too_short = || CaptureOut { code: "PM_CAPTURE_TOO_SHORT", summary: None, series: None, diag: None };

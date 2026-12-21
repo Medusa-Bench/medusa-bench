@@ -6,20 +6,25 @@
 //! key is the one a single-pack launch would give) and `session-part.json`
 //! linking it to the launch folder. The launch folder itself keeps the raw
 //! logs and a `session.json`; it has no `pack-run.json`, so it is never scored.
+//! 0.1.4: both files carry the benchmark's random id, test word and explosions
+//! flag ([`mbench_score::session::Tag`]), so the share files of the parts say
+//! they are one benchmark. A one-part launcher benchmark gets the same in its
+//! run folder's `session-part.json` ([`write_single`]).
 
 use mbench_detect::fsread::read_capped;
 use mbench_detect::out;
 use mbench_pack::manifest::hex;
 use mbench_pack::session::{slice_director_log, slice_windows_json, PartSpan};
 use mbench_score::record::{PackRunRecord, FILE as RECORD_FILE};
+use mbench_score::session::{part_doc, Tag};
 use mbench_vicehook::director_log::{self, HostFacts, DRIVE_CODES, PLAYER_CODES};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
 const CAP: u64 = 64 * 1024 * 1024;
 /// The launch folder's session index (replaces `pack-run.json` there).
-pub const SESSION_FILE: &str = "session.json";
-pub const PART_FILE: &str = "session-part.json";
+pub const SESSION_FILE: &str = mbench_score::session::SESSION_FILE;
+pub const PART_FILE: &str = mbench_score::session::PART_FILE;
 
 /// Codes the director-log analysis derives from one scene's own lines (stalls,
 /// budget, timer checks, readbacks, motion, density, drive and player bits).
@@ -119,26 +124,28 @@ pub struct Split {
     pub notes: Vec<String>,
 }
 
+/// 0.1.4: a one-part benchmark's (or one launch of a benchmark run one launch per
+/// part) `session-part.json` in its run folder: its place and the benchmark's tag,
+/// no launch folder. Best effort; `true` when written.
+pub fn write_single(dir: &Path, tag: &Tag, part: u8, of: u8) -> bool {
+    put(dir, PART_FILE, (serde_json::to_string_pretty(&part_doc(None, usize::from(part), usize::from(of), Some(tag))).expect("serialize") + "\n").as_bytes()).is_ok()
+}
+
 /// Write one folder per part next to `launch_dir` (`<name>-p1`, `-p2`, ...).
 /// Best effort like `record_run`: the launch has happened; a part that cannot be
 /// written is skipped. Each part holds only its own scenes' pictures, renumbered
-/// from 0 like its director log.
-pub fn split(launch_dir: &Path, rec: &PackRunRecord, spans: &[PartSpan]) -> Split {
+/// from 0 like its director log. `tag` is the benchmark's (one id for every part).
+pub fn split(launch_dir: &Path, rec: &PackRunRecord, spans: &[PartSpan], tag: &Tag) -> Split {
     let mut made = Split::default();
     let Some(parent) = launch_dir.parent() else { return made };
     let name = launch_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let director = text(&launch_dir.join("vh").join("lbench-director.log"));
-    let _ = put(
-        launch_dir,
-        SESSION_FILE,
-        (serde_json::to_string_pretty(&json!({
-            "schema": "mbench-session/1",
-            "parts": spans.iter().enumerate().map(|(i, s)| json!({"folder": format!("{name}-p{}", i + 1), "pack_id": s.pack_id, "first_scene": s.first_scene, "scenes": s.scenes})).collect::<Vec<_>>(),
-        }))
-        .expect("serialize")
-            + "\n")
-            .as_bytes(),
-    );
+    let mut index = json!({
+        "schema": mbench_score::session::SESSION_SCHEMA,
+        "parts": spans.iter().enumerate().map(|(i, s)| json!({"folder": format!("{name}-p{}", i + 1), "pack_id": s.pack_id, "first_scene": s.first_scene, "scenes": s.scenes})).collect::<Vec<_>>(),
+    });
+    tag.put(&mut index);
+    let _ = put(launch_dir, SESSION_FILE, (serde_json::to_string_pretty(&index).expect("serialize") + "\n").as_bytes());
     for (i, s) in spans.iter().enumerate() {
         let Ok(dir) = out::ensure_dir_in(parent, &format!("{name}-p{}", i + 1)) else { continue };
         // Raw files of the launch (summary, input script, ...), then the per-scene ones sliced.
@@ -163,7 +170,7 @@ pub fn split(launch_dir: &Path, rec: &PackRunRecord, spans: &[PartSpan]) -> Spli
             .filter(|k| read_capped(&launch_dir.join(format!("scene-{}.png", s.first_scene + k)), CAP).is_ok_and(|b| put(&dir, &format!("scene-{k}.png"), &b).is_err()))
             .map(|k| (k + 1).to_string())
             .collect();
-        let mut part = json!({"schema": "mbench-session-part/1", "launch_folder": name, "part": i + 1, "of": spans.len()});
+        let mut part = part_doc(Some(&name), i + 1, spans.len(), Some(tag));
         if !failed.is_empty() {
             let note = format!("Part {} ({}): the picture of scene {} could not be saved in this part's folder, so it has no picture there.", i + 1, s.pack_id, failed.join(", "));
             part["notes"] = json!([note]);
@@ -183,6 +190,10 @@ pub fn split(launch_dir: &Path, rec: &PackRunRecord, spans: &[PartSpan]) -> Spli
 mod tests {
     use super::*;
 
+    fn tag() -> Tag {
+        Tag { id: "00112233445566778899aabbccddeeff".into(), test: "standard".into(), explosions: false }
+    }
+
     #[test]
     fn split_writes_a_scoreable_folder_per_part() {
         let tmp = mbench_testkit::temp();
@@ -201,7 +212,7 @@ mod tests {
             mbench_score::record::SceneMeta { scene: 0, time_min: Some(720), population: None, pair: None, motion: None },
             mbench_score::record::SceneMeta { scene: 2, time_min: Some(1320), population: Some(mbench_score::metrics::CrowdBand::Sterile), pair: None, motion: None },
         ]);
-        let made = split(&launch, &rec, &spans).dirs;
+        let made = split(&launch, &rec, &spans, &tag()).dirs;
         assert_eq!(made.len(), 2);
         assert!(launch.join(SESSION_FILE).exists() && !launch.join(RECORD_FILE).exists(), "the launch folder is not a scored run");
         let r1 = PackRunRecord::parse(&std::fs::read_to_string(made[1].join(RECORD_FILE)).unwrap()).expect("parses");
@@ -218,6 +229,29 @@ mod tests {
         assert_eq!(r0.unscored_positions, vec![0]);
         assert_eq!((r0.scenes.len(), r0.scenes[0].scene), (1, 0));
         assert!(!made[0].join("scene-2.png").exists() && !made[1].join("scene-2.png").exists(), "no part keeps the launch's numbering");
+        // 0.1.4: the launch folder and every part carry the benchmark's one id, and each
+        // part reads its own place in it.
+        let index: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(launch.join(SESSION_FILE)).unwrap()).unwrap();
+        assert_eq!(Tag::of(&index), Some(tag()));
+        assert_eq!(index["parts"][1]["folder"], "director-1797255638489-p2");
+        for (k, d) in made.iter().enumerate() {
+            let part: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join(PART_FILE)).unwrap()).unwrap();
+            assert_eq!((part["schema"].as_str(), part["launch_folder"].as_str(), Tag::of(&part)), (Some("mbench-session-part/1"), Some("director-1797255638489"), Some(tag())));
+            assert_eq!(mbench_score::session::of_dir(d), tag().session(k as u8 + 1, 2));
+        }
+    }
+
+    /// 0.1.4: a one-part benchmark's run folder gets its place and tag, no launch folder.
+    #[test]
+    fn a_single_part_benchmark_gets_its_tag() {
+        let tmp = mbench_testkit::temp();
+        let d = mbench_testkit::mkdir(tmp.path(), "director-1797255638491");
+        let t = Tag { test: "explosions".into(), explosions: true, ..tag() };
+        assert!(write_single(&d, &t, 1, 1));
+        let part: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join(PART_FILE)).unwrap()).unwrap();
+        assert!(part.get("launch_folder").is_none());
+        assert_eq!(mbench_score::session::of_dir(&d), t.session(1, 1));
+        assert!(!write_single(&d, &t, 1, 1), "never replaces the file");
     }
 
     /// 0.1.3 fault: every part's pack-run.json carried the launch's whole code list
@@ -250,7 +284,7 @@ mod tests {
             PartSpan { pack_id: "b".into(), pack_sha256: [2; 32], first_scene: 2, scenes: 1, unscored: vec![], stress: vec![], routes: vec![] },
         ];
         let rec = PackRunRecord::new("a+b", &"0".repeat(64), 1797255638490, Some(0)).with_codes(&["DIRECTOR_STALL", "PM_NOT_CAPTURED"]);
-        let made = split(&launch, &rec, &spans).dirs;
+        let made = split(&launch, &rec, &spans, &tag()).dirs;
         assert_eq!(made.len(), 2);
         let codes = |d: &Path| PackRunRecord::parse(&std::fs::read_to_string(d.join(RECORD_FILE)).unwrap()).unwrap().codes;
         assert_eq!(codes(&made[0]), ["DIRECTOR_STALL", "PM_NOT_CAPTURED"], "the stall was in part 1's scene");
@@ -279,7 +313,7 @@ mod tests {
         let span = |id: &str, first: u16, scenes: u16| PartSpan { pack_id: id.into(), pack_sha256: [first as u8; 32], first_scene: first, scenes, unscored: vec![], stress: vec![], routes: vec![] };
         let spans = vec![span("v02", 0, 3), span("v02-drive", 3, 1), span("v02-combat", 4, 1)];
         let rec = PackRunRecord::new("v02+v02-drive+v02-combat", &"0".repeat(64), 1797555404150, Some(0));
-        let made = split(&launch, &rec, &spans);
+        let made = split(&launch, &rec, &spans, &tag());
         assert_eq!(made.dirs.len(), 3);
         assert!(made.notes.is_empty(), "{:?}", made.notes);
         let pictures = |d: &Path| {
@@ -311,7 +345,7 @@ mod tests {
         mbench_testkit::put(&root, "director-1797555404150-p2/scene-0.png", b"stale");
         let span = |id: &str, first: u16| PartSpan { pack_id: id.into(), pack_sha256: [first as u8; 32], first_scene: first, scenes: 1, unscored: vec![], stress: vec![], routes: vec![] };
         let rec = PackRunRecord::new("a+b", &"0".repeat(64), 1797555404150, Some(0));
-        let made = split(&launch, &rec, &[span("a", 0), span("b", 1)]);
+        let made = split(&launch, &rec, &[span("a", 0), span("b", 1)], &tag());
         assert_eq!(made.dirs.len(), 2, "the part is still made");
         assert_eq!(made.notes.len(), 1, "{:?}", made.notes);
         assert!(made.notes[0].starts_with("Part 2 (b): the picture of scene 1 could not be saved"), "{}", made.notes[0]);

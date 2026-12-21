@@ -385,7 +385,7 @@ pub fn still_line(st: &StillStats) -> String {
 /// Camera motion coverage: yaw span, rates, translation, FOV range and path/window seconds.
 pub fn motion_line(m: &MotionMeta) -> String {
     format!(
-        "Camera motion: yaw span {:.1} deg, angular rate {:.2} deg/s mean, {:.2} deg/s max, translation {:.2} m/s mean, {:.2} m/s max, FOV {:.1}-{:.1} deg, path {:.1} s in a {} s window",
+        "Camera motion: yaw span {:.1} deg, angular rate {:.2} deg/s mean, {:.2} deg/s max, translation {:.2} m/s mean, {:.2} m/s max, FOV {:.1}-{:.1} deg, path {:.1} s in a {} s measured stretch",
         m.yaw_span_deg, m.angular_rate_mean_deg_s, m.angular_rate_max_deg_s, m.translation_mean_mps, m.translation_max_mps, m.fov_min_deg, m.fov_max_deg, m.path_s, m.window_s
     )
 }
@@ -573,7 +573,7 @@ pub fn plain_code(code: &str) -> String {
         "DIRECTOR_REFUSED" => "the scripted run was refused a step".into(),
         "RUN_STOPPED" => "you stopped the run early; the scenes measured are kept".into(),
         "NO_METER" => "no frame-rate data was recorded".into(),
-        "NO_WINDOWS" => "no measurement window was found".into(),
+        "NO_WINDOWS" => "no measured stretch was found".into(),
         "ANCHOR_UNREACHED" => "the scene location could not be reached on this save; the scene was skipped".into(),
         c => c.to_lowercase().replace('_', " "),
     }
@@ -669,7 +669,7 @@ fn warnings(c: &Card, pack_id: &str, have_pm: bool) -> Vec<String> {
     for s in c.scenes.iter().filter(|s| s.vram_drop) {
         let who = note_scene(pack_id, s.scene);
         let who = who.strip_prefix("Scene ").map_or_else(|| who.replacen("Check", "check", 1), |r| format!("scene {r}"));
-        add(format!("VRAM drop in {who}: the card's memory budget fell 5 % or more during a window, so its fps may be lower for that reason"));
+        add(format!("VRAM drop in {who}: the card's memory budget fell 5 % or more during a measured stretch, so its fps may be lower for that reason"));
     }
     for l in &c.launches {
         for e in &l.excluded {
@@ -746,7 +746,8 @@ fn setup_lines(c: &Card, gpu_source: GpuSource) -> Vec<(String, String)> {
     if let Some(d) = &c.pdh {
         add("CPU load", d.cpu_avg_pct.map(|a| d.cpu_busiest_core_avg_pct.map_or(format!("{a:.0} % average"), |b| format!("{a:.0} % avg, busiest core {b:.0} %"))));
         let gb = |mb: f64| format!("{:.1} GB", mb / 1024.0);
-        let ram = d.ram_used_peak_mb.map(|r| d.ram_total_mb.map_or(format!("RAM {}", gb(r)), |t| format!("RAM {} of {} GB", gb(r).trim_end_matches(" GB"), t / 1024)));
+        // 0.1.5: the installed size with the one memory rule (the share file's bucket).
+        let ram = d.ram_used_peak_mb.map(|r| d.ram_total_mb.map_or(format!("RAM {}", gb(r)), |t| format!("RAM {} of {}", gb(r).trim_end_matches(" GB"), crate::pages::ram_text(t))));
         let both = [ram, d.vram_peak_mb.map(|v| format!("GPU memory {}", gb(v)))].into_iter().flatten().collect::<Vec<_>>().join(", ");
         add("Peak memory", Some(both));
     }
@@ -2129,7 +2130,7 @@ mod tests {
         for want in [
             "Frame times: p50 12.34 ms, p90 18.44 ms, p95 21.04 ms, p99.9 40.24 ms, min frame 21.3 fps, over 33 ms 2.1 %, over 50 ms 0.4 %, worst 1 s 28.4 fps",
             "Still luma: mean 42.3, dark <8 12.5 %, bright >250 0.8 %, saturated-bright 3.1 %, frame generation tag on",
-            "Camera motion: yaw span 180.0 deg, angular rate 12.30 deg/s mean, 45.00 deg/s max, translation 3.20 m/s mean, 8.90 m/s max, FOV 75.0-110.0 deg, path 30.0 s in a 30 s window",
+            "Camera motion: yaw span 180.0 deg, angular rate 12.30 deg/s mean, 45.00 deg/s max, translation 3.20 m/s mean, 8.90 m/s max, FOV 75.0-110.0 deg, path 30.0 s in a 30 s measured stretch",
             "VRAM headroom: peak 88.5 % of budget (12400 of 16384 MB), 5.2 s above 90 % (17.3 % of 30.0 s), budget drops 1",
             "VRAM headroom: peak 61.0 % of budget (10000 of 16384 MB), 0.0 s above 90 % (0.0 % of 60.0 s), budget drops 0",
             "Frame generation ratio (displayed / rendered): 1.42x",

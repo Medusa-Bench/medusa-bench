@@ -85,7 +85,18 @@ Refusal codes: `FETCH_USAGE`, `UPLOAD_DISABLED`, `UPLOAD_FILE_INVALID`, `UPLOAD_
 `UPLOAD_NOT_A_RESULT`, `UPLOAD_PARTIAL`, `UPLOAD_NOT_VALID`, `UPLOAD_PRIVACY`, `UPLOAD_SAME_FILE`,
 `UPLOAD_TOKEN_FOLDER`, `UPLOAD_NETWORK`, `UPLOAD_SESSION_FAILED`, `UPLOAD_RATE_LIMITED`, `UPLOAD_BAD_ANSWER`,
 `UPLOAD_REDIRECT`, `UPLOAD_SESSION_LOST`, `UPLOAD_EXPIRED`, `UPLOAD_TIMEOUT`, `UPLOAD_REJECTED`,
-`UPLOAD_TOKEN_NOT_SAVED`. Nothing goes to stderr. The ticket stays in memory; a new result's delete token is
+`UPLOAD_TOKEN_NOT_SAVED`, and (0.1.5) one code per reason the site gives for a part that cannot join its
+benchmark (409 `session_conflict`): `UPLOAD_CONFLICT_TEST`, `UPLOAD_CONFLICT_PART_COUNT`,
+`UPLOAD_CONFLICT_PACK`, `UPLOAD_CONFLICT_PART`, `UPLOAD_CONFLICT_SETUP`, `UPLOAD_CONFLICT_FULL`,
+`UPLOAD_CONFLICT_EXPIRED`, and `UPLOAD_CONFLICT` for a reason this helper does not know (the site's word is
+never echoed). Before 0.1.5 the helper printed the general rejection code for all of them.
+
+The sentence after the code is for a person reading the helper's output by hand. The launcher never shows
+it: it keeps only the code and shows its own fixed sentence for it (a code it does not know, for example
+from a newer helper, gets a general sentence; any other `UPLOAD_CONFLICT_*` code gets the general sentence
+for a part that cannot join). So a new reason needs a new code here and a sentence in the launcher
+(`crates/mbench-ui/src/upload.rs`); `crates/mbench-ui/testdata/helper-upload-conflict.txt` holds the helper's
+real output for each reason, and tests on both sides check it. Nothing goes to stderr. The ticket stays in memory; a new result's delete token is
 written to `%LOCALAPPDATA%\mbench\upload-tokens\<id>.json` (`mbench-upload-token/1`, protected folder) and
 never printed. Redirects are never followed (any 3xx is a refusal), a POST is never retried, polling stops
 at the code's lifetime, and every answer is capped (4 KiB session/poll, 32 KiB upload) and parsed strictly.

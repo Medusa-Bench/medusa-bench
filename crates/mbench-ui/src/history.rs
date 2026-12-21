@@ -248,8 +248,10 @@ pub struct HistoryEntry {
     /// True when this entry groups several parts of one session launch.
     pub chained: bool,
     // Display-ready summary of the entry as a whole. A chained session has no
-    // combined score/fps aggregate (each part keeps its own pack, scene table and
-    // score), so these stay None / "-" and the UI shows the parts; no number is invented.
+    // numeric score/fps aggregate here (each part keeps its own pack, scene table and
+    // score), so the numbers stay None; 0.1.5: its texts show the benchmark's combined
+    // score, FPS and 1% low with the Results page's own rule (`combine_reports`), or "-"
+    // when the parts cannot be combined. No number is invented.
     pub score: Option<f64>,
     pub rendered_fps: Option<f64>,
     pub overall_fps: Option<f64>,
@@ -512,6 +514,7 @@ fn entry_from_session(date: &str, date_dir: &Path, base_name: &str, ms: u64, dec
     let mut quick = false;
     let mut personal = false;
     let mut settings: Vec<String> = Vec::new();
+    let mut reports: Vec<report::Report> = Vec::new();
     for (folder, declared_pack) in declared {
         let pdir = date_dir.join(folder);
         if !plain(&pdir) {
@@ -532,6 +535,7 @@ fn entry_from_session(date: &str, date_dir: &Path, base_name: &str, ms: u64, dec
         }
         let rep = report::load(&pdir, rec.tz_offset_min);
         let part = part_from_report(&pdir, &rep, &rec);
+        reports.push(rep);
         if !have_launch {
             launch_ms = rec.launch_utc_ms;
             tz_min = rec.tz_offset_min;
@@ -583,6 +587,13 @@ fn entry_from_session(date: &str, date_dir: &Path, base_name: &str, ms: u64, dec
         let key = first.comparability.clone()?;
         parts.iter().all(|p| p.comparability.as_deref() == Some(key.as_str())).then_some(key)
     });
+    // 0.1.5: one benchmark, one score: the Results page's combined numbers, not "N parts".
+    let combined = (!reports.is_empty()).then(|| crate::ui::combine_reports(&reports.iter().collect::<Vec<_>>()));
+    let combined_partial = missing > 0 || combined.as_ref().is_some_and(|c| c.partial);
+    let (score_text, fps_text, low1_text) = match &combined {
+        Some(c) if c.score.is_some() => (score_str(c.score, combined_partial), fmt1(c.fps), fmt1(c.low1)),
+        _ => ("-".to_string(), "-".to_string(), "-".to_string()),
+    };
     Some(HistoryEntry {
         when,
         launch_ms,
@@ -602,9 +613,9 @@ fn entry_from_session(date: &str, date_dir: &Path, base_name: &str, ms: u64, dec
         overall_fps: None,
         low1_fps: None,
         p99_ms: None,
-        score_text: "-".to_string(),
-        fps_text: "-".to_string(),
-        low1_text: "-".to_string(),
+        score_text,
+        fps_text,
+        low1_text,
         settings_label: settings.join(" / "),
         comparability,
         fps_basis: None,
@@ -886,7 +897,9 @@ mod tests {
             assert!(!p.partial);
         }
         assert_eq!((e.score, e.rendered_fps, e.overall_fps, e.low1_fps, e.p99_ms), (None, None, None, None, None), "no invented session aggregate");
-        assert_eq!((e.score_text.as_str(), e.fps_text.as_str(), e.low1_text.as_str()), ("-", "-", "-"));
+        // 0.1.5: one benchmark, one score: the texts carry the Results page's combined numbers
+        // (`combine_reports`); the fixture parts record no 1% low, so that stays "-".
+        assert_eq!((e.score_text.as_str(), e.fps_text.as_str(), e.low1_text.as_str()), ("80.2", "48.1", "-"));
         assert_eq!(e.status, HistoryStatus::Valid);
         assert!(e.status_text.contains("3 parts"), "{}", e.status_text);
         // Display strings never carry paths.

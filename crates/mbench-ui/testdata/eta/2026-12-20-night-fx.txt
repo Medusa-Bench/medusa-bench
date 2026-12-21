@@ -1,0 +1,38 @@
+# One real run as the launcher saw it: launch time (ms) of each stage line, stage, scene
+# index (- for none). Timings and stage and scene numbers only.
+parts v02-night-flight v02-night-highway-drive v02-night-city-drive v02-fx-combat-cam
+scenes 6
+142136 loading_world -
+180296 loading_scene 0
+182310 moving_to_scene 0
+185322 loading_scene 0
+188324 settling 0
+193328 measuring 0
+253435 loading_scene 1
+255439 moving_to_scene 1
+258475 loading_scene 1
+261486 settling 1
+306607 measuring 1
+366992 loading_scene 2
+368996 moving_to_scene 2
+371999 loading_scene 2
+375016 settling 2
+420289 measuring 2
+479833 loading_scene 3
+481845 moving_to_scene 3
+484856 working 3
+487883 settling 3
+497955 measuring 3
+558157 working 3
+561163 loading_scene 4
+563170 moving_to_scene 4
+566198 working 4
+569205 settling 4
+579275 measuring 4
+638627 working 4
+642653 loading_scene 5
+644663 moving_to_scene 5
+647666 loading_scene 5
+650669 settling 5
+660687 measuring 5
+720975 done -

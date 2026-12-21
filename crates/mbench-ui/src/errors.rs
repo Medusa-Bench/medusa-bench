@@ -409,6 +409,7 @@ mod uiwire_tests {
                     Some(s) => s.trim_end_matches('"').to_string(),
                     None if v.ends_with("::SESSION_LOCKED") => "SESSION_LOCKED".to_string(),
                     None if v.ends_with("::DISPLAY_OFF") => "DISPLAY_OFF".to_string(),
+                    None if v.ends_with("::REMOTE_DESKTOP") => "REMOTE_DESKTOP".to_string(),
                     None if v == "mbench_score::display::FOCUS_LOST" => mbench_score::display::FOCUS_LOST.to_string(),
                     None => panic!("attach.rs: unresolved code constant {name} = {v}; teach this test the alias"),
                 };

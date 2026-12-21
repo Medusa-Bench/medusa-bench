@@ -32,7 +32,7 @@ pub(super) struct SceneCard {
 
 /// One combined headline across every part and scene of a multi-part run.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Combined {
+pub(crate) struct Combined {
     pub fps: Option<f64>,
     pub score: Option<f64>,
     pub low1: Option<f64>,
@@ -89,7 +89,7 @@ fn median(vals: &[f64]) -> Option<f64> {
 /// scene, exactly as the per-run score falls back). When the parts differ in
 /// quick mode, preset, comparability key, score basis or personal/fixed mode
 /// the pooled numbers are withheld (the per-part rows still show each part).
-pub(super) fn combine_reports(reports: &[&Report]) -> Combined {
+pub(crate) fn combine_reports(reports: &[&Report]) -> Combined {
     let scenes: Vec<&report::SceneRow> = reports.iter().flat_map(|r| r.scenes.iter()).collect();
     let rendered = !scenes.is_empty() && reports.iter().filter(|r| !r.scenes.is_empty()).all(|r| r.fps_basis == FpsBasis::Rendered);
     let basis = if rendered { FpsBasis::Rendered } else { FpsBasis::Meter };
@@ -289,11 +289,12 @@ impl App {
                 crate::args::EVERY.iter().find(|p| p.pack_id() == r.pack_id.as_str()).and_then(|p| p.scene_names().get(row.scene as usize)).and_then(|k| thumb::scene_art(k))
             });
             let low = row.low1_fps.map(|v| format!("1% low {}", chart::fps_label(v)));
-            let hitch = row.hitches_per_min.map(|v| format!("{v:.1}/min"));
+            // 0.1.5: the rate names itself ("0.0/min" stood alone next to the 1% low).
+            let hitch = row.hitches_per_min.map(|v| format!("{v:.1} stutters/min"));
             let sub = match (low, hitch) {
                 (Some(a), Some(b)) => format!("{a}  {b}"),
                 (Some(a), None) => a,
-                (None, Some(b)) => format!("{b} stutters"),
+                (None, Some(b)) => b,
                 (None, None) => "No frame times recorded".to_string(),
             };
             let name = scene_display(&row.name, row.scene);
@@ -1232,9 +1233,10 @@ impl App {
             }
         });
         let rh = if result_line.is_some() { line_h(13) + 4 } else { 0 };
-        let parts_note = (self.results.len() > 1).then(|| format!("Upload sends all {} parts of this run together. Save share file and Save picture save the part shown; pick another part in the parts table to save it.", self.results.len()));
+        let parts_note = (self.results.len() > 1).then(|| format!("Upload sends this benchmark as one result, with all {} parts. Save share file and Save picture save the part shown; pick another part in the parts table to save it.", self.results.len()));
         let ph = parts_note.as_ref().map_or(0, |t| wrap_h(ui.cv, t, Font::regular(12), inner_w) + 4);
-        let can_export = self.shown.as_ref().is_some_and(|s| s.dir.is_some()) && !self.save_busy && !self.running();
+        // 0.1.5: not while an upload is waiting for its approval or sending (it saves the share file itself).
+        let can_export = self.shown.as_ref().is_some_and(|s| s.dir.is_some()) && !self.save_busy && !self.running() && !self.upload_busy();
         let upload_off = self.upload_off();
         let idle = self.upload_stage == UploadStage::Idle;
         // 0.1.2: a run that cannot be uploaded says why next to the disabled button, before any click.
@@ -1396,14 +1398,23 @@ impl App {
                 }
             }
         }
-        if let Some(r) = p.results.last() {
-            let ok_end = matches!(p.end, Some(End::Ok));
-            let head = if r.existing { "Already on the website" } else if ok_end && p.done { "Uploaded. The result is public on medusabench.com." } else { "Uploaded to medusabench.com" };
-            v.push(Row::Text(head.into(), Font::medium(13), th::OK));
+        // 0.1.4: one benchmark is one result: one link (the first part's; the website opens
+        // the whole benchmark from it), never one line per part.
+        if let Some(r) = p.link() {
+            let head = crate::upload::published_head(p);
+            // 0.1.5: success colour only when every part is on the site; a benchmark that is only
+            // partly there is a warning; while sending it is plain text.
+            let tone = match crate::upload::published_tone(p) {
+                crate::upload::Tone::Ok => th::OK,
+                crate::upload::Tone::Warn => th::WARN,
+                crate::upload::Tone::Plain => th::FG,
+            };
+            v.push(Row::Text(head, Font::medium(13), tone));
             v.push(Row::Gap(2));
             v.push(Row::Text(r.url.clone(), Font::mono(13), th::FG));
             v.push(Row::Gap(8));
-            let b = vec![("upload-open-result", "Open result", if p.done { ButtonKind::Primary } else { ButtonKind::Default }, Act::UploadOpenResult), ("upload-copy-link", "Copy link", ButtonKind::Default, Act::UploadCopyLink)];
+            let open = if p.done && p.all_in() { ButtonKind::Primary } else { ButtonKind::Default };
+            let b = vec![("upload-open-result", "Open result", open, Act::UploadOpenResult), ("upload-copy-link", "Copy link", ButtonKind::Default, Act::UploadCopyLink)];
             v.push(Row::Buttons(b));
             if running {
                 v.push(Row::Gap(8));
@@ -1419,22 +1430,31 @@ impl App {
                 Some(End::Ok) | None => None,
                 // 0.1.2: a validity refusal names the part and its reason when the launcher knows it.
                 Some(End::Refused(c)) if c == "UPLOAD_NOT_VALID" || c == "UPLOAD_PARTIAL" => Some((self.upload_block().unwrap_or_else(|| crate::upload::refusal_text(c).to_string()), th::WARN)),
-                Some(End::Refused(c)) => Some((crate::upload::refusal_text(c).to_string(), th::WARN)),
+                Some(End::Refused(c)) => Some((crate::upload::refusal_line(c, p), th::WARN)),
                 Some(End::Broken(t)) if p.approved && p.results.is_empty() => Some((format!("{t} {MAYBE_ON_SITE}"), th::WARN)),
                 Some(End::Broken(t)) => Some(((*t).to_string(), th::WARN)),
                 Some(End::Cancelled) => Some(("Upload cancelled. The online helper was stopped.".to_string(), th::DIM)),
                 Some(End::TimedOut) => Some(("The upload took too long, so the online helper was stopped.".to_string(), th::WARN)),
                 Some(End::NotStarted(t)) => Some((t.clone(), th::WARN)),
             };
+            let partial = crate::upload::partial(p);
             if let Some((t, c)) = end {
                 if !p.results.is_empty() {
                     v.push(Row::Gap(8));
                 }
                 v.push(Row::Text(t, Font::regular(13), c));
-                if !matches!(p.end, Some(End::Refused(_))) || p.results.is_empty() {
+                // 0.1.5: only part of the benchmark is on the site: "Upload the rest" (also after a
+                // refusal, where the panel used to offer no way on).
+                if !partial && (!matches!(p.end, Some(End::Refused(_))) || p.results.is_empty()) {
                     v.push(Row::Gap(10));
                     v.push(Row::Buttons(vec![("upload-again", "Try again", if p.results.is_empty() { ButtonKind::Primary } else { ButtonKind::Default }, Act::UploadBegin)]));
                 }
+            }
+            if partial {
+                v.push(Row::Gap(10));
+                v.push(Row::Buttons(vec![("upload-rest", "Upload the rest", ButtonKind::Primary, Act::UploadBegin)]));
+                v.push(Row::Gap(4));
+                v.push(Row::Text(crate::upload::UPLOAD_REST_NOTE.into(), Font::regular(12), th::DIM));
             }
         }
         if !self.upload_note.is_empty() {

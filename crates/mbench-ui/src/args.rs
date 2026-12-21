@@ -29,6 +29,9 @@ pub const ONE_LAUNCH_PROBE: &str = "vs-full";
 pub const ONE_LAUNCH_MAX_DRIVES: usize = 4;
 /// The most parts `mbench pack run --session` chains (`mbench_pack::session::MAX_PARTS`).
 pub const ONE_LAUNCH_MAX_PARTS: usize = 8;
+/// 0.1.4: this build of `mbench pack run` knows `--bench`, `--bench-explosions`, `--bench-id`,
+/// `--bench-part` and `--bench-of` (the benchmark a launch belongs to).
+pub const MBENCH_HAS_BENCH_FLAG: bool = true;
 /// The environment variable `mbench` reads the PresentMon path from.
 pub const PRESENTMON_ENV: &str = "MBENCH_PRESENTMON";
 
@@ -217,19 +220,6 @@ impl Pack {
         self.is_drive() || matches!(self, Pack::V02Fx | Pack::V02Combat | Pack::V02NightFx)
     }
 
-    /// Rough share of a chained session's wall time (minutes of the recorded launches, game
-    /// start included), used only to spread the overall progress bar.
-    pub fn weight(self) -> u32 {
-        match self {
-            Pack::V02 => 11,
-            Pack::V02SkyDay | Pack::V02SkyNight => 9,
-            Pack::V02NightFlight => 7,
-            Pack::V02Fx | Pack::V02Combat | Pack::V02NightFx => 5,
-            p if p.is_drive() => 4,
-            _ => 1,
-        }
-    }
-
     /// Scene names for the overlay, from this table only (SECUI-7): the child
     /// never names a scene. Index 0 is scene 1, in the pack's `order`. Beyond
     /// the table the overlay shows no name.
@@ -255,7 +245,7 @@ impl Pack {
     /// What the test does, in plain words (no path, no scene story).
     pub fn plain(self) -> &'static str {
         match self {
-            Pack::V02 => "One quick check that the game renders, then everything moving: fast flights through busy areas, driving in traffic and explosions. The score you can share and compare. About 13 to 15 minutes.",
+            Pack::V02 => "One quick check that the game renders, then everything moving: fast flights through busy areas, driving in traffic and explosions. The score you can share and compare. About 11 to 12 minutes.",
             Pack::V01Full => "Every scene, in order. Gives the score you can share and compare. About 25 minutes.",
             Pack::V02Drive | Pack::V02DriveFast | Pack::V02DriveCity | Pack::V02Fx | Pack::V02Combat => "Part of the Full benchmark.",
             Pack::V02NightFlight | Pack::V02NightHighway | Pack::V02NightCity | Pack::V02NightFx => "Part of the Night benchmark.",
@@ -343,6 +333,17 @@ impl Choice {
         }
     }
 
+    /// 0.1.4: the test word the benchmark records (`--bench`, the share file's `session.test`).
+    pub fn test_word(self) -> &'static str {
+        match self {
+            Choice::Standard => "standard",
+            Choice::Extended => "extended",
+            Choice::Night => "night",
+            Choice::Skyline => "skyline",
+            Choice::ExplosionsOnly => "explosions",
+        }
+    }
+
     /// Whether the Include Explosions box adds a part to this choice.
     pub fn has_explosions_part(self) -> bool {
         !matches!(self, Choice::Skyline)
@@ -385,13 +386,17 @@ impl Choice {
     /// from the pack timelines, plus teleport, streaming and teardown). 0.1.3: corrected from
     /// live 0.1.2 runs, Start click to results page: Extended with explosions 14.9 minutes,
     /// Night with explosions 11.6, City skyline 17.0 (the explosions part adds about 2).
-    /// Standard keeps its estimate (no new measurement contradicts it).
-    /// [`Choice::duration`] as minutes, for the ETA shown before progress gives a rate
-    /// (0.1.3: the overlay showed "ETA --" for the whole first scene).
+    /// 0.1.5: Standard from a live 0.1.5 run: with explosions 12.1 minutes (RUN_START to
+    /// RUN_END 728 s), so about 12, and about 10.5 without (shown 11, rounded up); it had
+    /// Extended's 15/13, although Extended has two drives more.
+    /// [`Choice::duration`] as minutes. (0.1.5: the running ETA comes from `crate::eta`, whose
+    /// scene table gives the same lengths.)
     pub fn minutes(self, explosions: bool) -> u32 {
         match (self, explosions) {
-            (Choice::Standard, true) | (Choice::Extended, true) => 15,
-            (Choice::Standard, false) | (Choice::Extended, false) => 13,
+            (Choice::Standard, true) => 12,
+            (Choice::Standard, false) => 11,
+            (Choice::Extended, true) => 15,
+            (Choice::Extended, false) => 13,
             (Choice::Night, true) => 12,
             (Choice::Night, false) => 10,
             (Choice::Skyline, _) => 17,
@@ -401,8 +406,8 @@ impl Choice {
 
     pub fn duration(self, explosions: bool) -> &'static str {
         match (self, explosions) {
-            (Choice::Standard, true) => "About 15 minutes",
-            (Choice::Standard, false) => "About 13 minutes",
+            (Choice::Standard, true) => "About 12 minutes",
+            (Choice::Standard, false) => "About 11 minutes",
             (Choice::Extended, true) => "About 15 minutes",
             (Choice::Extended, false) => "About 13 minutes",
             (Choice::Night, true) => "About 12 minutes",
@@ -492,6 +497,59 @@ pub fn argv_session(parts: &[Pack], repo: &Path, presentmon: bool, fx_opt_in: bo
     }
     v.extend(setup.extra_args().into_iter().map(OsString::from));
     Some(Ok(v))
+}
+
+/// 0.1.4: the benchmark one press of Start belongs to, passed to every scored launch
+/// of it: the launcher's random id (so the launches of a benchmark run one launch per
+/// part share it), the test word, whether the explosions part is included and, for one
+/// launch of a benchmark run one launch per part, its `(part, of)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bench {
+    pub id: String,
+    pub test: &'static str,
+    pub explosions: bool,
+    pub part: Option<(u8, u8)>,
+}
+
+impl Bench {
+    /// A new benchmark of `choice` with the parts `parts` (a fresh random id).
+    pub fn new(choice: Choice, parts: &[Pack]) -> Bench {
+        Bench { id: mbench_score::share::new_submission_id(), test: choice.test_word(), explosions: parts.iter().any(|p| p.is_fx()), part: None }
+    }
+}
+
+/// `--bench <test> [--bench-explosions] --bench-id <id> [--bench-part <n> --bench-of <m>]`
+/// (only a build that knows the flags gets them; an id that is not 32 lowercase hex, or a
+/// place outside `1 <= part <= of <= 8`, gives nothing).
+pub fn bench_args(b: Option<&Bench>) -> Vec<OsString> {
+    let Some(b) = b.filter(|b| MBENCH_HAS_BENCH_FLAG && mbench_score::share::session_id_ok(&b.id) && mbench_score::share::session_test_ok(b.test)) else { return Vec::new() };
+    if b.part.is_some_and(|(n, m)| !(1..=8).contains(&m) || !(1..=m).contains(&n)) {
+        return Vec::new();
+    }
+    let mut v: Vec<OsString> = vec!["--bench".into(), b.test.into()];
+    if b.explosions {
+        v.push("--bench-explosions".into());
+    }
+    v.extend(["--bench-id".into(), b.id.clone().into()]);
+    if let Some((n, m)) = b.part {
+        v.extend(["--bench-part".into(), n.to_string().into(), "--bench-of".into(), m.to_string().into()]);
+    }
+    v
+}
+
+/// 0.1.4: the test word and explosions flag of a benchmark saved before 0.1.4, from its
+/// declared pack ids (`session.json`): a launcher choice only when the list is exactly that
+/// choice's parts (with or without its explosions part), else `custom`.
+pub fn infer_test(pack_ids: &[String]) -> (String, bool) {
+    for c in CHOICES {
+        for fx in [false, true] {
+            let parts = c.parts(fx);
+            if parts.iter().map(|p| p.pack_id()).eq(pack_ids.iter().map(String::as_str)) {
+                return (c.test_word().to_string(), parts.iter().any(|p| p.is_fx()));
+            }
+        }
+    }
+    ("custom".to_string(), pack_ids.iter().any(|id| EVERY.iter().any(|p| p.is_fx() && p.pack_id() == id)))
 }
 
 /// Maps a raw scene table name to a short display name (plain, no spoilers):
@@ -828,8 +886,8 @@ mod tests {
     #[test]
     fn durations_follow_the_live_runs() {
         let want = [
-            (Choice::Standard, true, "About 15 minutes"),
-            (Choice::Standard, false, "About 13 minutes"),
+            (Choice::Standard, true, "About 12 minutes"),
+            (Choice::Standard, false, "About 11 minutes"),
             (Choice::Extended, true, "About 15 minutes"),
             (Choice::Extended, false, "About 13 minutes"),
             (Choice::Night, true, "About 12 minutes"),
@@ -842,6 +900,43 @@ mod tests {
             assert_eq!(c.duration(fx), d, "{c:?} {fx}");
             assert_eq!(format!("About {} minutes", c.minutes(fx)), d, "the ETA plan matches the shown estimate");
         }
+    }
+
+    /// 0.1.4: the benchmark flags carry the choice's test word, the explosions flag, the
+    /// launcher's id and (one launch per part) the place; a bad id or place gives nothing.
+    #[test]
+    fn bench_args_name_the_benchmark() {
+        let s = |v: Vec<OsString>| v.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(CHOICES.map(|c| c.test_word()), ["standard", "extended", "night", "skyline", "explosions"]);
+        assert!(CHOICES.iter().all(|c| mbench_score::share::session_test_ok(c.test_word())));
+        let b = Bench::new(Choice::Night, &Choice::Night.parts(true));
+        assert!(mbench_score::share::session_id_ok(&b.id) && b.explosions && b.part.is_none());
+        assert!(!Bench::new(Choice::Skyline, &Choice::Skyline.parts(true)).explosions);
+        assert!(Bench::new(Choice::ExplosionsOnly, &Choice::ExplosionsOnly.parts(false)).explosions);
+        assert_eq!(s(bench_args(Some(&b))), ["--bench", "night", "--bench-explosions", "--bench-id", b.id.as_str()]);
+        let one = Bench { part: Some((2, 3)), explosions: false, ..b.clone() };
+        assert_eq!(s(bench_args(Some(&one))), ["--bench", "night", "--bench-id", b.id.as_str(), "--bench-part", "2", "--bench-of", "3"]);
+        assert!(bench_args(None).is_empty());
+        for bad in [Bench { id: "x".into(), ..b.clone() }, Bench { id: b.id.to_uppercase(), ..b.clone() }, Bench { part: Some((4, 3)), ..b.clone() }, Bench { part: Some((1, 9)), ..b.clone() }, Bench { test: "full", ..b.clone() }] {
+            assert!(bench_args(Some(&bad)).is_empty(), "{bad:?}");
+        }
+    }
+
+    /// 0.1.4: an old benchmark's test word comes from its exact part list.
+    #[test]
+    fn old_benchmarks_get_their_test_word_from_the_part_list() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(infer_test(&ids(&["v02", "v02-drive"])), ("standard".into(), false));
+        let ext: Vec<String> = Choice::Extended.parts(true).iter().map(|p| p.pack_id().to_string()).collect();
+        assert_eq!(infer_test(&ext), ("extended".into(), true));
+        let night: Vec<String> = Choice::Night.parts(false).iter().map(|p| p.pack_id().to_string()).collect();
+        assert_eq!(infer_test(&night), ("night".into(), false));
+        let sky: Vec<String> = Choice::Skyline.parts(false).iter().map(|p| p.pack_id().to_string()).collect();
+        assert_eq!(infer_test(&sky), ("skyline".into(), false));
+        // The 0.1.0 explosions pack, another order, or an unknown pack: custom.
+        assert_eq!(infer_test(&ids(&["v02", "v02-drive", "v02-combat"])), ("custom".into(), true));
+        assert_eq!(infer_test(&ids(&["v02-drive", "v02"])), ("custom".into(), false));
+        assert_eq!(infer_test(&ids(&["x"])), ("custom".into(), false));
     }
 
     use super::*;

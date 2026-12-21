@@ -12,7 +12,8 @@
 # Reports:
 #   ERROR  excluded internal paths tracked (docs/ecosystem/, docs/BRIEF.md, docs/OPEN-QUESTIONS.md,
 #          docs/PITCH-DRAFT.md, research/, feedback/, runs/) - must be removed from the public snapshot
-#   ERROR  tracked binaries/logs/env/fixtures-private (exe/dll/pdb/log/zip/asi/env/...)
+#   ERROR  tracked binaries/logs/env/fixtures-private (exe/dll/pdb/log/zip/asi/env/...) and any
+#          path under a top-level target*/ folder (cargo build output)
 #   ERROR  secret-looking strings (GitHub/AWS/Slack-style tokens, private keys, webhook URLs)
 #   ERROR  personal paths/handles (a local game folder path, a personal user folder, a bot folder)
 #   WARN   generic user-folder fixture paths (review; neutral test fixtures are fine)
@@ -97,7 +98,7 @@ function Add-Warn([string]$msg) {
 $excludedExact = @('docs/BRIEF.md', 'docs/OPEN-QUESTIONS.md', 'docs/PITCH-DRAFT.md')
 $excludedPrefixes = @('docs/ecosystem/', 'research/', 'feedback/', 'runs/')
 
-$badFilePattern = '(?i)(\.(exe|dll|pdb|log|zip|7z|rar|msi|asi|env|dmp|stackdump)$|(^|/)\.env($|\.)|(^|/)fixtures-private(/|$)|(^|/)(__pycache__|node_modules)(/|$))'
+$badFilePattern = '(?i)(\.(exe|dll|pdb|log|zip|7z|rar|msi|asi|env|dmp|stackdump)$|(^|/)\.env($|\.)|(^|/)fixtures-private(/|$)|(^|/)(__pycache__|node_modules)(/|$)|^target[^/]*/)'
 $binaryExt = @('.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf',
     '.zip', '.gz', '.exe', '.dll', '.so', '.dylib', '.asi', '.pdb', '.sqlite', '.db', '.mp4', '.wav', '.mp3')
 

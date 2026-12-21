@@ -4,7 +4,8 @@
 #   tools\release\check-diff-hygiene.ps1 [-Base <sha>] [-Head <sha>]
 #
 # 1) Tracked-file guard (whole tree, `git ls-files`): no tracked .exe/.dll/.pdb/.log/.zip/.asi/
-#    .env/.dmp files, no fixtures-private/, __pycache__/ or node_modules/ paths.
+#    .env/.dmp files, no fixtures-private/, __pycache__/ or node_modules/ paths, nothing under a
+#    top-level target*/ folder (cargo build output, whatever CARGO_TARGET_DIR named it).
 # 2) Diff guard (added lines only, Base..Head): reject personal paths/handles (a local game folder
 #    path, a personal user folder, a bot folder) and secret-looking strings (GitHub/AWS/Slack-style
 #    tokens, private key blocks, Discord/Fluxer webhook URLs).
@@ -30,7 +31,7 @@ function Invoke-Git([string[]]$gitArgs) {
     return $out
 }
 
-$badFilePattern = '(?i)(\.(exe|dll|pdb|log|zip|7z|rar|msi|asi|env|dmp|stackdump)$|(^|/)\.env($|\.)|(^|/)fixtures-private(/|$)|(^|/)(__pycache__|node_modules)(/|$))'
+$badFilePattern = '(?i)(\.(exe|dll|pdb|log|zip|7z|rar|msi|asi|env|dmp|stackdump)$|(^|/)\.env($|\.)|(^|/)fixtures-private(/|$)|(^|/)(__pycache__|node_modules)(/|$)|^target[^/]*/)'
 
 # --- 1) Tracked-file guard -------------------------------------------------------------------
 $tracked = @(Invoke-Git @('ls-files'))

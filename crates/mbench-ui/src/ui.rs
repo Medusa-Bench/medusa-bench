@@ -251,6 +251,31 @@ enum Act {
     OpenLink(crate::weblink::Link),
     /// Open the Ko-fi page (only offered while its address is set).
     OpenKofi,
+    /// 0.1.6: open the shown benchmark's page on medusabench.com (from its link files).
+    OnlineOpen,
+    /// 0.1.6: only some parts are on the site: the share window at the upload consent.
+    OnlineUploadRest,
+    /// 0.1.6: History's site cell: open the page, or (incomplete) the result with "Upload the rest".
+    HistOnline(usize),
+    /// 0.1.6: "Remove from medusabench.com": ask in the window first (nothing runs).
+    RemoveAsk,
+    /// 0.1.6: the question's Remove button: the only act that starts the delete helper.
+    RemoveConfirm,
+    /// 0.1.6: the question's Keep button.
+    RemoveKeep,
+    /// 0.1.6: the outcome's "Open its page" after the site had no result for the key (`GONE`).
+    RemoveOpenPage,
+}
+
+/// 0.1.6: removing the shown benchmark from the site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemoveStage {
+    /// The Remove button only.
+    Idle,
+    /// The question with Remove and Keep; nothing has started.
+    Confirm,
+    /// Started (or refused before starting): its progress and final word.
+    Active,
 }
 
 /// The upload panel of the share window.
@@ -724,6 +749,30 @@ struct App {
     upload_argv_seen: Vec<std::ffi::OsString>,
     #[cfg(test)]
     upload_off_override: Option<bool>,
+    /// 0.1.6: the part folders of the running upload, in `--file` order: a `RESULT` line's
+    /// link goes into the matching folder; `upload_links` of them are written.
+    upload_dirs: Vec<PathBuf>,
+    upload_links: usize,
+    /// 0.1.6: the shown benchmark's place on the site, keyed by its part folders.
+    online_cache: RefCell<Option<(Vec<PathBuf>, crate::online::Online)>>,
+    /// 0.1.6: removing the shown benchmark from the site.
+    takedown_stage: RemoveStage,
+    takedown_run: Option<spawn::RemoveRun>,
+    takedown_view: crate::online::RemoveProgress,
+    /// The part folders the remove was started for (their link files are updated once).
+    takedown_dirs: Vec<PathBuf>,
+    /// The ids in those folders' link files when the question was asked: exactly these are sent.
+    takedown_ids: Vec<String>,
+    takedown_applied: bool,
+    /// The page of the first part the site reported `GONE` (from its link file, read before
+    /// that file was dropped): the outcome's "Open its page".
+    takedown_gone_url: Option<String>,
+    /// Tests: start this stand-in (exe, argv) instead of the real helper.
+    #[cfg(test)]
+    takedown_seam: Option<(PathBuf, Vec<std::ffi::OsString>)>,
+    /// Tests: the command line the launcher built for the real helper.
+    #[cfg(test)]
+    takedown_argv_seen: Vec<std::ffi::OsString>,
     result_note: String,
     rows: Vec<Row>,
     entries: Vec<HistoryEntry>,
@@ -997,6 +1046,8 @@ impl App {
         self.vc.stale_partial = self.stale_partial_present();
         self.vc.copy_path_ok = self.copy_path_ok();
         self.vc.helper_present = self.helper_present();
+        // 0.1.6: the shown benchmark's link files are read again after an action or the timer.
+        *self.online_cache.borrow_mut() = None;
         self.vc.rt = rt;
         self.vc.key = Some(key);
     }
@@ -2070,9 +2121,30 @@ impl App {
         self.upload_run.as_ref().is_some_and(|r| r.sending())
     }
 
-    /// Closed during an approved upload: exit once it has ended or the wait ran out.
+    /// An online helper that must be left to finish: an approved upload sending, or a
+    /// remove (its helper ends when the launcher does, so a close waits for it, bounded).
+    fn helper_must_finish(&self) -> bool {
+        self.upload_sending() || self.takedown_busy()
+    }
+
+    /// Closed during an approved upload or a remove: exit once it has ended or the wait ran out.
     fn upload_exit_due(&self, now: Instant) -> bool {
-        self.upload_exit_at.is_some_and(|limit| self.run.is_none() && (!self.upload_sending() || now >= limit))
+        self.upload_exit_at.is_some_and(|limit| self.run.is_none() && (!self.helper_must_finish() || now >= limit))
+    }
+
+    /// WM_CLOSE: `true` keeps the launcher (window hidden) while a run lives (SECUI-1/SECUI-11)
+    /// or an online helper must finish (bounded by [`spawn::UPLOAD_EXIT_WAIT`]).
+    fn close_keep(&mut self, now: Instant) -> bool {
+        if self.run.is_some() {
+            self.closing = true;
+            return true;
+        }
+        if self.helper_must_finish() {
+            self.closing = true;
+            self.upload_exit_at = Some(now + spawn::UPLOAD_EXIT_WAIT);
+            return true;
+        }
+        false
     }
 
     fn upload_reset(&mut self) {
@@ -2089,6 +2161,161 @@ impl App {
             return v;
         }
         crate::upload::opted_out()
+    }
+
+    /// 0.1.6: the part folders of the shown benchmark (what an upload sends), in order.
+    fn shown_part_dirs(&self) -> Vec<PathBuf> {
+        self.share_parts().iter().filter_map(|p| p.dir.clone()).collect()
+    }
+
+    /// 0.1.6: the shown benchmark's place on the site, from its link files (cached by folders).
+    pub(crate) fn online(&self) -> crate::online::Online {
+        let dirs = self.shown_part_dirs();
+        if dirs.is_empty() {
+            return crate::online::Online::default();
+        }
+        if let Some((k, o)) = self.online_cache.borrow().as_ref() {
+            if *k == dirs {
+                return o.clone();
+            }
+        }
+        let o = crate::online::Online::of_dirs(&dirs);
+        *self.online_cache.borrow_mut() = Some((dirs, o.clone()));
+        o
+    }
+
+    /// 0.1.6: link files changed: read them again for the Results page and History.
+    fn online_changed(&mut self, dirs: &[PathBuf]) {
+        *self.online_cache.borrow_mut() = None;
+        for e in self.entries.iter_mut() {
+            if e.parts.iter().any(|p| dirs.contains(&p.dir)) || dirs.contains(&e.dir) {
+                e.online = crate::online::Online::of_dirs(&e.parts.iter().map(|p| p.dir.clone()).collect::<Vec<_>>());
+            }
+        }
+    }
+
+    /// 0.1.6: write the link file of every part the helper has reported since the last look.
+    fn record_upload_links(&mut self) {
+        let results = self.upload_view.results.clone();
+        if results.len() <= self.upload_links {
+            return;
+        }
+        let mut changed: Vec<PathBuf> = Vec::new();
+        for (k, r) in results.iter().enumerate().skip(self.upload_links) {
+            if let (Some(dir), Some(link)) = (self.upload_dirs.get(k), crate::online::Link::from_url(&r.url)) {
+                if crate::online::write_link(dir, &link) {
+                    changed.push(dir.clone());
+                }
+            }
+        }
+        self.upload_links = results.len();
+        self.online_changed(&changed);
+    }
+
+    /// The remove state belongs to the benchmark shown (another one shows the Remove button only).
+    fn takedown_stage_shown(&self) -> RemoveStage {
+        if self.takedown_stage != RemoveStage::Idle && self.takedown_dirs == self.shown_part_dirs() {
+            self.takedown_stage
+        } else {
+            RemoveStage::Idle
+        }
+    }
+
+    fn takedown_busy(&self) -> bool {
+        self.takedown_run.as_ref().is_some_and(|r| !r.snapshot().done)
+    }
+
+    /// Remove is not offered (and its acts do nothing) while an upload is sending or a remove runs.
+    fn takedown_blocked(&self) -> bool {
+        self.upload_sending() || self.takedown_busy()
+    }
+
+    fn takedown_reset(&mut self) {
+        self.takedown_stage = RemoveStage::Idle;
+        self.takedown_run = None;
+        self.takedown_view = crate::online::RemoveProgress::default();
+        self.takedown_dirs.clear();
+        self.takedown_ids.clear();
+        self.takedown_applied = false;
+        self.takedown_gone_url = None;
+    }
+
+    /// 0.1.6: "Remove from medusabench.com": ask in the window, and keep the shown benchmark's
+    /// part folders and the ids in their link files now (Remove sends exactly these).
+    fn ask_remove(&mut self) {
+        if self.takedown_blocked() || !self.online().any() {
+            return;
+        }
+        self.takedown_reset();
+        self.takedown_stage = RemoveStage::Confirm;
+        self.takedown_dirs = self.shown_part_dirs();
+        self.takedown_ids = crate::online::Online::of_dirs(&self.takedown_dirs).ids;
+    }
+
+    /// The outcome's "Open its page": the first `GONE` part's page, checked again on open.
+    fn takedown_open_target(&self) -> Option<&str> {
+        self.takedown_gone_url.as_deref().filter(|u| crate::upload::result_url_ok(u))
+    }
+
+    /// 0.1.6: the question's Remove button: start `mbench-fetch.exe delete --id <id> ...` for
+    /// the ids kept when the question was asked. Nothing starts without the question.
+    fn start_remove(&mut self) {
+        if self.takedown_stage != RemoveStage::Confirm || self.takedown_blocked() {
+            return;
+        }
+        // The question was asked for the benchmark shown then; another one shown now starts nothing.
+        if self.takedown_dirs != self.shown_part_dirs() {
+            self.takedown_reset();
+            return;
+        }
+        // A link changed since the question (for example a new upload of a part): send nothing
+        // and close the question, so the next question names the ids that are on the site now.
+        if crate::online::Online::of_dirs(&self.takedown_dirs).ids != self.takedown_ids {
+            self.takedown_reset();
+            return;
+        }
+        self.takedown_stage = RemoveStage::Active;
+        self.takedown_applied = false;
+        let ids = self.takedown_ids.clone();
+        #[cfg(test)]
+        let started = match self.takedown_seam.clone() {
+            Some((exe, argv)) => match spawn::fetch_helper(&self.host).ok_or(spawn::REMOVE_NO_HELPER).and_then(|_| spawn::takedown_argv(&ids).ok_or(spawn::REMOVE_NO_IDS)) {
+                Ok(real) => {
+                    self.takedown_argv_seen = real;
+                    spawn::spawn_remove(&exe, &argv, Duration::from_secs(30)).map_err(|_| spawn::REMOVE_NOT_STARTED)
+                }
+                Err(e) => Err(e),
+            },
+            None => Err(spawn::REMOVE_NOT_STARTED),
+        };
+        #[cfg(not(test))]
+        let started = spawn::start_remove(&self.host, &ids);
+        match started {
+            Ok(run) => {
+                self.takedown_view = run.snapshot();
+                self.takedown_run = Some(run);
+            }
+            Err(why) => self.takedown_view = crate::online::RemoveProgress::not_started(why),
+        }
+    }
+
+    /// 0.1.6: once the helper is done, drop the link file of every part it reported as no
+    /// longer on the site (only this benchmark's part folders, only those ids).
+    fn apply_remove(&mut self) {
+        if self.takedown_applied || !self.takedown_view.done {
+            return;
+        }
+        self.takedown_applied = true;
+        let off: Vec<&String> = self.takedown_view.off_site().filter(|id| self.takedown_ids.contains(id)).collect();
+        let dirs: Vec<PathBuf> = crate::online::dirs_with_ids(&self.takedown_dirs, &off).into_iter().cloned().collect();
+        // GONE may also mean the key does not match: keep the page to open before its link goes.
+        let gone: Vec<&String> = self.takedown_view.gone.iter().filter(|id| self.takedown_ids.contains(id)).collect();
+        self.takedown_gone_url = crate::online::dirs_with_ids(&self.takedown_dirs, &gone).first().and_then(|d| crate::online::read_link(d)).map(|l| l.url);
+        for d in &dirs {
+            let _ = crate::online::takedown_link(d);
+        }
+        let all = self.takedown_dirs.clone();
+        self.online_changed(&all);
     }
 
     /// The consent's Upload button: save (or reuse) the share file, then start
@@ -2121,6 +2348,8 @@ impl App {
         let mut files: Vec<PathBuf> = Vec::new();
         let parts = self.upload_parts();
         let many = parts.len() > 1;
+        self.upload_dirs = parts.iter().map(|(_, d)| d.clone()).collect();
+        self.upload_links = 0;
         for (name, dir) in parts {
             match export_lbshare(&self.host.env, &dir) {
                 Ok((f, _)) => files.push(f),
@@ -2426,8 +2655,9 @@ impl App {
             self.update_failed = Some(update_notice::failure("UPDATE_RUN_ACTIVE"));
             return;
         }
-        if self.upload_sending() {
-            // An approved upload is sending from the app folder: the switch would wait on it.
+        if self.helper_must_finish() {
+            // An approved upload or a remove is running from the app folder: the switch would
+            // wait on it (and closing would end the remove mid-request).
             self.update_failed = Some(update_notice::failure("UPDATE_BUSY"));
             return;
         }
@@ -3245,6 +3475,34 @@ impl App {
                     _ => "Could not copy the link.".into(),
                 };
             }
+            Act::OnlineOpen => {
+                let url = self.online().url.unwrap_or_default();
+                self.result_note = if spawn::open_upload_result(&url) { String::new() } else { "Could not open the result page.".into() };
+            }
+            Act::OnlineUploadRest => {
+                self.act(Act::OpenShare);
+                self.act(Act::UploadBegin);
+            }
+            Act::HistOnline(i) => match self.entries.get(i).map(|e| (e.online.complete(), e.online.url.clone())) {
+                Some((true, url)) => {
+                    let url = url.unwrap_or_default();
+                    self.result_note = if spawn::open_upload_result(&url) { String::new() } else { "Could not open the result page.".into() };
+                }
+                // Incomplete: the result itself, where "Upload the rest" is.
+                Some((false, _)) => self.open_entry(i, 0),
+                None => {}
+            },
+            Act::RemoveAsk => self.ask_remove(),
+            Act::RemoveKeep => {
+                if self.takedown_stage == RemoveStage::Confirm {
+                    self.takedown_reset();
+                }
+            }
+            Act::RemoveConfirm => self.start_remove(),
+            Act::RemoveOpenPage => {
+                let url = self.takedown_open_target().unwrap_or_default().to_string();
+                self.result_note = if spawn::open_upload_result(&url) { String::new() } else { "Could not open the result page.".into() };
+            }
             Act::CloseShare => self.share_open = false,
             Act::ShareExport => self.begin_save(false),
             Act::SharePicture => self.begin_save(true),
@@ -3570,9 +3828,7 @@ impl App {
             self.pm_fetch_busy = false;
             self.apply_pm_fetch(a);
         }
-        if let Some(run) = self.upload_run.as_ref() {
-            self.upload_view = run.snapshot();
-        }
+        self.collect_helpers();
         if let Some(a) = self.update_check_slot.lock().ok().and_then(|mut s| s.take()) {
             self.update_checking = false;
             self.update_answer = Some(a);
@@ -3673,6 +3929,18 @@ impl App {
         }
     }
 
+    /// The online helpers' progress: write new upload links, apply a finished remove.
+    fn collect_helpers(&mut self) {
+        if let Some(run) = self.upload_run.as_ref() {
+            self.upload_view = run.snapshot();
+            self.record_upload_links();
+        }
+        if let Some(run) = self.takedown_run.as_ref() {
+            self.takedown_view = run.snapshot();
+            self.apply_remove();
+        }
+    }
+
     fn update_taskbar(&mut self, pct: Option<u32>) {
         if !self.taskbar_tried {
             self.taskbar_tried = true;
@@ -3688,6 +3956,8 @@ impl App {
         self.ticks = self.ticks.wrapping_add(1);
         if self.upload_exit_due(Instant::now()) {
             self.upload_exit_at = None;
+            // A helper that ended during the wait still gets its link files written or dropped.
+            self.collect_helpers();
             // SAFETY: this process's own window (closed by the user earlier).
             let _ = unsafe { DestroyWindow(self.hwnd) };
             return;
@@ -3934,7 +4204,7 @@ impl App {
         }
         // SAFETY: restores this process's own window and repaints it.
         unsafe {
-            if self.closing && self.upload_sending() {
+            if self.closing && self.helper_must_finish() {
                 self.upload_exit_at = Some(Instant::now() + spawn::UPLOAD_EXIT_WAIT);
             } else if self.closing {
                 let _ = DestroyWindow(self.hwnd);
@@ -4406,6 +4676,20 @@ fn on_create_with(hwnd: HWND, host: Host) -> App {
         upload_argv_seen: Vec::new(),
         #[cfg(test)]
         upload_off_override: None,
+        upload_dirs: Vec::new(),
+        upload_links: 0,
+        online_cache: RefCell::new(None),
+        takedown_stage: RemoveStage::Idle,
+        takedown_run: None,
+        takedown_view: crate::online::RemoveProgress::default(),
+        takedown_dirs: Vec::new(),
+        takedown_ids: Vec::new(),
+        takedown_applied: false,
+        takedown_gone_url: None,
+        #[cfg(test)]
+        takedown_seam: None,
+        #[cfg(test)]
+        takedown_argv_seen: Vec::new(),
         result_note: String::new(),
         rows: Vec::new(),
         entries: Vec::new(),
@@ -5001,22 +5285,11 @@ fn wndproc_inner(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_CLOSE => {
             // SECUI-1/SECUI-11: closing never ends the run. While it lives the
             // windows are hidden and the process waits for it to finish.
+            // An approved upload (saving its delete key) or a remove is left to finish,
+            // bounded, before the launcher exits.
             let keep = APP.with(|a| {
                 let Ok(mut a) = a.try_borrow_mut() else { return false };
-                match a.as_mut() {
-                    Some(a) if a.run.is_some() => {
-                        a.closing = true;
-                        true
-                    }
-                    // An approved upload is sending and saving its delete key:
-                    // let the helper finish (bounded) before the launcher exits.
-                    Some(a) if a.upload_sending() => {
-                        a.closing = true;
-                        a.upload_exit_at = Some(Instant::now() + spawn::UPLOAD_EXIT_WAIT);
-                        true
-                    }
-                    _ => false,
-                }
+                a.as_mut().is_some_and(|a| a.close_keep(Instant::now()))
             });
             if keep {
                 // SAFETY: hides this process's own window.
@@ -5094,6 +5367,22 @@ pub fn run() {
         }
         let _ = hwnd;
     }
+    release_ui_thread();
+}
+
+/// Drops everything the UI thread keeps in thread-local storage that holds
+/// Direct2D or Direct3D objects: the App (when WM_DESTROY came from inside a
+/// tick it could not take it) and the overlay's off-screen canvas.
+///
+/// Every way out of the launcher (window closed, closed after a run or an
+/// upload, the update hand-over, a panic in the window procedure) leaves the
+/// message loop and passes here before `main` returns. Left to the
+/// thread-local destructors, the release would run inside `ExitProcess`, where
+/// DXGI raises exception 0x87a and Windows logs an application crash.
+pub(crate) fn release_ui_thread() {
+    let app = APP.try_with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take())).ok().flatten();
+    drop(app);
+    crate::overlaywin::release_thread_canvas();
 }
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -5485,6 +5774,49 @@ mod tests {
 
     fn frame(app: &mut App, w: i32, h: i32) {
         let _ = app.render_to_canvas(w as u32, h as u32);
+    }
+
+    // The launcher's way out, in a child process: a painted App sits in `APP` and a painted
+    // overlay canvas in this thread's storage, as after a run; then the process ends.
+    const EXIT_ROLE_VAR: &str = "MBENCH_UI_TEST_EXIT_ROLE";
+    const EXIT_ROLE_TEST: &str = "ui::tests::exit_role";
+
+    /// Entry point of the child; a no-op in a normal test run.
+    #[test]
+    fn exit_role() {
+        let Ok(mode) = std::env::var(EXIT_ROLE_VAR) else { return };
+        let fake = mbench_testkit::FakeProfile::new();
+        fake.make_bench_copy();
+        let host = test_host(&fake);
+        // SAFETY: a hidden helper window owned by this child.
+        let hwnd = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap() };
+        let mut app = on_create_with(hwnd, host);
+        app.launcher_lock_name = test_lock_name();
+        app._mutex = None;
+        app.scale = 1.0;
+        let _ = app.render_to_canvas(1120, 800);
+        assert!(app.canvas.borrow().as_ref().is_some_and(Canvas::has_backend), "Direct2D is needed for this check");
+        APP.with(|a| *a.borrow_mut() = Some(app));
+        assert!(crate::overlaywin::fill_thread_canvas_for_test());
+        if mode == "release" {
+            release_ui_thread();
+        }
+        // SAFETY: the helper window of this child.
+        let _ = unsafe { DestroyWindow(hwnd) };
+        // `ExitProcess` runs this thread's thread-local destructors, as it does for the
+        // launcher's main thread when `main` returns.
+        std::process::exit(0);
+    }
+
+    #[test]
+    fn leaving_the_launcher_releases_direct2d_before_the_process_ends() {
+        // Windows logged exception 0x87a (DXGI_ERROR_INVALID_CALL) for the launcher on close:
+        // Direct2D objects left in thread-local storage were released inside ExitProcess.
+        let mut c = mbench_testkit::self_test_command(EXIT_ROLE_TEST);
+        c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        c.env(EXIT_ROLE_VAR, "release");
+        let status = c.status().unwrap();
+        assert_eq!(status.code(), Some(0), "the child ended with {status:?} (0x87a = 2170 is the DXGI exception)");
     }
 
     fn texts(app: &App) -> Vec<String> {
@@ -8594,6 +8926,7 @@ mod tests {
             fps_basis: report::FpsBasis::Rendered,
             comparability: Some("k".into()),
             settings_label: "Series X, 1440p, Balanced".into(),
+            runtime_label: "larp v1.3.1-amd-rc.3".into(),
         }
     }
 
@@ -8625,8 +8958,10 @@ mod tests {
             fps_text,
             low1_text,
             settings_label: "Series X, 1440p, Balanced".into(),
+            runtime_label: "larp v1.3.1-amd-rc.3".into(),
             comparability: Some("k".into()),
             fps_basis: Some(report::FpsBasis::Rendered),
+            online: crate::online::Online::default(),
         }
     }
 
@@ -12536,6 +12871,397 @@ mod tests {
             frame(app, 1120, 800);
             assert!(has_text_exact(app, spawn::UPLOAD_NO_HELPER));
             upload_audit(app, "no helper", &["upload-again"]);
+        });
+    }
+    // ---- 0.1.6: uploads shown in the launcher, and removing one
+
+    const SITE_ID: &str = "abcdefghijklmnopqrstuvwxyz";
+    const SITE_ID2: &str = "zyxwvutsrqponmlkjihgfedcba";
+
+    fn site_url(id: &str) -> String {
+        format!("https://medusabench.com/r/{id}")
+    }
+
+    fn wait_remove(app: &mut App) {
+        let run = app.takedown_run.as_ref().expect("a delete helper was started");
+        let t = Instant::now();
+        while !run.snapshot().done {
+            assert!(t.elapsed() < Duration::from_secs(30), "delete stand-in did not finish");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        app.collect();
+        frame(app, 1120, 800);
+    }
+
+    /// The Results page on `run`, with the helper file beside the tool and `script` as the
+    /// stand-in delete helper.
+    fn takedown_ready(app: &mut App, run: &std::path::Path, script: &str) {
+        let tool = app.host.mbench_exe.clone().unwrap();
+        mbench_testkit::put(tool.parent().unwrap(), "mbench-fetch.exe", b"MZ");
+        app.takedown_seam = Some(spawn::tests::stand_in(script));
+        app.upload_off_override = Some(false);
+        app.shown = Some(shown_of("Quick check", "2026-12-15 10:33", valid_report(43.6), Some(run.to_path_buf())));
+        app.dest = Dest::Results;
+        app.results_tab = ResultsTab::Summary;
+        app.takedown_reset();
+        app.takedown_argv_seen.clear();
+        frame(app, 1120, 800);
+    }
+
+    #[test]
+    fn an_upload_records_each_part_link_and_the_result_shows_it_on_the_site() {
+        let tmp = mbench_testkit::temp();
+        let run = upload_fixture_run(tmp.path());
+        with_app(|app| {
+            upload_ready(app, &run, &format!("echo CODE abcd2345 600& echo APPROVED& echo RESULT 1 new {}& echo OK: 1 result is shared on medusabench.com.& exit /b 0", site_url(SITE_ID)));
+            assert!(!app.online().any(), "nothing is on the site before the upload");
+            assert!(tap_named(app, "share-upload", 1120, 800));
+            assert!(tap_named(app, "upload-confirm", 1120, 800));
+            upload_wait(app);
+            // The launcher wrote the part's link (id and address only) after the RESULT line.
+            assert_eq!(crate::online::read_link(&run).map(|l| l.url), Some(site_url(SITE_ID)));
+            let text = std::fs::read_to_string(run.join(crate::online::LINK_FILE)).unwrap();
+            assert!(!text.to_ascii_lowercase().contains("token") && !text.contains("delete"), "{text}");
+            app.act(Act::CloseShare);
+            frame(app, 1120, 800);
+            assert!(has_text_exact(app, crate::online::ON_SITE_TEXT), "{:?}", texts(app));
+            for (w, h) in [(1120, 800), (980, 680)] {
+                frame(app, w, h);
+                assert!(violations(app).is_empty(), "{w}x{h}: {:#?}", violations(app));
+                assert!(hit_named(app, "online-open").is_some() && hit_named(app, "online-remove").is_some());
+                assert!(hit_named(app, "online-upload-rest").is_none(), "every part is up");
+            }
+            app.act(Act::OnlineOpen);
+            assert!(app.result_note.is_empty(), "{}", app.result_note);
+            // An existing result (already on the site) is recorded the same way.
+            assert!(crate::online::takedown_link(&run));
+            app.online_changed(std::slice::from_ref(&run));
+            assert!(!app.online().any());
+        });
+    }
+
+    #[test]
+    fn a_benchmark_with_some_parts_up_is_incomplete_with_upload_the_rest() {
+        let tmp = mbench_testkit::temp();
+        let dirs: Vec<PathBuf> = (1..=3).map(|i| mbench_testkit::mkdir(tmp.path(), &format!("director-1-p{i}"))).collect();
+        assert!(crate::online::write_link(&dirs[0], &crate::online::Link::from_url(&site_url(SITE_ID)).unwrap()));
+        with_app(|app| {
+            app.upload_off_override = Some(false);
+            app.results = dirs.iter().map(|d| shown_of("Standard benchmark", "2026-12-15 10:33", valid_report(43.6), Some(d.clone()))).collect();
+            app.shown = app.results.first().cloned();
+            app.dest = Dest::Results;
+            app.results_tab = ResultsTab::Summary;
+            frame(app, 1120, 800);
+            assert!(has_text_exact(app, "Incomplete on medusabench.com: 1 of 3 parts"), "{:?}", texts(app));
+            assert!(tap_named(app, "online-upload-rest", 1120, 800));
+            assert!(app.share_open && app.upload_stage == UploadStage::Consent, "Upload the rest opens the consent; nothing runs");
+            assert!(app.upload_run.is_none() && app.upload_argv_seen.is_empty());
+            // History: one entry for the benchmark, its Website cell opens the result.
+            let mut e = hentry("2026-12-15 10:33", "Standard benchmark", "v02+v02-drive+v02-explosions", tmp.path().to_path_buf(), HistoryStatus::Valid, Some(70.0), Some(43.6), Some(34.0));
+            e.chained = true;
+            e.parts = dirs.iter().map(|d| hpart(d.clone(), "v02", "Flights", Some(70.0), Some(43.6), Some(34.0), HistoryStatus::Valid)).collect();
+            e.online = crate::online::Online::of_dirs(&dirs);
+            let mut single = hentry("2026-12-14 09:00", "Quick check", "v02", dirs[0].clone(), HistoryStatus::Valid, Some(70.0), Some(43.6), Some(34.0));
+            single.online = crate::online::Online::of_dirs(&dirs[..1]);
+            app.entries = vec![e, single];
+            app.act(Act::CloseShare);
+            app.upload_reset();
+            app.results_tab = ResultsTab::History;
+            for (w, h) in [(1120, 800), (980, 680), (1440, 900)] {
+                frame(app, w, h);
+                assert!(violations(app).is_empty(), "{w}x{h}: {:#?}", violations(app));
+                assert!(has_text_exact(app, "Incomplete") && has_text_exact(app, "On site"), "{:?}", texts(app));
+                // The runtime shows in full under the settings.
+                assert!(has_text_exact(app, "larp v1.3.1-amd-rc.3") && has_text_exact(app, "Series X, 1440p, Balanced"), "{:?}", texts(app));
+            }
+            frame(app, 1120, 800);
+            assert!(tap_named(app, "hist-site-1", 1120, 800));
+            assert!(app.result_note.is_empty() && app.results_tab == ResultsTab::History, "complete: opens the page");
+            assert!(tap_named(app, "hist-site-0", 1120, 800));
+            assert_eq!((app.dest, app.results_tab), (Dest::Results, ResultsTab::Summary), "incomplete: opens the result");
+        });
+    }
+
+    #[test]
+    fn takedown_asks_in_the_window_first_and_nothing_runs_before_remove() {
+        let tmp = mbench_testkit::temp();
+        let run = mbench_testkit::mkdir(tmp.path(), "director-1");
+        assert!(crate::online::write_link(&run, &crate::online::Link::from_url(&site_url(SITE_ID)).unwrap()));
+        with_app(|app| {
+            takedown_ready(app, &run, &format!("echo DELETED {SITE_ID}& echo DONE& exit /b 0"));
+            // No question asked: the Remove act starts nothing.
+            app.act(Act::RemoveConfirm);
+            assert!(app.takedown_run.is_none() && app.takedown_argv_seen.is_empty(), "started without the question");
+            // The button only asks, in the window; still nothing runs. Keep leaves it.
+            assert!(tap_named(app, "online-remove", 1120, 800));
+            assert_eq!(app.takedown_stage, RemoveStage::Confirm);
+            assert!(app.takedown_run.is_none() && app.takedown_argv_seen.is_empty());
+            frame(app, 1120, 800);
+            assert!(has_text_exact(app, crate::online::REMOVE_ASK), "{:?}", texts(app));
+            for (w, h) in [(1120, 800), (980, 680)] {
+                frame(app, w, h);
+                assert!(violations(app).is_empty(), "{w}x{h}: {:#?}", violations(app));
+                assert!(hit_named(app, "remove-confirm").is_some() && hit_named(app, "remove-keep").is_some());
+            }
+            frame(app, 1120, 800);
+            assert!(tap_named(app, "remove-keep", 1120, 800));
+            assert_eq!(app.takedown_stage, RemoveStage::Idle);
+            assert!(app.takedown_run.is_none() && app.takedown_argv_seen.is_empty());
+            assert!(crate::online::read_link(&run).is_some());
+            // A question asked for another benchmark starts nothing for this one.
+            assert!(tap_named(app, "online-remove", 1120, 800));
+            app.takedown_dirs = vec![tmp.path().join("other")];
+            app.act(Act::RemoveConfirm);
+            assert!(app.takedown_run.is_none() && app.takedown_argv_seen.is_empty());
+            // Ask, then Remove: the helper runs with the documented command line.
+            frame(app, 1120, 800);
+            assert!(tap_named(app, "online-remove", 1120, 800));
+            assert!(tap_named(app, "remove-confirm", 1120, 800));
+            assert_eq!(app.takedown_argv_seen, ["delete", "--id", SITE_ID].map(std::ffi::OsString::from).to_vec());
+            wait_remove(app);
+            assert!(crate::online::read_link(&run).is_none(), "the removed part's link is gone");
+            assert!(has_text_exact(app, "Removed from medusabench.com."), "{:?}", texts(app));
+            assert!(!has_text_exact(app, crate::online::ON_SITE_TEXT));
+            assert!(violations(app).is_empty(), "{:#?}", violations(app));
+        });
+    }
+
+    #[test]
+    fn takedown_shows_each_outcome_plainly_and_keeps_the_link_unless_the_site_said_so() {
+        let tmp = mbench_testkit::temp();
+        let run = mbench_testkit::mkdir(tmp.path(), "director-1");
+        let link = crate::online::Link::from_url(&site_url(SITE_ID)).unwrap();
+        let cases: Vec<(String, &str, bool)> = vec![
+            (format!("echo GONE {SITE_ID}& echo DONE& exit /b 0"), crate::online::GONE_TEXT, false),
+            ("echo REFUSED DELETE_NETWORK: helper words.& exit /b 3".into(), "Could not reach medusabench.com. Check your internet connection and try again.", true),
+            ("echo REFUSED DELETE_KEY_MISSING: helper words.& exit /b 3".into(), crate::online::takedown_refusal_text("DELETE_KEY_MISSING"), true),
+            // Hostile or foreign lines change nothing: another benchmark's id, a path, a code it does not know.
+            (format!("echo DELETED {SITE_ID2}& echo DELETED ..\\..\\x& echo GONE {}& echo DONE& exit /b 0", SITE_ID.to_uppercase()), "Nothing was removed.", true),
+            ("echo REFUSED SOMETHING_ELSE: helper words.& exit /b 3".into(), crate::online::takedown_refusal_text("SOMETHING_ELSE"), true),
+            // No last line.
+            (format!("echo DELETED {SITE_ID}& exit /b 0"), "Part of it was removed, then the online helper stopped without finishing. Open its page to check.", false),
+        ];
+        with_app(|app| {
+            for (script, want, link_stays) in &cases {
+                assert!(crate::online::write_link(&run, &link));
+                takedown_ready(app, &run, script);
+                app.act(Act::RemoveAsk);
+                app.act(Act::RemoveConfirm);
+                wait_remove(app);
+                assert!(has_text_exact(app, want), "{script}: {:?}", texts(app));
+                assert!(!texts(app).join("\n").contains("helper words"), "{script}");
+                assert_eq!(crate::online::read_link(&run).is_some(), *link_stays, "{script}");
+                assert!(violations(app).is_empty(), "{script}: {:#?}", violations(app));
+            }
+            // Without the helper beside the tool nothing starts.
+            assert!(crate::online::write_link(&run, &link));
+            takedown_ready(app, &run, "exit /b 0");
+            app.host.mbench_exe = Some(mbench_testkit::put(tmp.path(), "bare/mbench.exe", b"MZ"));
+            app.act(Act::RemoveAsk);
+            app.act(Act::RemoveConfirm);
+            assert!(app.takedown_run.is_none() && app.takedown_argv_seen.is_empty());
+            frame(app, 1120, 800);
+            assert!(has_text_exact(app, spawn::REMOVE_NO_HELPER), "{:?}", texts(app));
+            assert!(crate::online::read_link(&run).is_some());
+        });
+    }
+
+    /// The colour of the online panel's text row `want` (`None` when it is not shown).
+    fn online_colour(app: &App, want: &str) -> Option<u32> {
+        app.online_panel().into_iter().find_map(|r| match r {
+            super::views_results::Row::Text(t, _, c) if t == want => Some(c),
+            _ => None,
+        })
+    }
+
+    /// A stand-in delete helper that waits about 3 s before it answers.
+    fn slow_delete(id: &str) -> String {
+        format!("%SystemRoot%\\System32\\ping.exe -n 4 127.0.0.1 >nul& echo DELETED {id}& echo DONE& exit /b 0")
+    }
+
+    #[test]
+    fn takedown_gone_is_a_warning_with_its_page_to_open() {
+        let tmp = mbench_testkit::temp();
+        let run = mbench_testkit::mkdir(tmp.path(), "director-1");
+        let dirs: Vec<PathBuf> = (1..=2).map(|i| mbench_testkit::mkdir(tmp.path(), &format!("director-2-p{i}"))).collect();
+        with_app(|app| {
+            // Every part GONE: a warning, never a sure removal, with its page to open.
+            assert!(crate::online::write_link(&run, &crate::online::Link::from_url(&site_url(SITE_ID)).unwrap()));
+            takedown_ready(app, &run, &format!("echo GONE {SITE_ID}& echo DONE& exit /b 0"));
+            app.act(Act::RemoveAsk);
+            app.act(Act::RemoveConfirm);
+            wait_remove(app);
+            assert!(has_text_exact(app, crate::online::GONE_TEXT), "{:?}", texts(app));
+            assert_eq!(online_colour(app, crate::online::GONE_TEXT), Some(th::WARN));
+            assert!(crate::online::read_link(&run).is_none(), "the GONE part's link is dropped");
+            assert_eq!(app.takedown_open_target(), Some(site_url(SITE_ID).as_str()));
+            for (w, h) in [(1120, 800), (980, 680)] {
+                frame(app, w, h);
+                assert!(violations(app).is_empty(), "{w}x{h}: {:#?}", violations(app));
+            }
+            app.result_note = "x".into();
+            assert!(tap_named(app, "remove-open-page", 1120, 800));
+            assert!(app.result_note.is_empty(), "{}", app.result_note);
+            // A target that is not a result page is never opened.
+            app.takedown_gone_url = Some("https://example.invalid/".into());
+            assert_eq!(app.takedown_open_target(), None);
+            app.act(Act::RemoveOpenPage);
+            assert_eq!(app.result_note, "Could not open the result page.");
+            // DELETED and GONE: both said plainly, a warning, the GONE part's page to open.
+            app.result_note.clear();
+            for (d, id) in dirs.iter().zip([SITE_ID, SITE_ID2]) {
+                assert!(crate::online::write_link(d, &crate::online::Link::from_url(&site_url(id)).unwrap()));
+            }
+            takedown_ready(app, &dirs[0], &format!("echo DELETED {SITE_ID}& echo GONE {SITE_ID2}& echo DONE& exit /b 0"));
+            app.results = dirs.iter().map(|d| shown_of("Standard benchmark", "2026-12-15 10:33", valid_report(43.6), Some(d.clone()))).collect();
+            app.act(Act::RemoveAsk);
+            app.act(Act::RemoveConfirm);
+            wait_remove(app);
+            let mixed = "Removed 1 part. medusabench.com has no result for the key of 1 part: it was removed already, or the key does not match. Open its page to check.";
+            assert!(has_text_exact(app, mixed), "{:?}", texts(app));
+            assert_eq!(online_colour(app, mixed), Some(th::WARN));
+            assert_eq!(app.takedown_open_target(), Some(site_url(SITE_ID2).as_str()));
+            assert!(hit_named(app, "remove-open-page").is_some());
+            assert!(dirs.iter().all(|d| crate::online::read_link(d).is_none()));
+            // A sure removal keeps the OK colour and has no page to open.
+            assert!(crate::online::write_link(&run, &crate::online::Link::from_url(&site_url(SITE_ID)).unwrap()));
+            takedown_ready(app, &run, &format!("echo DELETED {SITE_ID}& echo DONE& exit /b 0"));
+            app.results.clear();
+            app.act(Act::RemoveAsk);
+            app.act(Act::RemoveConfirm);
+            wait_remove(app);
+            assert_eq!(online_colour(app, "Removed from medusabench.com."), Some(th::OK));
+            assert!(app.takedown_open_target().is_none() && hit_named(app, "remove-open-page").is_none());
+        });
+    }
+
+    #[test]
+    fn a_running_takedown_keeps_the_launcher_and_refuses_the_update_switch_like_a_sending_upload() {
+        let tmp = mbench_testkit::temp();
+        let run = mbench_testkit::mkdir(tmp.path(), "director-1");
+        assert!(crate::online::write_link(&run, &crate::online::Link::from_url(&site_url(SITE_ID)).unwrap()));
+        with_app(|app| {
+            // Nothing running: a close is not held.
+            let now = Instant::now();
+            assert!(!app.helper_must_finish() && !app.close_keep(now) && !app.closing);
+            takedown_ready(app, &run, &slow_delete(SITE_ID));
+            app.act(Act::RemoveAsk);
+            app.act(Act::RemoveConfirm);
+            assert!(app.takedown_busy() && app.helper_must_finish());
+            // The update switch is refused like during a sending upload.
+            app.update_ready = Some("0.1.7".into());
+            app.update_switch_seam = Some(Ok(()));
+            app.act(Act::UpdateRestart);
+            assert!(!app.update_restarting);
+            assert_eq!(app.update_failed, Some(update_notice::failure("UPDATE_BUSY")));
+            // A close hides the window and waits, bounded, as for a sending upload.
+            let now = Instant::now();
+            assert!(app.close_keep(now) && app.closing);
+            assert_eq!(app.upload_exit_at, Some(now + spawn::UPLOAD_EXIT_WAIT));
+            assert!(!app.upload_exit_due(now), "the launcher waits while the remove runs");
+            assert!(app.upload_exit_due(now + spawn::UPLOAD_EXIT_WAIT), "the wait is bounded");
+            wait_remove(app);
+            assert!(app.upload_exit_due(Instant::now()), "exit once it has ended");
+            assert!(crate::online::read_link(&run).is_none(), "the remove finished and was applied");
+            app.upload_exit_at = None;
+            app.closing = false;
+            app.update_failed = None;
+            app.update_ready = None;
+            app.update_switch_seam = None;
+        });
+    }
+
+    #[test]
+    fn takedown_is_not_offered_while_an_upload_sends_or_a_takedown_runs() {
+        let tmp = mbench_testkit::temp();
+        let run = mbench_testkit::mkdir(tmp.path(), "director-1");
+        let other = mbench_testkit::mkdir(tmp.path(), "director-2");
+        for (d, id) in [(&run, SITE_ID), (&other, SITE_ID2)] {
+            assert!(crate::online::write_link(d, &crate::online::Link::from_url(&site_url(id)).unwrap()));
+        }
+        let shown = |d: &PathBuf| Some(shown_of("Quick check", "2026-12-15 10:33", valid_report(43.6), Some(d.clone())));
+        with_app(|app| {
+            // A remove runs: no Remove for another benchmark, and its acts do nothing.
+            takedown_ready(app, &run, &slow_delete(SITE_ID));
+            app.act(Act::RemoveAsk);
+            app.act(Act::RemoveConfirm);
+            assert!(app.takedown_busy());
+            let pid = app.takedown_run.as_ref().unwrap().pid;
+            app.shown = shown(&other);
+            frame(app, 1120, 800);
+            assert!(has_text_exact(app, crate::online::ON_SITE_TEXT), "{:?}", texts(app));
+            assert!(hit_named(app, "online-open").is_some() && hit_named(app, "online-remove").is_none());
+            app.act(Act::RemoveAsk);
+            assert_eq!((app.takedown_stage, app.takedown_dirs.clone(), app.takedown_ids.clone()), (RemoveStage::Active, vec![run.clone()], vec![SITE_ID.to_string()]));
+            app.shown = shown(&run);
+            app.act(Act::RemoveConfirm);
+            assert_eq!(app.takedown_run.as_ref().unwrap().pid, pid, "no second helper");
+            wait_remove(app);
+            app.shown = shown(&other);
+            frame(app, 1120, 800);
+            assert!(hit_named(app, "online-remove").is_some(), "offered again once it ended");
+            // An upload is sending: no Remove, and the acts do nothing.
+            let up = upload_fixture_run(tmp.path());
+            assert!(crate::online::write_link(&up, &crate::online::Link::from_url(&site_url(SITE_ID)).unwrap()));
+            app.takedown_reset();
+            app.takedown_argv_seen.clear();
+            upload_ready(app, &up, &format!("echo CODE abcd2345 600& echo APPROVED& %SystemRoot%\\System32\\ping.exe -n 6 127.0.0.1 >nul& echo RESULT 1 new {}& echo OK: 1 result is shared on medusabench.com.& exit /b 0", site_url(SITE_ID)));
+            // Asked before the upload started: the question stays, without its Remove button.
+            app.act(Act::CloseShare);
+            app.act(Act::RemoveAsk);
+            assert_eq!(app.takedown_stage, RemoveStage::Confirm);
+            app.act(Act::OpenShare);
+            app.act(Act::UploadBegin);
+            app.act(Act::UploadConfirm);
+            let t = Instant::now();
+            while !app.upload_view.approved {
+                assert!(t.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(20));
+                app.collect();
+            }
+            assert!(app.upload_sending());
+            app.act(Act::CloseShare);
+            frame(app, 1120, 800);
+            assert!(has_text_exact(app, crate::online::REMOVE_ASK), "{:?}", texts(app));
+            assert!(hit_named(app, "remove-confirm").is_none() && hit_named(app, "remove-keep").is_some());
+            app.act(Act::RemoveConfirm);
+            assert!(app.takedown_run.is_none() && app.takedown_argv_seen.is_empty(), "no remove while an upload sends");
+            app.act(Act::RemoveKeep);
+            frame(app, 1120, 800);
+            assert!(hit_named(app, "online-open").is_some() && hit_named(app, "online-remove").is_none());
+            app.act(Act::RemoveAsk);
+            assert_eq!(app.takedown_stage, RemoveStage::Idle);
+            upload_wait(app);
+            frame(app, 1120, 800);
+            assert!(hit_named(app, "online-remove").is_some(), "offered again once the upload ended");
+        });
+    }
+
+    #[test]
+    fn takedown_sends_the_ids_read_when_the_question_was_asked() {
+        let tmp = mbench_testkit::temp();
+        let run = mbench_testkit::mkdir(tmp.path(), "director-1");
+        assert!(crate::online::write_link(&run, &crate::online::Link::from_url(&site_url(SITE_ID)).unwrap()));
+        with_app(|app| {
+            takedown_ready(app, &run, &format!("echo DELETED {SITE_ID}& echo DELETED {SITE_ID2}& echo DONE& exit /b 0"));
+            app.act(Act::RemoveAsk);
+            assert_eq!(app.takedown_ids, vec![SITE_ID.to_string()]);
+            // The link file changes (a new upload of the part) before Remove is pressed: nothing is
+            // sent (the old id would be removed while the new one stays public) and the question closes.
+            assert!(crate::online::write_link(&run, &crate::online::Link::from_url(&site_url(SITE_ID2)).unwrap()));
+            app.online_changed(std::slice::from_ref(&run));
+            app.act(Act::RemoveConfirm);
+            assert!(app.takedown_run.is_none() && app.takedown_argv_seen.is_empty(), "nothing sent for a changed link");
+            assert_eq!(app.takedown_stage, RemoveStage::Idle);
+            assert_eq!(crate::online::read_link(&run).map(|l| l.upload_id), Some(SITE_ID2.to_string()));
+            // Asked again: the question names the id on the site now, and Remove sends exactly it.
+            app.act(Act::RemoveAsk);
+            assert_eq!(app.takedown_ids, vec![SITE_ID2.to_string()]);
+            app.act(Act::RemoveConfirm);
+            assert_eq!(app.takedown_argv_seen, ["delete", "--id", SITE_ID2].map(std::ffi::OsString::from).to_vec(), "the ids seen when asked");
+            wait_remove(app);
+            assert!(has_text_exact(app, "Removed from medusabench.com."), "{:?}", texts(app));
+            assert!(crate::online::read_link(&run).is_none(), "the asked id's link goes");
         });
     }
 }

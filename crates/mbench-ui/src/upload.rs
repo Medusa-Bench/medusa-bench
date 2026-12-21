@@ -408,13 +408,26 @@ pub const CONFLICT_TEXT: &str = "The site would not add this part to the rest of
 
 /// 0.1.5: the refusal line under the result link: the launcher's sentence, and for a
 /// benchmark of several parts the part the site refused (the first one not sent).
+///
+/// 0.1.6: every refusal after the approval names its part (the helper only refuses then
+/// while sending one part, or right after it saved one part's key); before the approval no
+/// part is involved and none is named. A lost connection says which parts are not on the site.
 pub fn refusal_line(code: &str, p: &Progress) -> String {
     let t = refusal_text(code);
-    let refused_a_send = code == "UPLOAD_REJECTED" || code.starts_with("UPLOAD_CONFLICT");
-    if p.want() > 1 && p.approved && refused_a_send && !p.all_in() {
-        format!("Part {}: {t}", p.results.len() + 1)
-    } else {
-        t.to_string()
+    if p.want() <= 1 || !p.approved || p.all_in() {
+        return t.to_string();
+    }
+    let (k, n) = (p.results.len(), p.want());
+    match code {
+        "UPLOAD_NETWORK" => {
+            let were = if n - k == 1 { "was" } else { "were" };
+            let next = if k > 0 { "then press Upload the rest" } else { "then try again" };
+            format!("{} {were} not sent: no connection to medusabench.com. Check your internet connection, {next}.", parts_words(k + 1, n))
+        }
+        // The delete key of the part whose result line came last could not be saved.
+        "UPLOAD_TOKEN_NOT_SAVED" if k > 0 => format!("Part {k}: {t}"),
+        "UPLOAD_TOKEN_NOT_SAVED" => t.to_string(),
+        _ => format!("Part {}: {t}", k + 1),
     }
 }
 
@@ -662,16 +675,55 @@ mod tests {
         q = run_n(&["CODE abcd2345 600", "APPROVED", &format!("RESULT 1 new https://medusabench.com/r/{ID}"), &format!("RESULT 2 existing https://medusabench.com/r/{ID}"), "REFUSED UPLOAD_NETWORK: x."], 4);
         q.finish(Finish::Exited, Some(3));
         assert_eq!(published_head(&q), "2 of 4 parts are on medusabench.com. Parts 3 and 4 were not sent, so the site shows this benchmark as incomplete and does not rank it.");
-        assert_eq!(refusal_line("UPLOAD_NETWORK", &q), refusal_text("UPLOAD_NETWORK"), "only a refused send names the part");
+        // 0.1.6: a lost connection says which parts are not on the site (it used to give only the general sentence).
+        assert_eq!(refusal_line("UPLOAD_NETWORK", &q), "Parts 3 and 4 were not sent: no connection to medusabench.com. Check your internet connection, then press Upload the rest.");
         q = run_n(&["CODE abcd2345 600", "APPROVED", &format!("RESULT 1 new https://medusabench.com/r/{ID}"), "REFUSED UPLOAD_TOKEN_NOT_SAVED: x."], 2);
         q.finish(Finish::Exited, Some(3));
         assert_eq!(published_head(&q), "1 of 2 parts is on medusabench.com. Part 2 was not sent, so the site shows this benchmark as incomplete and does not rank it.");
+        // 0.1.6: the key that was not saved is part 1's (its result line came last).
+        assert_eq!(refusal_line("UPLOAD_TOKEN_NOT_SAVED", &q), format!("Part 1: {}", refusal_text("UPLOAD_TOKEN_NOT_SAVED")));
         assert_eq!(parts_words(2, 4), "Parts 2, 3 and 4");
         // Every part in, then a refusal (a delete key not saved on the last part): uploaded, green.
         q = run_n(&["CODE abcd2345 600", "APPROVED", &format!("RESULT 1 new https://medusabench.com/r/{ID}"), "REFUSED UPLOAD_TOKEN_NOT_SAVED: x."], 1);
         q.finish(Finish::Exited, Some(3));
         assert!(!partial(&q) && published_tone(&q) == Tone::Ok);
         assert_eq!(published_head(&q), "Uploaded. The result is public on medusabench.com.");
+    }
+
+    /// 0.1.6: a refusal after the approval names its part; before the approval, or for a
+    /// one-part upload, no part is named.
+    #[test]
+    fn refusals_after_the_approval_name_their_part_and_none_before() {
+        let r1 = format!("RESULT 1 new https://medusabench.com/r/{ID}");
+        for code in ["UPLOAD_EXPIRED", "UPLOAD_RATE_LIMITED", "UPLOAD_REDIRECT", "UPLOAD_BAD_ANSWER", "UPLOAD_REJECTED", "UPLOAD_CONFLICT_PART"] {
+            let last = format!("REFUSED {code}: x.");
+            let mut p = run_n(&["CODE abcd2345 600", "APPROVED", &r1, &last], 3);
+            p.finish(Finish::Exited, Some(3));
+            assert_eq!(refusal_line(code, &p), format!("Part 2: {}", refusal_text(code)), "{code}");
+            // The first part refused right after the approval: part 1.
+            let mut p = run_n(&["CODE abcd2345 600", "APPROVED", &last], 3);
+            p.finish(Finish::Exited, Some(3));
+            assert_eq!(refusal_line(code, &p), format!("Part 1: {}", refusal_text(code)), "{code}");
+            // Before the approval no part is involved.
+            let mut p = run_n(&["CODE abcd2345 600", &last], 3);
+            p.finish(Finish::Exited, Some(3));
+            assert_eq!(refusal_line(code, &p), refusal_text(code), "{code}");
+            // One part: nothing to name.
+            let mut p = run_n(&["CODE abcd2345 600", "APPROVED", &last], 1);
+            p.finish(Finish::Exited, Some(3));
+            assert_eq!(refusal_line(code, &p), refusal_text(code), "{code}");
+        }
+        // A lost connection while sending part 1 of 2: no "Upload the rest" there, so "try again".
+        let mut p = run_n(&["CODE abcd2345 600", "APPROVED", "REFUSED UPLOAD_NETWORK: x."], 2);
+        p.finish(Finish::Exited, Some(3));
+        assert_eq!(refusal_line("UPLOAD_NETWORK", &p), "Parts 1 and 2 were not sent: no connection to medusabench.com. Check your internet connection, then try again.");
+        let mut p = run_n(&["CODE abcd2345 600", "APPROVED", &r1, "REFUSED UPLOAD_NETWORK: x."], 2);
+        p.finish(Finish::Exited, Some(3));
+        assert_eq!(refusal_line("UPLOAD_NETWORK", &p), "Part 2 was not sent: no connection to medusabench.com. Check your internet connection, then press Upload the rest.");
+        // While waiting for the approval the network sentence stays general.
+        let mut p = run_n(&["CODE abcd2345 600", "REFUSED UPLOAD_NETWORK: x."], 2);
+        p.finish(Finish::Exited, Some(3));
+        assert_eq!(refusal_line("UPLOAD_NETWORK", &p), refusal_text("UPLOAD_NETWORK"));
     }
 
     #[test]

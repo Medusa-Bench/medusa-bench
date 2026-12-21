@@ -6,6 +6,54 @@ that moves a score is a major version.
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
+## 0.1.6
+
+Build tag `v0.1.6`, binary version `0.1.6`. Nothing is uploaded by default. Changes since 0.1.5.
+
+Changed
+
+- Uploads are shown in the launcher. After an upload each part's run folder keeps a small
+  `upload-link.json` (the result id and its address, never the delete key). The Results page shows
+  "On medusabench.com" with Open, or "Incomplete on medusabench.com: 1 of 3 parts" in the warning colour
+  with Upload the rest; History has a Website column with the same two states.
+- Remove from medusabench.com: on a result that is on the site the launcher asks in its own window
+  ("Remove this benchmark from medusabench.com? Its page and its place on the boards go away. This cannot
+  be undone.", Remove / Keep) and then removes it with the delete key saved on this PC when it was
+  uploaded. It says plainly what happened: removed, could not reach the site, or the delete key is missing
+  on this PC. When the site has no result for the saved key (removed already, or the key does not match)
+  it says so in the warning colour with "Open its page" to check. Remove sends the ids that were on the site
+  when the question was asked; if a part's link changed since (for example by a new upload), it sends
+  nothing and closes the question. Remove is not offered while an upload is sending or another remove
+  runs; closing the launcher during a remove lets it finish (at most 2 minutes), and the update restart
+  waits for it.
+- The online helper has a new command, `mbench-fetch delete --id <id>` (1 to 6 ids), with the same
+  hardening as upload: the saved key file is read only from the protected key folder, redirects are never
+  followed, the answer is capped and checked, nothing is retried, and the key is never printed. Its lines
+  and codes are in `docs/SITE-API.md`.
+- History: the Settings column shows the runtime under the settings and gets the width it needs; Status
+  and Website are only as wide as their labels, and a long test name wraps onto two lines.
+- A refusal during the upload names its part ("Part 2: ...") whenever the site was already sending parts.
+  A lost connection says which parts were not sent: "Part 2 was not sent: no connection to medusabench.com.
+  Check your internet connection, then press Upload the rest."
+
+Fixed
+
+- Closing the launcher no longer leaves an application crash record in the Windows event log (event 1000,
+  KERNELBASE.dll, exception 0x87a). After a run, or when the window closed itself (after a run or an
+  upload, or for an update), drawing objects were released while the process was already ending, which
+  the graphics system refuses. They are now released before the launcher exits.
+- A test of `mbench pm verify-exe` (it writes nothing) could fail when other tests ran at the same time.
+
+Known limits
+
+- Uploads made before 0.1.6 have no link file, so the launcher does not show them and has no Remove
+  button for them. Their delete keys are still on this PC: `mbench-fetch delete --id <id>` (the id is the
+  end of the result's address) removes one.
+- If the launcher is closed during an upload, it waits up to 2 minutes for the helper; parts that finish
+  after that are on the site but not marked in the launcher.
+- The remove request was tried on medusabench.com with a made-up result id (the site answered as
+  expected: no such result). Removing a real result has not been tried yet.
+
 ## 0.1.5
 
 Build tag `v0.1.5`, binary version `0.1.5`. Nothing is uploaded by default. Changes since 0.1.4.

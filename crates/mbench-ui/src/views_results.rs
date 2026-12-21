@@ -953,6 +953,13 @@ impl App {
                 ui.text_wrap(Rc::new(c.x, y, sw, nh), &self.result_note, Font::regular(12), th::DIM);
                 y += nh;
             }
+            // 0.1.6: its place on medusabench.com, and removing it.
+            let online = self.online_panel();
+            if !online.is_empty() {
+                let oy = y;
+                y = paint_panel(self, ui, &online, c.x, y, sw);
+                ui.record_container(Rc::new(c.x, oy, sw, y - oy), "online-panel");
+            }
             y += 12;
             let (kind, btext) = self.top_verdict(s);
             let bh = banner_box(ui, c.x, y, sw, kind, &btext);
@@ -1187,6 +1194,7 @@ impl App {
         if !self.result_note.is_empty() {
             h += 8 + wrap_h(ui.cv, &self.result_note, Font::regular(12), sw);
         }
+        h += panel_height(ui, &self.online_panel(), sw);
         h += 12;
         let (_, vtext) = self.top_verdict(s);
         h += (wrap_h(ui.cv, &vtext, Font::medium(13), (sw - 30).max(40)) + 16).max(40) + 12;
@@ -1460,6 +1468,70 @@ impl App {
         if !self.upload_note.is_empty() {
             v.push(Row::Gap(8));
             v.push(Row::Text(self.upload_note.clone(), Font::regular(12), th::WARN));
+        }
+        v
+    }
+}
+
+impl App {
+    /// 0.1.6: the shown benchmark on medusabench.com: "On medusabench.com" with Open, or
+    /// "Incomplete on medusabench.com: k of n parts" (warning) with Upload the rest; then
+    /// "Remove from medusabench.com", which asks in this window before anything runs.
+    pub(super) fn online_panel(&self) -> Vec<Row> {
+        let mut v = Vec::new();
+        let o = self.online();
+        let stage = self.takedown_stage_shown();
+        let blocked = self.takedown_blocked();
+        if !o.any() && stage != RemoveStage::Active {
+            return v;
+        }
+        v.push(Row::Gap(10));
+        if let Some(line) = o.line() {
+            v.push(Row::Text(line, Font::medium(13), if o.complete() { th::OK } else { th::WARN }));
+        }
+        let actions = |v: &mut Vec<Row>| {
+            let mut b: Vec<(&'static str, &'static str, ButtonKind, Act)> = Vec::new();
+            if !o.complete() && !self.upload_off() {
+                b.push(("online-upload-rest", "Upload the rest", ButtonKind::Primary, Act::OnlineUploadRest));
+            }
+            b.push(("online-open", "Open", ButtonKind::Default, Act::OnlineOpen));
+            // Not offered while an upload is sending or a remove runs.
+            if !blocked {
+                b.push(("online-remove", "Remove from medusabench.com", ButtonKind::Ghost, Act::RemoveAsk));
+            }
+            v.push(Row::Gap(8));
+            v.push(Row::Buttons(b));
+        };
+        match stage {
+            RemoveStage::Idle => actions(&mut v),
+            RemoveStage::Confirm => {
+                v.push(Row::Gap(8));
+                v.push(Row::Text(crate::online::REMOVE_ASK.into(), Font::medium(13), th::FG));
+                v.push(Row::Gap(8));
+                let mut b = Vec::new();
+                if !blocked {
+                    b.push(("remove-confirm", "Remove", ButtonKind::Danger, Act::RemoveConfirm));
+                }
+                b.push(("remove-keep", "Keep", ButtonKind::Default, Act::RemoveKeep));
+                v.push(Row::Buttons(b));
+            }
+            RemoveStage::Active => {
+                v.push(Row::Gap(8));
+                match self.takedown_view.outcome(&self.takedown_ids) {
+                    None => v.push(Row::Text(crate::online::REMOVING_TEXT.into(), Font::regular(13), th::DIM)),
+                    Some((t, warn)) => {
+                        v.push(Row::Text(t, Font::regular(13), if warn { th::WARN } else { th::OK }));
+                        // The site had no result for the key: the page may still be public.
+                        if self.takedown_open_target().is_some() {
+                            v.push(Row::Gap(8));
+                            v.push(Row::Buttons(vec![("remove-open-page", "Open its page", ButtonKind::Default, Act::RemoveOpenPage)]));
+                        }
+                        if o.any() {
+                            actions(&mut v);
+                        }
+                    }
+                }
+            }
         }
         v
     }

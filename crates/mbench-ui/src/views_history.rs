@@ -13,6 +13,22 @@ use crate::shell::Layout;
 use crate::theme as th;
 use crate::theme::Rc;
 
+/// 0.1.6: the Website cell: a badge that opens the page (every part is up) or the result
+/// (only some are, where "Upload the rest" is), with its sentence as the tooltip.
+fn site_chip(e: &HistoryEntry) -> Option<(&'static str, BadgeKind, String)> {
+    if e.online.complete() {
+        Some(("On site", BadgeKind::Ok, format!("{}. Click to open its page.", crate::online::ON_SITE_TEXT)))
+    } else if e.online.any() {
+        Some(("Incomplete", BadgeKind::Warn, format!("{}. Click to open the result and upload the rest.", e.online.line().unwrap_or_default())))
+    } else {
+        None
+    }
+}
+
+/// 0.1.6: Settings is at least as wide as before; Test keeps at least this much.
+const SET_MIN_W: i32 = 116;
+const TEST_MIN_W: i32 = 130;
+
 fn chip_of(e: &HistoryEntry) -> (&'static str, BadgeKind) {
     if e.personal {
         return ("Personal", BadgeKind::Accent);
@@ -178,13 +194,31 @@ impl App {
             // Table header.
             let tw = sw;
             let exp_w = if exp { 68 } else { 0 };
+            // 0.1.6: the benchmark's place on medusabench.com, outside the row's own click area. It and
+            // Status are as wide as their widest chip (they had 96 px each), so the room goes to
+            // Test and Settings.
+            let shown: Vec<&HistoryEntry> = list.iter().filter_map(|&i| self.entries.get(i)).collect();
+            let site_w = shown.iter().filter_map(|e| site_chip(e)).map(|(l, _, _)| badge_w(ui, l) + 12).max().unwrap_or(0);
+            let site_w = if site_w > 0 { site_w.max(ui.measure("Website", Font::medium(12)).0.ceil() as i32 + 12) } else { 0 };
             let main_x = c.x + 32;
-            let main_w = tw - 32 - exp_w - 8;
+            let main_w = tw - 32 - exp_w - site_w - 8;
             let usable = main_w - 24;
             // 0.1.5: "yyyy-mm-dd hh:mm" was cut at 140 px; the column fits the widest date
             // the row font draws (each cell keeps 4 px on each side).
             let when_w = (ui.measure("0000-00-00 00:00", Font::regular(14)).0.ceil() as i32 + 12).max(140);
-            let (score_w, fps_w, low_w, set_w, st_w) = (62, 58, 64, 116, 96);
+            let (score_w, fps_w, low_w) = (62, 58, 64);
+            let st_w = shown.iter().map(|e| badge_w(ui, chip_of(e).0) + 12).max().unwrap_or(0).max(ui.measure("Status", Font::medium(12)).0.ceil() as i32 + 12).max(64);
+            // 0.1.6: Settings shows the settings and, under them, the runtime; it gets the width its
+            // longest line needs (Test keeps at least TEST_MIN_W, and wraps onto two lines when it
+            // is still too narrow) instead of a fixed 116 px.
+            let set_need = shown
+                .iter()
+                .flat_map(|e| [e.settings_label.as_str(), e.runtime_label.as_str()])
+                .map(|t| ui.measure(t, Font::regular(12)).0.ceil() as i32 + 12)
+                .max()
+                .unwrap_or(0);
+            let set_room = usable - when_w - score_w - fps_w - low_w - st_w - TEST_MIN_W;
+            let set_w = set_need.clamp(SET_MIN_W, set_room.max(SET_MIN_W));
             let test_w = (usable - when_w - score_w - fps_w - low_w - set_w - st_w).max(110);
             let hy = y;
             ui.checkbox(kit::id_of("hist-sel-head"), Rc::new(c.x + 6, hy, 24, 26), "", false, false);
@@ -196,13 +230,18 @@ impl App {
                 ("Score", score_w, HAlign::Right, "The run's score: 100 equals the reference, higher is better."),
                 ("FPS", fps_w, HAlign::Right, "Frames per second of the run."),
                 ("1% low", low_w, HAlign::Right, "1 % low: the speed of the slowest 1 % of frames."),
-                ("Settings", set_w, HAlign::Left, "Preset, console, resolution and upscaler recorded for the run."),
+                ("Settings", set_w, HAlign::Left, "Preset, console, resolution and upscaler recorded for the run, and the runtime it ran on."),
                 ("Status", st_w, HAlign::Left, "Valid: every scene was measured. Partial or ended early: some scenes are missing."),
             ];
             let hc: Vec<HeadCol> = cols.iter().map(|(label, width, align, tip)| HeadCol { label, width: *width, align: *align, tip }).collect();
             paint_header(ui, head_rect, &hc);
             if exp {
                 ui.text_left(Rc::new(c.x + tw - exp_w, hy, exp_w - 8, 26), "Parts", Font::medium(12), th::FAINT);
+            }
+            if site_w > 0 {
+                let sr = Rc::new(c.x + tw - exp_w - site_w, hy, site_w - 8, 26);
+                ui.text_left(sr, "Website", Font::medium(12), th::FAINT);
+                ui.tip(sr, "Whether the benchmark is on medusabench.com. Click to open it.");
             }
             ui.cv.fill_rect(Rc::new(c.x, hy + 27, tw, 1), th::LINE);
             let mut ry = hy + 28;
@@ -224,15 +263,28 @@ impl App {
                 }
                 // 0.1.5: a benchmark of several parts shows its combined score (as the Results page does).
                 let (score_t, fps_t, low_t) = (e.score_text.clone(), e.fps_text.clone(), e.low1_text.clone());
+                // 0.1.6: the runtime goes under the settings (two short lines in the 36 px row).
+                let two = !e.runtime_label.is_empty();
+                let wrap_test = ui.measure(&e.test_label, Font::regular(14)).0.ceil() as i32 > test_w - 8;
                 let cells = [
                     kit::Cell::text(&e.when, when_w).colored(th::DIM),
-                    kit::Cell::text(&e.test_label, test_w).colored(th::FG_TITLE),
+                    kit::Cell::text(if wrap_test { "" } else { &e.test_label }, test_w).colored(th::FG_TITLE),
                     kit::Cell::num(&score_t, score_w).strong(),
                     kit::Cell::num(&fps_t, fps_w).colored(th::FG),
                     kit::Cell::num(&low_t, low_w).colored(th::FG),
-                    kit::Cell::text(&e.settings_label, set_w).colored(th::DIM),
+                    kit::Cell::text(if two { "" } else { &e.settings_label }, set_w).colored(th::DIM),
                 ];
                 paint_cells(ui, Rc::new(main_x, ry, usable + 24, 36), &cells);
+                if wrap_test {
+                    let tx = main_x + 12 + when_w + 4;
+                    let th_ = wrap_h(ui.cv, &e.test_label, Font::regular(13), test_w - 8).min(34);
+                    ui.text_wrap(Rc::new(tx, ry + (36 - th_) / 2, test_w - 8, th_), &e.test_label, Font::regular(13), th::FG_TITLE);
+                }
+                if two {
+                    let set_x = main_x + 12 + when_w + test_w + score_w + fps_w + low_w + 4;
+                    ui.text_left(Rc::new(set_x, ry + 2, set_w - 8, 16), &e.settings_label, Font::regular(12), th::DIM);
+                    ui.text_left(Rc::new(set_x, ry + 18, set_w - 8, 16), &e.runtime_label, Font::regular(12), th::FAINT);
+                }
                 let sx = main_x + 12 + when_w + test_w + score_w + fps_w + low_w + set_w;
                 let (label, kind) = chip_of(e);
                 Self::paint_hist_badge(ui, sx + 4, ry + 7, st_w - 12, label, kind, &e.status_text);
@@ -240,6 +292,17 @@ impl App {
                 ui.add_hit(rid, row_hit, true, true);
                 if ui.was_clicked(rid) {
                     self.queue(Act::HistEntry(i));
+                }
+                if let Some((label, kind, tip)) = site_chip(e).filter(|_| site_w > 0) {
+                    let bw = badge_w(ui, label).min(site_w - 8);
+                    let br = Rc::new(c.x + tw - exp_w - site_w, ry + 7, bw, 22);
+                    ui.badge(br, label, kind);
+                    ui.tip(br, &tip);
+                    let sid = kit::id_of(&format!("hist-site-{i}"));
+                    ui.add_hit(sid, br, true, true);
+                    if ui.was_clicked(sid) {
+                        self.queue(Act::HistOnline(i));
+                    }
                 }
                 if e.chained && !e.parts.is_empty() {
                     let label = if self.hist_parts_expanded(i) { "Hide" } else { "Parts" };

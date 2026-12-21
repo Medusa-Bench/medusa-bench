@@ -217,6 +217,8 @@ pub struct HistoryPart {
     pub comparability: Option<String>,
     /// Settings shown in the history table (preset text or "My settings").
     pub settings_label: String,
+    /// 0.1.6: the runtime the part ran on, short (`larp v1.3.1-amd-rc.3`), or empty.
+    pub runtime_label: String,
 }
 
 /// One finished run or chained session launch, as the History and Results screens see it.
@@ -262,10 +264,14 @@ pub struct HistoryEntry {
     pub low1_text: String,
     /// Settings summary shared by the parts (`My settings`, preset text, ...).
     pub settings_label: String,
+    /// 0.1.6: the runtime(s) the parts ran on, short, joined with " / " (empty when unknown).
+    pub runtime_label: String,
     /// Comparability key for a single run, or the common key of every part of a session.
     pub comparability: Option<String>,
     /// The headline basis for a single run (`None` for a chained session, which has parts).
     pub fps_basis: Option<FpsBasis>,
+    /// 0.1.6: how many of its parts are on medusabench.com (from the parts' link files).
+    pub online: crate::online::Online,
 }
 
 impl HistoryEntry {
@@ -394,6 +400,18 @@ fn part_from_report(dir: &Path, rep: &report::Report, rec: &PackRunRecord) -> Hi
         fps_basis: rep.fps_basis,
         comparability: if personal { None } else { rep.comparability.clone() },
         settings_label: settings_label(rep),
+        runtime_label: rep.runtime.first().map(|r| runtime_short(r)).unwrap_or_default(),
+    }
+}
+
+/// 0.1.6: a run's runtime label without its GPU line and commit: `larp v1.3.1-amd-rc.3 (amd)
+/// d61fde2856d0` -> `larp v1.3.1-amd-rc.3`, `clancy (version unknown)` -> `clancy`.
+pub fn runtime_short(label: &str) -> String {
+    let mut words = label.split_whitespace();
+    let Some(family) = words.next() else { return String::new() };
+    match words.next() {
+        Some(v) if !v.starts_with('(') && !(v.len() == 12 && v.bytes().all(|b| b.is_ascii_hexdigit())) => format!("{family} {v}"),
+        _ => family.to_string(),
     }
 }
 
@@ -428,8 +446,10 @@ fn entry_from_run(date: &str, dir: &Path) -> Option<HistoryEntry> {
         fps_text: fmt1(part.overall_fps),
         low1_text: fmt1(part.low1_fps),
         settings_label: part.settings_label.clone(),
+        runtime_label: part.runtime_label.clone(),
         comparability: part.comparability.clone(),
         fps_basis: Some(part.fps_basis),
+        online: crate::online::Online::of_dirs(&[dir]),
     };
     Some(entry)
 }
@@ -514,6 +534,7 @@ fn entry_from_session(date: &str, date_dir: &Path, base_name: &str, ms: u64, dec
     let mut quick = false;
     let mut personal = false;
     let mut settings: Vec<String> = Vec::new();
+    let mut runtimes: Vec<String> = Vec::new();
     let mut reports: Vec<report::Report> = Vec::new();
     for (folder, declared_pack) in declared {
         let pdir = date_dir.join(folder);
@@ -546,6 +567,9 @@ fn entry_from_session(date: &str, date_dir: &Path, base_name: &str, ms: u64, dec
         personal |= part.personal;
         if !part.settings_label.is_empty() && !settings.contains(&part.settings_label) {
             settings.push(part.settings_label.clone());
+        }
+        if !part.runtime_label.is_empty() && !runtimes.contains(&part.runtime_label) {
+            runtimes.push(part.runtime_label.clone());
         }
         parts.push(part);
     }
@@ -594,7 +618,9 @@ fn entry_from_session(date: &str, date_dir: &Path, base_name: &str, ms: u64, dec
         Some(c) if c.score.is_some() => (score_str(c.score, combined_partial), fmt1(c.fps), fmt1(c.low1)),
         _ => ("-".to_string(), "-".to_string(), "-".to_string()),
     };
+    let online = crate::online::Online::of_dirs(&parts.iter().map(|p| p.dir.clone()).collect::<Vec<_>>());
     Some(HistoryEntry {
+        online,
         when,
         launch_ms,
         tz_min,
@@ -617,6 +643,7 @@ fn entry_from_session(date: &str, date_dir: &Path, base_name: &str, ms: u64, dec
         fps_text,
         low1_text,
         settings_label: settings.join(" / "),
+        runtime_label: runtimes.join(" / "),
         comparability,
         fps_basis: None,
     })
@@ -736,6 +763,16 @@ pub fn find_current_part(entries: &[HistoryEntry], spawn_ms: u64, exit_ms: u64, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn runtime_short_keeps_family_and_version_only() {
+        assert_eq!(runtime_short("larp v1.3.1-amd-rc.3 (amd) d61fde2856d0"), "larp v1.3.1-amd-rc.3");
+        assert_eq!(runtime_short("clancy v1.9.3 b1d47523482b"), "clancy v1.9.3");
+        assert_eq!(runtime_short("clancy (version unknown)"), "clancy");
+        assert_eq!(runtime_short("LarpCity v1.3.1-amd-rc.3 (untested runtime)"), "LarpCity v1.3.1-amd-rc.3");
+        assert_eq!(runtime_short("runtime d61fde2856d0"), "runtime");
+        assert_eq!(runtime_short(""), "");
+    }
+
     use super::*;
     use mbench_testkit as tk;
 

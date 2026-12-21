@@ -17,6 +17,7 @@ pub mod host;
 pub mod hud;
 pub mod kit;
 pub mod overlay;
+pub mod online;
 pub mod overlaywin;
 pub use mbench_score::timelinelog;
 pub mod pages;

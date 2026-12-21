@@ -130,7 +130,7 @@ const USER_AGENT: &str = "mbench-fetch/0.1";
 const SIZE_SLACK: u64 = 4 * 1024;
 const READ_CHUNK: usize = 16 * 1024;
 /// This build's compile-time tag (set by `crates/mbench/build.rs` from
-/// `MBENCH_BUILD_TAG`, default `v0.1.5-rc1`).
+/// `MBENCH_BUILD_TAG`, default `v0.1.6-rc1`).
 const BUILD_TAG: &str = env!("MBENCH_BUILD_TAG");
 const BUILD_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UPDATE_SCHEMA: &str = "mbench-update/1";
@@ -157,6 +157,7 @@ Usage:
                             --launcher-sha256 <hex> --wait-pid <pid> [--start]
   mbench-fetch update download [--out <dir/file>]
   mbench-fetch upload --file <result.lbshare> [--file <result.lbshare> ...]
+  mbench-fetch delete --id <result id> [--id <result id> ...]
 
 Assets (closed list; only the pinned SHA-256 and size are accepted):
   presentmon   PresentMon 2.6.1 (PresentMon-2.6.1-x64.exe)
@@ -178,6 +179,11 @@ Upload command:
   upload           Share 1 to 6 result files (.lbshare in your runs folder) on medusabench.com.
                    Prints an approval code; nothing is sent until you approve it in the browser.
                    MBENCH_NO_UPLOAD=1 turns uploading off.
+
+Delete command:
+  delete           Remove 1 to 6 of your uploaded results from medusabench.com with the delete
+                   keys this PC saved when they were uploaded. The site also removes every other
+                   part of the same benchmark that came from the same upload. Cannot be undone.
 
 Options:
   --out <dir/file>  Where to save it. For presentmon the default is
@@ -274,6 +280,7 @@ enum Parsed {
     UpdatePrepare,
     UpdateApply(ApplyArgs),
     Upload { files: Vec<String> },
+    Delete { ids: Vec<String> },
 }
 
 /// `update apply` arguments (the launcher passes them; see [`run_apply`]).
@@ -413,6 +420,9 @@ fn parse_cli(args: &[String]) -> Result<Parsed, Refusal> {
     }
     if args[0] == "upload" {
         return parse_upload_cli(&args[1..]);
+    }
+    if args[0] == "delete" {
+        return parse_delete_cli(&args[1..]);
     }
     let mut asset_name: Option<&str> = None;
     let mut out: Option<String> = None;
@@ -1702,6 +1712,42 @@ fn parse_upload_cli(args: &[String]) -> Result<Parsed, Refusal> {
     Ok(Parsed::Upload { files })
 }
 
+/// 0.1.6: `delete --id <id> [--id <id> ...]`: 1 to [`DELETE_MAX_IDS`] distinct result ids,
+/// each exactly 26 characters `[a-z2-7]`; nothing else is accepted.
+fn parse_delete_cli(args: &[String]) -> Result<Parsed, Refusal> {
+    let mut ids: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let v = if a == "--id" {
+            i += 1;
+            match args.get(i) {
+                Some(v) => v.clone(),
+                None => return usage("--id needs a result id."),
+            }
+        } else if let Some(v) = a.strip_prefix("--id=") {
+            v.to_string()
+        } else {
+            return usage("Unknown option for delete; only --id is accepted (no URL, key, proxy or environment override).");
+        };
+        if !is_b32(&v, 26) {
+            return usage("A result id is 26 characters a-z and 2-7.");
+        }
+        if ids.contains(&v) {
+            return usage("The same result id was given twice.");
+        }
+        ids.push(v);
+        i += 1;
+    }
+    if ids.is_empty() {
+        return usage("Give at least one --id <result id>.");
+    }
+    if ids.len() > DELETE_MAX_IDS {
+        return usage("At most 6 results can be removed at once.");
+    }
+    Ok(Parsed::Delete { ids })
+}
+
 /// `MBENCH_NO_UPLOAD`: any value other than empty or `0` turns uploading off.
 fn upload_opted_out(v: Option<std::ffi::OsString>) -> bool {
     v.is_some_and(|v| !v.is_empty() && v != "0")
@@ -1825,6 +1871,7 @@ fn check_payload(bytes: Vec<u8>, privacy_ok: &dyn Fn(&[u8]) -> bool) -> Result<P
 enum Method {
     Get,
     Post,
+    Delete,
 }
 
 /// One request to the fixed site. The host is not part of it: the live
@@ -1833,6 +1880,8 @@ struct ApiRequest<'a> {
     method: Method,
     path: String,
     ticket: Option<&'a Secret>,
+    /// A delete token, sent as `Authorization: Bearer <token>`.
+    bearer: Option<&'a Secret>,
     body: Option<&'a [u8]>,
     cap: u64,
 }
@@ -1978,7 +2027,7 @@ fn wait_for_approval(transport: &mut dyn Transport, s: &Session) -> Result<(), R
         transport.wait(next);
         waited += next;
         next = POLL_SECS;
-        let req = ApiRequest { method: Method::Get, path: path.clone(), ticket: Some(&s.ticket), body: None, cap: SESSION_ANSWER_MAX };
+        let req = ApiRequest { method: Method::Get, path: path.clone(), ticket: Some(&s.ticket), bearer: None, body: None, cap: SESSION_ANSWER_MAX };
         let res = match transport.send(&req) {
             Ok(r) => r,
             Err(e) if e.code == "FETCH_TOO_LARGE" => return Err(net_refusal(e, "")),
@@ -2059,7 +2108,7 @@ fn run_upload(
 
     let listed: Vec<&str> = payloads.iter().map(|p| p.sha256.as_str()).collect();
     let req_body = serde_json::to_vec(&serde_json::json!({ "payloads": listed })).map_err(|_| Refusal { code: "UPLOAD_NETWORK", text: "The request could not be built.".into() })?;
-    let req = ApiRequest { method: Method::Post, path: SESSIONS_PATH.to_string(), ticket: None, body: Some(&req_body), cap: SESSION_ANSWER_MAX };
+    let req = ApiRequest { method: Method::Post, path: SESSIONS_PATH.to_string(), ticket: None, bearer: None, body: Some(&req_body), cap: SESSION_ANSWER_MAX };
     let res = transport.send(&req).map_err(|e| net_refusal(e, "The site could not be reached, so nothing was sent."))?;
     match res.status {
         201 => {}
@@ -2084,7 +2133,7 @@ fn run_upload(
         let Some(_critical) = CriticalPart::enter() else {
             std::process::exit(EXIT_DEADLINE);
         };
-        let req = ApiRequest { method: Method::Post, path: RESULTS_PATH.to_string(), ticket: Some(&session.ticket), body: Some(&p.bytes), cap: RESULT_ANSWER_MAX };
+        let req = ApiRequest { method: Method::Post, path: RESULTS_PATH.to_string(), ticket: Some(&session.ticket), bearer: None, body: Some(&p.bytes), cap: RESULT_ANSWER_MAX };
         // Never retried: a failed send may still have been stored.
         let mut res = transport.send(&req).map_err(|e| net_refusal(e, &format!("The connection failed while sending result {n}; check the site before sharing it again.")))?;
         match res.status {
@@ -2147,6 +2196,7 @@ fn http_api(req: &ApiRequest) -> Result<ApiResponse, Refusal> {
     let verb_w = wide(match req.method {
         Method::Get => "GET",
         Method::Post => "POST",
+        Method::Delete => "DELETE",
     });
     let path_w = wide(&req.path);
     // SAFETY: live connect handle, NUL-terminated verb and path; HTTPS flag set, no referrer/accept types.
@@ -2165,6 +2215,11 @@ fn http_api(req: &ApiRequest) -> Result<ApiResponse, Refusal> {
     }
     if let Some(t) = req.ticket {
         headers.extend("X-Upload-Session-Ticket: ".encode_utf16());
+        headers.extend(t.as_str().encode_utf16());
+        headers.extend("\r\n".encode_utf16());
+    }
+    if let Some(t) = req.bearer {
+        headers.extend("Authorization: Bearer ".encode_utf16());
         headers.extend(t.as_str().encode_utf16());
         headers.extend("\r\n".encode_utf16());
     }
@@ -2454,6 +2509,204 @@ impl TokenStore for FileTokenStore {
     }
 }
 
+// 0.1.6: `mbench-fetch delete --id <id> [--id <id> ...]` removes uploaded results with the
+// delete keys `upload` saved. For each id in order it reads that id's key file from the
+// key folder (the same folder rules and ACL check as when it was written, read only),
+// sends `DELETE /api/v1/results/<id>` with `Authorization: Bearer <key>` (no redirect
+// followed, answer capped at [`DELETE_ANSWER_MAX`] and parsed strictly, never retried) and
+// prints, one line each:
+//
+// * `DELETED <id>`: the site removed this result (one line per id it reports; it removes
+//   every part of the benchmark that came from the same upload). Its key file is then removed.
+// * `GONE <id>`: the site has no result with this id for this key (404
+//   `not_found_or_bad_token`): already removed, or the key does not match. The key file stays.
+// * last line `DONE` (exit 0) or `REFUSED <CODE>: <sentence>` (exit 3). Lines printed
+//   before a refusal stay true.
+//
+// An id the site already reported is not sent again. The key is never printed or logged.
+
+/// Most ids one `delete` takes (one benchmark: the upload's file cap).
+const DELETE_MAX_IDS: usize = UPLOAD_MAX_FILES;
+/// The site's delete answer is three short keys and at most a few ids.
+const DELETE_ANSWER_MAX: u64 = 4 * 1024;
+/// Most `DELETED` / `GONE` lines one run prints (the site reports at most 17 ids per
+/// delete; one benchmark has at most 8 parts). More is refused as a bad answer.
+const DELETE_REPORTED_MAX: usize = 48;
+/// A key file is about 250 bytes.
+const TOKEN_FILE_MAX: u64 = 4 * 1024;
+
+/// Reads (and after a confirmed delete removes) the delete key of one result.
+trait KeyStore {
+    fn load(&mut self, upload_id: &str) -> Result<Secret, Refusal>;
+    fn forget(&mut self, upload_id: &str);
+}
+
+fn key_missing() -> Refusal {
+    Refusal { code: "DELETE_KEY_MISSING", text: "This PC has no delete key for that result (it was uploaded from another PC, or its key was not saved), so it was not removed.".into() }
+}
+fn key_folder_weak() -> Refusal {
+    Refusal { code: "DELETE_KEY_FOLDER", text: "The folder that keeps your delete keys is a link or not protected, so no key was read and nothing was removed.".into() }
+}
+fn key_invalid() -> Refusal {
+    Refusal { code: "DELETE_KEY_INVALID", text: "The delete key file for that result is not one this helper wrote, so it was not used and nothing was removed.".into() }
+}
+
+impl FileTokenStore {
+    /// The key folder, checked as [`TokenStore::prepare`] checks it, without creating anything.
+    fn existing_dir(&self) -> Result<PathBuf, Refusal> {
+        let Some(la) = self.local_appdata.as_deref() else { return Err(key_missing()) };
+        let store = config::store_dir(la);
+        if !fsread::exists_nofollow(&store) {
+            return Err(key_missing());
+        }
+        if !fsread::is_plain_dir(&store) || !mbench_vicehook::record::no_reparse(&store) {
+            return Err(key_folder_weak());
+        }
+        let dir = store.join(UPLOAD_TOKENS_DIR);
+        if !fsread::exists_nofollow(&dir) {
+            return Err(key_missing());
+        }
+        if !mbench_vicehook::record::no_reparse(&dir) || !mbench_vicehook::record::protected_dir_ok(&dir) {
+            return Err(key_folder_weak());
+        }
+        Ok(dir)
+    }
+}
+
+impl KeyStore for FileTokenStore {
+    fn load(&mut self, upload_id: &str) -> Result<Secret, Refusal> {
+        if !is_b32(upload_id, 26) {
+            return Err(key_invalid());
+        }
+        let dir = self.existing_dir()?;
+        let path = dir.join(format!("{upload_id}.json"));
+        if !fsread::exists_nofollow(&path) {
+            return Err(key_missing());
+        }
+        // A plain file only (a link is refused by the read), at most TOKEN_FILE_MAX bytes.
+        let mut bytes = fsread::read_capped(&path, TOKEN_FILE_MAX).map_err(|_| key_invalid())?;
+        let parsed = serde_json::from_slice::<serde_json::Value>(&bytes);
+        bytes.fill(0);
+        std::hint::black_box(&bytes);
+        let Ok(serde_json::Value::Object(mut o)) = parsed else { return Err(key_invalid()) };
+        let token = match o.remove("delete_token") {
+            Some(serde_json::Value::String(t)) => Secret::from_string(t),
+            _ => return Err(key_invalid()),
+        };
+        let keys_ok = o.len() == 4 && ["schema", "upload_id", "url", "payload_sha256"].iter().all(|k| o.contains_key(*k));
+        let fields_ok = o.get("schema").and_then(|v| v.as_str()) == Some(UPLOAD_TOKEN_SCHEMA)
+            && o.get("upload_id").and_then(|v| v.as_str()) == Some(upload_id)
+            && o.get("url").and_then(|v| v.as_str()) == Some(result_link(upload_id).as_str())
+            && o.get("payload_sha256").is_some_and(|v| v.is_string());
+        if !keys_ok || !fields_ok || !is_b32(token.as_str(), 52) {
+            return Err(key_invalid());
+        }
+        Ok(token)
+    }
+
+    fn forget(&mut self, upload_id: &str) {
+        if !is_b32(upload_id, 26) {
+            return;
+        }
+        if let Ok(dir) = self.existing_dir() {
+            let _ = mbench_detect::out::discard_loose_file_in(&dir, &format!("{upload_id}.json"));
+        }
+    }
+}
+
+fn delete_bad_answer<T>() -> Result<T, Refusal> {
+    refuse("DELETE_BAD_ANSWER", "medusabench.com sent an answer this version does not accept. The result may or may not be removed; open its page to check.")
+}
+
+/// The ids a `200` delete answer reports: exactly `{deleted:true, upload_ids:[...], session_deleted}`,
+/// 1 to [`DELETE_REPORTED_MAX`] distinct ids of 26 characters `[a-z2-7]`, the one asked for among them.
+fn parse_deleted(body: &[u8], asked: &str) -> Result<Vec<String>, Refusal> {
+    let o = answer_object(body, Some(&["deleted", "upload_ids", "session_deleted"])).or_else(|_| delete_bad_answer())?;
+    if o.get("deleted").and_then(|v| v.as_bool()) != Some(true) || !o.get("session_deleted").is_some_and(|v| v.is_boolean()) {
+        return delete_bad_answer();
+    }
+    let Some(list) = o.get("upload_ids").and_then(|v| v.as_array()) else { return delete_bad_answer() };
+    if list.is_empty() || list.len() > DELETE_REPORTED_MAX {
+        return delete_bad_answer();
+    }
+    let mut ids: Vec<String> = Vec::with_capacity(list.len());
+    for v in list {
+        match v.as_str() {
+            Some(id) if is_b32(id, 26) && !ids.iter().any(|x| x == id) => ids.push(id.to_string()),
+            _ => return delete_bad_answer(),
+        }
+    }
+    if !ids.iter().any(|x| x == asked) {
+        return delete_bad_answer();
+    }
+    Ok(ids)
+}
+
+/// The whole delete: one request per id the site has not already reported. Returns how many
+/// ids were reported (`DELETED` and `GONE` lines).
+fn run_delete(ids: &[String], transport: &mut dyn Transport, keys: &mut dyn KeyStore, emit: &mut dyn FnMut(&str)) -> Result<usize, Refusal> {
+    if ids.is_empty() || ids.len() > DELETE_MAX_IDS || !ids.iter().all(|i| is_b32(i, 26)) {
+        return usage("Give 1 to 6 result ids.");
+    }
+    let mut reported: Vec<String> = Vec::new();
+    for id in ids {
+        if reported.contains(id) {
+            continue;
+        }
+        let token = keys.load(id)?;
+        // Never retried: a request that failed on the way may still have reached the site.
+        let sent = transport.send(&ApiRequest { method: Method::Delete, path: format!("{RESULTS_PATH}/{id}"), ticket: None, bearer: Some(&token), body: None, cap: DELETE_ANSWER_MAX });
+        drop(token);
+        let res = sent.map_err(|e| {
+            if e.code == "FETCH_TOO_LARGE" {
+                Refusal { code: "DELETE_BAD_ANSWER", text: "medusabench.com sent an answer larger than allowed. The result may or may not be removed; open its page to check.".into() }
+            } else {
+                Refusal { code: "DELETE_NETWORK", text: "The connection to medusabench.com failed. Check your internet connection and try again.".into() }
+            }
+        })?;
+        match res.status {
+            200 => {
+                let gone = parse_deleted(&res.body, id)?;
+                let new: Vec<String> = gone.into_iter().filter(|g| !reported.contains(g)).collect();
+                if reported.len() + new.len() > DELETE_REPORTED_MAX {
+                    return delete_bad_answer();
+                }
+                for g in new {
+                    emit(&format!("DELETED {g}"));
+                    keys.forget(&g);
+                    reported.push(g);
+                }
+            }
+            404 => {
+                let o = answer_object(&res.body, Some(&["error"])).or_else(|_| delete_bad_answer())?;
+                if o.get("error").and_then(|v| v.as_str()) != Some("not_found_or_bad_token") || reported.len() >= DELETE_REPORTED_MAX {
+                    return delete_bad_answer();
+                }
+                emit(&format!("GONE {id}"));
+                reported.push(id.clone());
+            }
+            300..=399 => return refuse("DELETE_REDIRECT", "medusabench.com answered with a redirect, which is refused; it was not followed and nothing more was sent."),
+            429 => return refuse("DELETE_RATE_LIMITED", "medusabench.com is receiving too many requests from this connection. Wait a minute and try again."),
+            s => return Err(Refusal { code: "DELETE_FAILED", text: format!("medusabench.com did not remove the result (HTTP {s}).") }),
+        }
+    }
+    Ok(reported.len())
+}
+
+/// The delete command: its lines, then its last line. Returns the exit code (0 or 3).
+fn delete_and_report(ids: &[String], transport: &mut dyn Transport, keys: &mut dyn KeyStore) -> u8 {
+    match run_delete(ids, transport, keys, &mut |l: &str| out_line(l)) {
+        Ok(_) => {
+            out_line("DONE");
+            0
+        }
+        Err(r) => {
+            out_line(&format!("REFUSED {}: {}", r.code, r.text));
+            3
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Outcome {
     Downloaded { sha: String },
@@ -2609,6 +2862,11 @@ fn main() -> ExitCode {
             let privacy_ok = |b: &[u8]| needles.self_test(b).is_empty();
             let mut store = FileTokenStore { local_appdata: env.local_appdata.clone() };
             ExitCode::from(upload_and_report(&files, &env, &mut drive_ok, opted_out, &privacy_ok, &mut LiveTransport, &mut store, &phase))
+        }
+        Parsed::Delete { ids } => {
+            let env = sys::host_env();
+            let mut store = FileTokenStore { local_appdata: env.local_appdata.clone() };
+            ExitCode::from(delete_and_report(&ids, &mut LiveTransport, &mut store))
         }
         Parsed::Fetch { .. } => {
             let env = sys::host_env();
@@ -3725,6 +3983,218 @@ mod tests {
         tk::mkdir(&la2, "mbench\\upload-tokens");
         assert_eq!(FileTokenStore { local_appdata: Some(la2) }.prepare().unwrap_err().code, "UPLOAD_TOKEN_FOLDER");
         assert_eq!(FileTokenStore { local_appdata: None }.prepare().unwrap_err().code, "UPLOAD_TOKEN_FOLDER");
+    }
+
+    // ---- 0.1.6: delete (transport seam and the real key folder; never the real site)
+
+    /// A fake answer (status, body) or a transport refusal code.
+    type Reply = Result<(u32, String), &'static str>;
+    /// A change made to a saved key file.
+    type Tamper = Box<dyn Fn(&mut serde_json::Value)>;
+
+    /// method, path, bearer, whether a ticket or body was sent
+    struct DelFake {
+        replies: std::collections::VecDeque<Result<ApiResponse, Refusal>>,
+        sent: Vec<(Method, String, Option<String>, bool)>,
+    }
+
+    impl DelFake {
+        fn new(replies: Vec<Reply>) -> Self {
+            let replies = replies.into_iter().map(|r| r.map(|(status, b)| ApiResponse { status, body: b.into_bytes() }).map_err(|code| Refusal { code, text: "test".into() })).collect();
+            DelFake { replies, sent: Vec::new() }
+        }
+    }
+
+    impl Transport for DelFake {
+        fn send(&mut self, req: &ApiRequest) -> Result<ApiResponse, Refusal> {
+            assert!(req.path.starts_with("/api/v1/results/"), "fixed API paths only: {}", req.path);
+            self.sent.push((req.method, req.path.clone(), req.bearer.map(|t| t.as_str().to_string()), req.ticket.is_some() || req.body.is_some()));
+            self.replies.pop_front().unwrap_or_else(|| panic!("unexpected request {}", req.path))
+        }
+        fn wait(&mut self, _secs: u64) {
+            panic!("delete never waits");
+        }
+    }
+
+    /// The real key folder in a temp profile, with a saved key for each id.
+    fn key_store_with(ids: &[&str]) -> (tk::TempDir, FileTokenStore, PathBuf) {
+        let t = tk::temp();
+        let la = tk::mkdir(t.path(), "la");
+        tk::mkdir(&la, "mbench");
+        let mut store = FileTokenStore { local_appdata: Some(la.clone()) };
+        store.prepare().unwrap();
+        for id in ids {
+            store.save(id, &Secret::from_string(FAKE_DELETE.to_string()), &result_link(id), &"ab".repeat(32)).unwrap();
+        }
+        (t, store, la.join("mbench").join(UPLOAD_TOKENS_DIR))
+    }
+
+    /// The `i`-th of many distinct valid result ids.
+    fn many_id(i: usize) -> String {
+        const B32: &[u8] = b"abcdefghijklmnopqrstuvwxyz234567";
+        format!("{}{}{}", "q".repeat(24), B32[i / 32] as char, B32[i % 32] as char)
+    }
+
+    fn deleted_answer(ids: &[&str]) -> Reply {
+        Ok((200, serde_json::json!({ "deleted": true, "upload_ids": ids, "session_deleted": true }).to_string()))
+    }
+
+    fn delete_with(ids: &[&str], fake: &mut DelFake, keys: &mut dyn KeyStore) -> (Result<usize, Refusal>, Vec<String>) {
+        let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+        let mut lines: Vec<String> = Vec::new();
+        let res = run_delete(&ids, fake, keys, &mut |l: &str| lines.push(l.to_string()));
+        let mut all = lines.clone();
+        if let Err(r) = &res {
+            all.push(format!("REFUSED {}: {}", r.code, r.text));
+        }
+        for l in &all {
+            assert!(!l.contains(FAKE_DELETE), "the delete key reached an output line: {l}");
+        }
+        (res, lines)
+    }
+
+    #[test]
+    fn delete_cli_takes_one_to_six_result_ids_and_nothing_else() {
+        match parse_cli(&sargs(&["delete", "--id", FAKE_ID, &format!("--id={FAKE_ID2}")])).unwrap() {
+            Parsed::Delete { ids } => assert_eq!(ids, vec![FAKE_ID.to_string(), FAKE_ID2.to_string()]),
+            _ => panic!("expected delete"),
+        }
+        let ids = |n: usize| std::iter::once("delete".to_string()).chain((0..n).flat_map(|i| ["--id".to_string(), many_id(i)])).collect::<Vec<String>>();
+        assert!(matches!(parse_cli(&ids(DELETE_MAX_IDS)).unwrap(), Parsed::Delete { ids } if ids.len() == 6));
+        assert_eq!(parse_cli(&ids(DELETE_MAX_IDS + 1)).err().unwrap().code, "FETCH_USAGE");
+        for bad in [
+            vec!["delete"],
+            vec!["delete", "--id"],
+            vec!["delete", "--id", ""],
+            vec!["delete", "--id", "short"],
+            vec!["delete", "--id", "FAKEUPLOADIDFAKEUPLOADID22"],
+            vec!["delete", "--id", "../../../../../../../x.json"],
+            vec!["delete", "--id", FAKE_ID, "--id", FAKE_ID],
+            vec!["delete", "--id", FAKE_ID, "--token", FAKE_DELETE],
+            vec!["delete", "--url", "https://example.invalid/"],
+            vec!["delete", FAKE_ID],
+        ] {
+            assert_eq!(parse_cli(&sargs(&bad)).err().unwrap().code, "FETCH_USAGE", "{bad:?}");
+        }
+        assert!(HELP.contains("delete --id") && HELP.contains("Cannot be undone"));
+    }
+
+    #[test]
+    fn delete_sends_the_saved_key_once_and_removes_every_key_the_site_reports() {
+        let (_t, mut store, dir) = key_store_with(&[FAKE_ID, FAKE_ID2]);
+        // The site removes both parts of the upload on the first request; the second id is not sent.
+        let mut fake = DelFake::new(vec![deleted_answer(&[FAKE_ID, FAKE_ID2])]);
+        let (res, lines) = delete_with(&[FAKE_ID, FAKE_ID2], &mut fake, &mut store);
+        assert_eq!(res.unwrap(), 2);
+        assert_eq!(lines, vec![format!("DELETED {FAKE_ID}"), format!("DELETED {FAKE_ID2}")]);
+        assert_eq!(fake.sent.len(), 1, "never sent twice: {:?}", fake.sent.iter().map(|s| &s.1).collect::<Vec<_>>());
+        let (method, path, bearer, extra) = &fake.sent[0];
+        assert_eq!((*method, path.as_str(), bearer.as_deref(), *extra), (Method::Delete, format!("/api/v1/results/{FAKE_ID}").as_str(), Some(FAKE_DELETE), false));
+        for id in [FAKE_ID, FAKE_ID2] {
+            assert!(!dir.join(format!("{id}.json")).exists(), "the key of a removed result is removed");
+        }
+        // The exit contract: lines, then DONE (exit 0).
+        let (_t2, mut store2, _) = key_store_with(&[FAKE_ID]);
+        assert_eq!(delete_and_report(&[FAKE_ID.to_string()], &mut DelFake::new(vec![deleted_answer(&[FAKE_ID])]), &mut store2), 0);
+    }
+
+    #[test]
+    fn delete_404_is_gone_and_keeps_the_key_and_a_redirect_is_never_followed() {
+        let (_t, mut store, dir) = key_store_with(&[FAKE_ID, FAKE_ID2]);
+        let mut fake = DelFake::new(vec![Ok((404, r#"{"error":"not_found_or_bad_token"}"#.into())), deleted_answer(&[FAKE_ID2])]);
+        let (res, lines) = delete_with(&[FAKE_ID, FAKE_ID2], &mut fake, &mut store);
+        assert_eq!(res.unwrap(), 2);
+        assert_eq!(lines, vec![format!("GONE {FAKE_ID}"), format!("DELETED {FAKE_ID2}")]);
+        assert!(dir.join(format!("{FAKE_ID}.json")).exists(), "a 404 is not a confirmed delete: the key stays");
+        assert!(!dir.join(format!("{FAKE_ID2}.json")).exists());
+        // Any other 404 body is not trusted as "gone".
+        let (_t2, mut store2, _) = key_store_with(&[FAKE_ID]);
+        let (res, lines) = delete_with(&[FAKE_ID], &mut DelFake::new(vec![Ok((404, "<html>not here</html>".into()))]), &mut store2);
+        assert_eq!((res.unwrap_err().code, lines.len()), ("DELETE_BAD_ANSWER", 0));
+        // A redirect: refused, not followed, no second request, the key stays.
+        let (_t3, mut store3, dir3) = key_store_with(&[FAKE_ID, FAKE_ID2]);
+        let mut fake = DelFake::new(vec![Ok((302, String::new()))]);
+        let (res, lines) = delete_with(&[FAKE_ID, FAKE_ID2], &mut fake, &mut store3);
+        assert_eq!((res.unwrap_err().code, lines.len(), fake.sent.len()), ("DELETE_REDIRECT", 0, 1));
+        assert!(dir3.join(format!("{FAKE_ID}.json")).exists());
+        assert_eq!(delete_and_report(&[FAKE_ID.to_string()], &mut DelFake::new(vec![Ok((302, String::new()))]), &mut store3), 3);
+    }
+
+    #[test]
+    fn delete_refuses_garbled_oversized_and_unexpected_answers_and_never_retries() {
+        let ok_body = |v: serde_json::Value| Ok((200, v.to_string()));
+        let cases: Vec<(&str, Reply, &str)> = vec![
+            ("oversized", Err("FETCH_TOO_LARGE"), "DELETE_BAD_ANSWER"),
+            ("network", Err("FETCH_HTTP_FAILED"), "DELETE_NETWORK"),
+            ("not json", Ok((200, "deleted".into())), "DELETE_BAD_ANSWER"),
+            ("trailing", Ok((200, format!(r#"{{"deleted":true,"upload_ids":["{FAKE_ID}"],"session_deleted":true}} x"#))), "DELETE_BAD_ANSWER"),
+            ("extra key", ok_body(serde_json::json!({ "deleted": true, "upload_ids": [FAKE_ID], "session_deleted": true, "x": 1 })), "DELETE_BAD_ANSWER"),
+            ("not deleted", ok_body(serde_json::json!({ "deleted": false, "upload_ids": [FAKE_ID], "session_deleted": true })), "DELETE_BAD_ANSWER"),
+            ("other id only", ok_body(serde_json::json!({ "deleted": true, "upload_ids": [FAKE_ID2], "session_deleted": false })), "DELETE_BAD_ANSWER"),
+            ("bad id", ok_body(serde_json::json!({ "deleted": true, "upload_ids": [FAKE_ID, "../../x"], "session_deleted": false })), "DELETE_BAD_ANSWER"),
+            ("duplicate id", ok_body(serde_json::json!({ "deleted": true, "upload_ids": [FAKE_ID, FAKE_ID], "session_deleted": false })), "DELETE_BAD_ANSWER"),
+            ("too many", ok_body(serde_json::json!({ "deleted": true, "upload_ids": std::iter::once(FAKE_ID.to_string()).chain((0..48).map(many_id)).collect::<Vec<_>>(), "session_deleted": false })), "DELETE_BAD_ANSWER"),
+            ("rate limited", Ok((429, String::new())), "DELETE_RATE_LIMITED"),
+            ("server error", Ok((500, String::new())), "DELETE_FAILED"),
+            ("no token", Ok((401, r#"{"error":"token_required"}"#.into())), "DELETE_FAILED"),
+        ];
+        for (what, reply, code) in cases {
+            let (_t, mut store, dir) = key_store_with(&[FAKE_ID]);
+            let mut fake = DelFake::new(vec![reply]);
+            let (res, lines) = delete_with(&[FAKE_ID], &mut fake, &mut store);
+            assert_eq!(res.unwrap_err().code, code, "{what}");
+            assert!(lines.is_empty(), "{what}: {lines:?}");
+            assert_eq!(fake.sent.len(), 1, "{what}: never retried");
+            assert!(dir.join(format!("{FAKE_ID}.json")).exists(), "{what}: the key stays");
+        }
+    }
+
+    #[test]
+    fn delete_needs_a_saved_key_in_the_protected_folder() {
+        // No profile, no store, no folder, no file: missing; nothing is sent.
+        let t = tk::temp();
+        let la = tk::mkdir(t.path(), "la");
+        for store in [FileTokenStore { local_appdata: None }, FileTokenStore { local_appdata: Some(la.clone()) }] {
+            let mut store = store;
+            let mut fake = DelFake::new(vec![]);
+            assert_eq!(delete_with(&[FAKE_ID], &mut fake, &mut store).0.unwrap_err().code, "DELETE_KEY_MISSING");
+        }
+        let (_t, mut store, dir) = key_store_with(&[FAKE_ID]);
+        let mut fake = DelFake::new(vec![]);
+        assert_eq!(delete_with(&[FAKE_ID2], &mut fake, &mut store).0.unwrap_err().code, "DELETE_KEY_MISSING");
+        // A key file that is not what the helper wrote: refused, never sent.
+        let file = dir.join(format!("{FAKE_ID}.json"));
+        let good = std::fs::read(&file).unwrap();
+        let tamper = |f: &dyn Fn(&mut serde_json::Value)| {
+            let mut v: serde_json::Value = serde_json::from_slice(&good).unwrap();
+            f(&mut v);
+            tk::overwrite(&file, serde_json::to_vec(&v).unwrap());
+        };
+        let bad: Vec<Tamper> = vec![
+            Box::new(|v| v["schema"] = serde_json::json!("other/1")),
+            Box::new(|v| v["upload_id"] = serde_json::json!(FAKE_ID2)),
+            Box::new(|v| v["url"] = serde_json::json!("https://example.invalid/r/x")),
+            Box::new(|v| v["delete_token"] = serde_json::json!("short")),
+            Box::new(|v| v["extra"] = serde_json::json!(1)),
+            Box::new(|v| {
+                v.as_object_mut().unwrap().remove("payload_sha256");
+            }),
+        ];
+        for f in &bad {
+            tamper(f.as_ref());
+            let mut fake = DelFake::new(vec![]);
+            assert_eq!(delete_with(&[FAKE_ID], &mut fake, &mut store).0.unwrap_err().code, "DELETE_KEY_INVALID");
+        }
+        tk::overwrite(&file, vec![b' '; (TOKEN_FILE_MAX + 1) as usize]);
+        assert_eq!(delete_with(&[FAKE_ID], &mut DelFake::new(vec![]), &mut store).0.unwrap_err().code, "DELETE_KEY_INVALID");
+        // A key folder that is not protected (made by hand): refused, nothing read or sent.
+        let t2 = tk::temp();
+        let la2 = tk::mkdir(t2.path(), "la");
+        let weak = tk::mkdir(&la2, "mbench\\upload-tokens");
+        tk::put(&weak, &format!("{FAKE_ID}.json"), &good);
+        let mut weak_store = FileTokenStore { local_appdata: Some(la2) };
+        assert_eq!(delete_with(&[FAKE_ID], &mut DelFake::new(vec![]), &mut weak_store).0.unwrap_err().code, "DELETE_KEY_FOLDER");
+        assert!(weak.join(format!("{FAKE_ID}.json")).exists());
     }
 
     #[test]

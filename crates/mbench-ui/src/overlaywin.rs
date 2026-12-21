@@ -308,7 +308,35 @@ impl Drop for Overlay {
     fn drop(&mut self) {
         // SAFETY: destroys this process's own window.
         let _ = unsafe { DestroyWindow(self.hwnd) };
+        release_thread_canvas();
     }
+}
+
+/// Drops this thread's off-screen overlay canvas and its Direct2D objects.
+///
+/// It must not be left to the thread-local destructor: on the launcher's main
+/// thread that destructor runs inside `ExitProcess`, where DXGI refuses the
+/// release by raising exception 0x87a (DXGI_ERROR_INVALID_CALL), which Windows
+/// records as an application crash on every close after a run.
+pub(crate) fn release_thread_canvas() {
+    let canvas = ADV_CANVAS.try_with(|slot| slot.try_borrow_mut().ok().and_then(|mut s| s.take())).ok().flatten();
+    drop(canvas);
+}
+
+/// Tests: paint one advanced panel into this thread's canvas, as a run does.
+#[cfg(test)]
+pub(crate) fn fill_thread_canvas_for_test() -> bool {
+    let c = Content { level: HudLevel::Advanced, data: HudData::live(&crate::hud::tests::detail(), Some(&crate::hud::tests::live_frame()), false, Vec::new(), 30) };
+    let (pw, ph) = panel_px(c.level, 96);
+    ADV_CANVAS.with(|slot| {
+        let mut cv = Canvas::new(pw.max(1) as u32, ph.max(1) as u32, 1.0);
+        cv.begin_frame(BG_COLOR);
+        hud::paint(&mut cv, c.level, &c.data);
+        cv.end_frame();
+        let ok = cv.has_backend();
+        *slot.borrow_mut() = Some((cv, pw as u32, ph as u32, 1.0));
+        ok
+    })
 }
 
 #[cfg(test)]

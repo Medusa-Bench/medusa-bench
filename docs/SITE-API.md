@@ -110,6 +110,44 @@ depends on the launcher: it sends every file, saves each delete token before pri
 `RESULT` line, and ignores a broken stdout. It always ends itself 35 minutes after it started (exit code
 5, no last line), past the longest legitimate upload.
 
+0.1.6: after each `RESULT` line the launcher writes `upload-link.json` into that part's run folder
+(`mbench-upload-link/1`: `schema`, `upload_id`, `url`, nothing else; never a delete key). History and the
+Results page read it to show "On medusabench.com" or "Incomplete on medusabench.com: k of n parts"; a file
+that does not pass the same checks as a `RESULT` line is ignored. The share file itself is not used to find
+an upload: the launcher can rebuild it later (another verdict, a newer format), which changes its SHA-256.
+Uploads made before 0.1.6 have no such file and are not shown.
+
+### Launcher delete: `mbench-fetch delete`
+`mbench-fetch delete --id <id> [--id <id> …]` (1 to 6 distinct result ids, each 26 characters `[a-z2-7]`;
+no other option) removes uploaded results with the delete keys `upload` saved. For each id in order it reads
+`%LOCALAPPDATA%\mbench\upload-tokens\<id>.json` (the folder must be a plain folder with the protected DACL
+it was made with; the file a plain file of at most 4 KiB with exactly the five `mbench-upload-token/1`
+keys, this id and its result address), then sends `DELETE /api/v1/results/<id>` with
+`Authorization: Bearer <key>`. Same hardening as `upload`: HTTPS to the site only, redirects never followed
+(any 3xx is a refusal), the answer capped at 4 KiB and parsed strictly, never retried. An id the site
+already reported (it removes every part of the benchmark that came from the same upload) is not sent again.
+`MBENCH_NO_UPLOAD` does not apply: removing sends nothing of the PC's.
+Its stdout, one line each:
+
+| Line | Meaning |
+|---|---|
+| `DELETED <id>` | The site removed this result (one line for every id its answer lists). Its key file is then removed. |
+| `GONE <id>` | The site has no result with this id for this key (404 `not_found_or_bad_token`): already removed, or the key does not match. The key file stays. |
+| `DONE` | Last line, exit 0. |
+| `REFUSED <CODE>: <sentence>` | Last line, exit 3. Lines printed before it stay true. |
+
+Refusal codes: `FETCH_USAGE`, `DELETE_KEY_MISSING` (no key for that id on this PC), `DELETE_KEY_FOLDER` (the
+key folder is a link or not protected), `DELETE_KEY_INVALID` (the key file is not one the helper wrote),
+`DELETE_NETWORK`, `DELETE_RATE_LIMITED`, `DELETE_REDIRECT`, `DELETE_BAD_ANSWER` (garbled, oversized or
+unexpected answer: the result may or may not be removed), `DELETE_FAILED` (any other status). At most 48
+`DELETED`/`GONE` lines are printed. The key is never printed. The launcher asks in its own window first
+("Remove this benchmark from medusabench.com? ..." with Remove / Keep), passes the ids read from the part
+folders' `upload-link.json` files when it asked (if a link changed before Remove, for example by a new upload,
+it sends nothing and closes the question), reads only these closed lines and codes, shows its own
+sentence, and removes the link file of every part reported `DELETED` or `GONE`. `GONE` is never shown as a
+sure removal: the launcher says in the warning colour that the site has no result for the delete key on
+this PC (removed already, or the key does not match) and offers that part's page to check.
+
 ```sh
 S=$(curl -s -X POST https://medusabench.com/api/v1/upload-sessions)
 # open the url field in a browser; then:

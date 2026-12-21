@@ -99,15 +99,27 @@ fn exit_codes_and_no_path_in_output() {
     assert!(text(&o).contains("PM_EXE_NOT_FOUND"));
 }
 
-/// S5-25a: the repo tree (excluding target/), tools\presentmon\ and a fake
-/// package are byte-identical before and after `pm verify-exe`.
+/// S5-25a: the repo tree, tools\presentmon\, a fake package and the private folders the
+/// command runs with (working folder, TEMP, TMP, LOCALAPPDATA, APPDATA, USERPROFILE) are
+/// byte-identical before and after `pm verify-exe`.
+///
+/// 0.1.6: it failed once while other tests ran at the same time and passed alone; the likely cause: the repo
+/// snapshot read cargo build folders not named `target` (a `CARGO_TARGET_DIR` such as
+/// `target-b` inside the repo, compiled into while it ran) and `.git` (rewritten by the `git`
+/// commands of other tests). Those two are left out; the command now runs in private folders,
+/// which are watched as well (before, its working folder was the crate and its temp and data
+/// folders were the user's, unwatched).
 #[test]
 fn s5_25a_zero_writes() {
     let t = tk::temp();
     let pkg = t.path().join("Larp");
     tk::put(&pkg, "bin\\larp.exe", "x");
     tk::put(&pkg, "BUILD.txt", "LarpCity v9.9.9 - Windows AMD (FULL)\n");
-    let repo_parts: Vec<PathBuf> = std::fs::read_dir(workspace()).unwrap().flatten().map(|e| e.path()).filter(|p| p.file_name().unwrap() != "target").collect();
+    let home = tk::mkdir(t.path(), "home");
+    for d in ["cwd", "temp", "local", "roaming", "profile"] {
+        tk::mkdir(&home, d);
+    }
+    let repo_parts: Vec<PathBuf> = std::fs::read_dir(workspace()).unwrap().flatten().map(|e| e.path()).filter(|p| !is_build_or_git(p)).collect();
     let snap = || {
         let mut v = Vec::new();
         for p in &repo_parts {
@@ -121,13 +133,34 @@ fn s5_25a_zero_writes() {
             v.extend(tk::snapshot(r.parent().unwrap()));
         }
         v.extend(tk::snapshot(&pkg));
+        v.extend(tk::snapshot(&home));
         v
     };
     let before = snap();
-    let o = pm(&["--json"], real_exe().as_deref());
-    let o2 = pm(&[], Some(&pkg.join("bin").join("larp.exe")));
+    let o = pm_private(&["--json"], real_exe().as_deref(), &home);
+    let o2 = pm_private(&[], Some(&pkg.join("bin").join("larp.exe")), &home);
     assert_eq!(o2.status.code(), Some(3));
     assert!(text(&o2).contains("PM_PATH_PROTECTED") || text(&o2).contains("PM_DIR_UNSAFE"), "{}", text(&o2));
     let after = snap();
     assert!(before == after, "files changed across pm verify-exe (exit {:?})", o.status.code());
+}
+
+/// `pm verify-exe` with its working folder and every per-user folder in `home`.
+fn pm_private(args: &[&str], presentmon: Option<&Path>, home: &Path) -> Output {
+    let mut c = Command::new(exe());
+    c.env_remove("MBENCH_PRESENTMON").current_dir(home.join("cwd")).args(["pm", "verify-exe"]).args(args);
+    for (k, d) in [("TEMP", "temp"), ("TMP", "temp"), ("LOCALAPPDATA", "local"), ("APPDATA", "roaming"), ("USERPROFILE", "profile")] {
+        c.env(k, home.join(d));
+    }
+    if let Some(p) = presentmon {
+        c.arg("--presentmon").arg(p);
+    }
+    c.output().unwrap()
+}
+
+/// A top-level cargo build folder (`target`, or any folder whose `CACHEDIR.TAG` carries
+/// cargo's signature, as a `CARGO_TARGET_DIR` inside the repo does) or git's own folder.
+fn is_build_or_git(p: &Path) -> bool {
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    name == "target" || name == ".git" || (p.is_dir() && std::fs::read(p.join("CACHEDIR.TAG")).is_ok_and(|b| b.starts_with(b"Signature: 8a477f597d28d172789f06886806bc55")))
 }

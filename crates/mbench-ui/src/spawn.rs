@@ -1341,6 +1341,95 @@ pub(crate) fn spawn_upload_n(exe: &Path, argv: &[OsString], timeout: Duration, f
     Ok(UploadRun { pid, progress, cancel })
 }
 
+/// 0.1.6: how long the launcher lets a remove run. The helper sends one request per id
+/// it was not yet told about (usually one), each bounded by its network timeouts (about 75 s).
+pub const REMOVE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub const REMOVE_NOT_STARTED: &str = "The online helper could not be started. Nothing was removed.";
+pub const REMOVE_NO_HELPER: &str = "The online helper (mbench-fetch.exe) is not next to the benchmark tool, so nothing can be removed. Reinstall Medusa Bench, then try again.";
+pub const REMOVE_NO_IDS: &str = "This benchmark has no upload recorded on this PC, so there is nothing to remove from here.";
+
+/// 0.1.6: the helper's command line to remove results: `delete --id <id> [--id <id> ...]`,
+/// 1 to [`crate::online::REMOVE_MAX_IDS`] distinct ids of 26 characters `[a-z2-7]`.
+pub fn takedown_argv(ids: &[String]) -> Option<Vec<OsString>> {
+    if ids.is_empty() || ids.len() > crate::online::REMOVE_MAX_IDS {
+        return None;
+    }
+    let mut argv = vec![OsString::from("delete")];
+    for (i, id) in ids.iter().enumerate() {
+        let ok = id.len() == 26 && id.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b));
+        if !ok || ids[..i].contains(id) {
+            return None;
+        }
+        argv.push(OsString::from("--id"));
+        argv.push(OsString::from(id));
+    }
+    Some(argv)
+}
+
+/// One running delete helper.
+pub struct RemoveRun {
+    pub pid: u32,
+    pub progress: Arc<Mutex<crate::online::RemoveProgress>>,
+}
+
+impl RemoveRun {
+    pub fn snapshot(&self) -> crate::online::RemoveProgress {
+        self.progress.lock().map(|p| p.clone()).unwrap_or_default()
+    }
+}
+
+/// Start removing `ids` from the site with the helper beside `mbench.exe`.
+pub fn start_remove(host: &Host, ids: &[String]) -> Result<RemoveRun, &'static str> {
+    let helper = fetch_helper(host).ok_or(REMOVE_NO_HELPER)?;
+    let argv = takedown_argv(ids).ok_or(REMOVE_NO_IDS)?;
+    spawn_remove(&helper, &argv, REMOVE_TIMEOUT).map_err(|_| REMOVE_NOT_STARTED)
+}
+
+/// Start `exe argv` as a delete helper: no shell, no window, stdin closed, stdout piped to
+/// the strict reader, stderr discarded, the allowlisted environment only. A supervisor stops
+/// it past `timeout`, then writes the final word into the progress.
+pub(crate) fn spawn_remove(exe: &Path, argv: &[OsString], timeout: Duration) -> io::Result<RemoveRun> {
+    use crate::online::{read_takedown_answer, RemoveProgress};
+    let progress = Arc::new(Mutex::new(RemoveProgress::default()));
+    let p = Arc::clone(&progress);
+    let (exe, argv) = (exe.to_path_buf(), argv.to_vec());
+    let (tx, rx) = std::sync::mpsc::channel::<io::Result<u32>>();
+    std::thread::spawn(move || {
+        let mut cmd = Command::new(&exe);
+        cmd.args(&argv).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+        cmd.env_clear().envs(upload_env(std::env::vars_os()));
+        let mut h = match HelperChild::spawn(&mut cmd, true) {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = tx.send(Err(e));
+                return;
+            }
+        };
+        match h.child.stdout.take() {
+            Some(out) => {
+                let p2 = Arc::clone(&p);
+                std::thread::spawn(move || read_takedown_answer(out, &p2));
+            }
+            None => {
+                if let Ok(mut g) = p.lock() {
+                    g.reader_done = true;
+                }
+            }
+        }
+        let _ = tx.send(Ok(h.pid));
+        let (status, timed_out) = h.wait_until(Instant::now() + timeout, Duration::from_millis(40));
+        let wait = Instant::now() + Duration::from_secs(3);
+        while !p.lock().map_or(true, |g| g.reader_done) && Instant::now() < wait {
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        if let Ok(mut g) = p.lock() {
+            g.finish(if timed_out { None } else { status.and_then(|s| s.code()) });
+        }
+    });
+    let pid = rx.recv().map_err(|_| io::Error::other("remove helper thread"))??;
+    Ok(RemoveRun { pid, progress })
+}
+
 /// Put ASCII `text` on the clipboard through the system folder's `clip.exe`.
 pub fn copy_text(text: &str) -> bool {
     let Some(sys) = system_dir() else { return false };
@@ -2129,6 +2218,20 @@ pub(crate) mod tests {
         // The helper documents exactly this form.
         let doc = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/SITE-API.md")).unwrap();
         assert!(doc.contains("`mbench-fetch upload --file <path>"), "the helper's documented command changed");
+    }
+
+    #[test]
+    fn takedown_argv_is_the_documented_form_with_valid_ids_only() {
+        let id = "abcdefghijklmnopqrstuvwxyz".to_string();
+        let id2 = "zyxwvutsrqponmlkjihgfedcba".to_string();
+        assert_eq!(takedown_argv(&[id.clone(), id2.clone()]).unwrap(), ["delete", "--id", id.as_str(), "--id", id2.as_str()].map(OsString::from).to_vec());
+        let seven: Vec<String> = (0..7u8).map(|i| format!("{}{}", "a".repeat(25), (b'a' + i) as char)).collect();
+        assert!(takedown_argv(&seven[..6]).is_some());
+        for bad in [vec![], vec!["ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_string()], vec![id.clone(), id.clone()], vec!["../../../../../../../../x.json".to_string()], vec![format!("{id} --x")], seven] {
+            assert!(takedown_argv(&bad).is_none(), "{bad:?}");
+        }
+        let doc = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/SITE-API.md")).unwrap();
+        assert!(doc.contains("`mbench-fetch delete --id <id>"), "the helper's documented command changed");
     }
 
     #[test]

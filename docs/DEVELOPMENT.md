@@ -297,7 +297,8 @@ bundle and each other beside their own image. `app\` holds, beside each other:
 - `crates\mbench-runtime\profiles\*.json` (all runtime profile JSON files)
 - `README.md`, `LICENSE`, `NOTICE`, `THIRD-PARTY-LICENSES.md`, `CHANGELOG.md`, `DEPENDENCIES.md`,
   `docs\METHOD.md`
-- `licenses\` (licence texts of the bundled tools from `tools\release\notices\` and `director\LICENSE`;
+- `licenses\` (licence texts of the bundled tools and of the projects scene pack positions come from, from
+  `tools\release\notices\` and `director\LICENSE`;
   `make-release.ps1` refuses to build without them)
 
 `tools\release\make-release.ps1 -Tag vX.Y.Z` builds `dist\MedusaBench-<version>-windows.zip` (the tag without the `v`, for example `MedusaBench-0.1.0-windows.zip`) with an

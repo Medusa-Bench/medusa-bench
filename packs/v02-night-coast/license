@@ -7,4 +7,17 @@ verbatim from packs/v01 (research/R15/anchors-candidates.toml) and from
 packs/v02 (sanity-spin anchor and path). Only the clock pin of the unscored
 sanity scene changed to 22:00; the coastal scene was already 22:00.
 
-No third-party path data is used in this pack.
+Third-party data in this pack. These positions were selected, resampled, moved
+or re-aimed for Medusa Bench; they keep their own licence. Camera paths placed
+at an anchor use its position:
+
+- VIrage, https://github.com/VIrage-bench/VIrage, commit 0b8baa49, MIT
+  licence, Copyright (c) 2026 The VIrage Team: ngt-01-r1 from the start point
+  of a scouted shore route in tracks/zones/.
+- VISE, https://github.com/letilav0/VISE, commit e7894d45, MIT licence,
+  Copyright (c) 2026 letilav0: base-01-r1, from the point table
+  plugins/vise-menu/src/world_poi_catalog.hpp.
+
+The full licence texts are in the release under app/licenses/
+(VIrage-LICENSE.txt, VISE-LICENSE.txt) and in the source tree under
+tools/release/notices/. See also THIRD-PARTY-LICENSES.md, section 2.

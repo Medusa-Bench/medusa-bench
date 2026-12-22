@@ -18,7 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 Parts of this repository have their own licence:
   director/   MIT            (director/LICENSE)
-  packs/      CC BY 4.0      (packs/LICENSE)
+  packs/      CC BY 4.0      (packs/LICENSE; some positions MIT, see THIRD-PARTY-LICENSES.md)
   results data  CC0 1.0      (docs/DATA-LICENSE.md)
 
 The full text of the GNU General Public License, version 3, is in the file LICENSE.

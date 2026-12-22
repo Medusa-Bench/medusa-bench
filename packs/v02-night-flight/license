@@ -6,6 +6,19 @@ Attribution: scene definitions by lbench. Anchors and camera paths are copied
 verbatim from packs/v02 (anchors from research/R15/anchors-candidates.toml;
 flight paths derived from the VIrage project's fast-drive recording,
 github.com/VIrage-bench/VIrage, tracks/zones/fast-drive.toml, MIT licence,
-Copyright the VIrage authors); only the clock pins changed to 22:00.
+see below); only the clock pins changed to 22:00.
 
-No other third-party path data is used in this pack.
+Third-party data in this pack. These positions were selected, resampled, moved
+or re-aimed for Medusa Bench; they keep their own licence. Camera paths placed
+at an anchor use its position:
+
+- VIrage, https://github.com/VIrage-bench/VIrage, commit 0b8baa49, MIT
+  licence, Copyright (c) 2026 The VIrage Team: the road, flight or camera line
+  and fly-city-r1, fly-hwy-r1 from the recording tracks/zones/fast-drive.toml.
+- VISE, https://github.com/letilav0/VISE, commit e7894d45, MIT licence,
+  Copyright (c) 2026 letilav0: base-01-r1, from the point table
+  plugins/vise-menu/src/world_poi_catalog.hpp.
+
+The full licence texts are in the release under app/licenses/
+(VIrage-LICENSE.txt, VISE-LICENSE.txt) and in the source tree under
+tools/release/notices/. See also THIRD-PARTY-LICENSES.md, section 2.

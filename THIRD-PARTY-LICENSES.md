@@ -5,8 +5,8 @@
 Medusa Bench itself is GPL-3.0-or-later (SPDX headers in each source file and `Cargo.toml`). This file
 lists the third-party material it uses or refers to. It was written from the local `Cargo.lock`, the
 licence fields of the crate sources in the local cargo registry and the licence files of the checked-out
-ViceHook and PresentMon sources. Nothing was downloaded to make it. Regenerate the crate table whenever
-`Cargo.lock` changes.
+ViceHook and PresentMon sources. Nothing was downloaded to make those parts; the VIrage and VISE licence texts
+were compared with their repositories on GitHub. Regenerate the crate table whenever `Cargo.lock` changes.
 
 Not legal advice. The licence texts of the projects below are the authority, not this summary.
 
@@ -57,7 +57,43 @@ material or trademark of its owners.
 ### Scene packs (CC BY 4.0)
 
 `packs\*\pack.toml`, `anchors.toml` and `paths\*.toml` are CC BY 4.0, attribution "Medusa Bench (formerly Leonida Bench) scene
-packs" (see each pack's `license` file).
+packs" (see each pack's `license` file), except for the positions below, which come from other projects and
+keep their own licence.
+
+### Positions in the scene packs (MIT, CC BY 4.0)
+
+Most packs hold positions taken or worked out from the projects below. Changes made: positions were selected,
+resampled, moved, raised, smoothed and re-aimed, and speeds and camera angles are Medusa Bench's own. No code of
+these projects is in the packs. Each pack's `license` file names the sources it uses.
+
+Releases 0.1.0 to 0.1.6 lacked these notices: they did not hold the VIrage and VISE copyright and permission
+notices, and the `license` file of several packs wrongly said that no third-party data was used. Corrected in
+0.1.7.
+
+- **VIrage** (https://github.com/VIrage-bench/VIrage, commit `0b8baa49` of 2026-12-09): MIT, Copyright (c) 2026
+  The VIrage Team. The recorded drive `tracks/zones/fast-drive.toml` is the source of every road route and flight
+  path; two still or slow camera spots come from other files in `tracks/zones/`. Licence:
+  `licenses\VIrage-LICENSE.txt`. VIrage changed its licence to GPL-3.0-or-later on 2026-12-15; the data here was
+  taken from the earlier commit, whose `LICENSE` file is MIT.
+  Shipped packs: `v02`, `v02-drive`, `v02-drive-fast`, `v02-drive-city`, `v02-night-flight`,
+  `v02-night-highway-drive`, `v02-night-city-drive`, `v02-sky-day-core`, `v02-sky-night-core`.
+- **VISE** (https://github.com/letilav0/VISE, commit `e7894d45` of 2026-12-10): MIT, Copyright (c) 2026 letilav0.
+  Its point table `plugins/vise-menu/src/world_poi_catalog.hpp` is the source of the vista anchor `base-01-r1`
+  and of the point the explosions and combat anchors are placed around. VISE took the table from
+  https://github.com/shyncf-source/gta6-runtime-hashes, which has no licence file and says that credit is welcome
+  but not required. Licence: `licenses\VISE-LICENSE.txt`.
+  Its source and notes were also used for small parts of the program: in the Director plugin the fallback that gets
+  the player out of a vehicle, the empty-seat and vehicle clean-up checks and the weather and crowd restore; in the
+  detector the names and places of the runtimes it looks for. The source comments name the VISE file for each.
+  Shipped packs: all except `v02-drive-fast`, `v02-drive-city` and `v02-night-city-drive`.
+- **GTA VI Landmarks Data** (https://map.gtadb.org): CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/), Copyright (C) 2025-2026 GTADB.ORG and contributors, read from the
+  copy in Kerosene (https://github.com/ACDevkit/Kerosene). The anchor `city-01-r2` was chosen by a density search
+  over these positions and the VISE table; no position was copied. Licence text: `packs\LICENSE`.
+  Shipped packs: `v02-sky-day-core`, `v02-sky-night-core`.
+
+In the source tree the two MIT texts are in `tools\release\notices\`. Packs that are only in the source tree
+(`packs\` folders that `packs\ship-list.txt` does not name, and `packs\test\`) use the same sources.
 
 ### Logo
 

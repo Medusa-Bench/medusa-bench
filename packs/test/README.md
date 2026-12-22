@@ -66,3 +66,8 @@ screenshots; `str-02-r1` and `base-01-r1` are the v01 anchors.
 `city-in` (into the city core) and then `coast-back` (away from it) once each and logs one
 `ROUTE <s> <k> <code>` per candidate; lbench writes `routes.json` (codes, bucket, route
 hashes). Its start, spawn and road points are UNSCOUTED (VIrage fast-drive recording, MIT).
+
+Third-party positions in the packs here (details in `THIRD-PARTY-LICENSES.md`, section 2): `drive-a`,
+`city-probe`, `motion-dolly` and `motion-flight` use VIrage (MIT, Copyright (c) 2026 The VIrage Team);
+`base-01-r1` in `drive-a`, `city-probe`, `motion-pan` and `vs-base` is from VISE (MIT, Copyright (c) 2026
+letilav0). The numbers in the other packs are made up.

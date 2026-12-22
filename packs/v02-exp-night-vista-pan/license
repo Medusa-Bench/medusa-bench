@@ -7,4 +7,14 @@ sanity-spin camera path pan-vista.toml are copied verbatim from packs/v01
 and packs/v02-night-flight (research/R15/anchors-candidates.toml). The slow
 semi-pan camera path is derived from the packs/v01 vista-static camera pose.
 
-No third-party path data is used in this pack.
+Third-party data in this pack. These positions were selected, resampled, moved
+or re-aimed for Medusa Bench; they keep their own licence. Camera paths placed
+at an anchor use its position:
+
+- VISE, https://github.com/letilav0/VISE, commit e7894d45, MIT licence,
+  Copyright (c) 2026 letilav0: base-01-r1, from the point table
+  plugins/vise-menu/src/world_poi_catalog.hpp.
+
+The full licence texts are in the release under app/licenses/
+(VIrage-LICENSE.txt, VISE-LICENSE.txt) and in the source tree under
+tools/release/notices/. See also THIRD-PARTY-LICENSES.md, section 2.

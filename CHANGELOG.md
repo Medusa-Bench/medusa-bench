@@ -6,6 +6,19 @@ that moves a score is a major version.
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
+## 0.1.7
+
+Build tag `v0.1.7`, binary version `0.1.7`. Nothing is uploaded by default. Changes since 0.1.6.
+Credits and licence texts only: the program, the scenes and the scores are the same as in 0.1.6.
+
+Fixed
+
+- Licence notices for scene pack positions. Releases 0.1.0 to 0.1.6 did not carry the copyright and permission
+  notices of VIrage and VISE (both MIT), whose positions most packs use, and the `license` file of several packs,
+  `v02` among them, wrongly said that no third-party data was used. The pack `license` files,
+  `THIRD-PARTY-LICENSES.md` and `licenses\` now name every source and hold the licence texts. No scene changed and
+  pack hashes are the same.
+
 ## 0.1.6
 
 Build tag `v0.1.6`, binary version `0.1.6`. Nothing is uploaded by default. Changes since 0.1.5.

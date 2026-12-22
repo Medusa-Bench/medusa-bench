@@ -20,7 +20,8 @@
 #     crates\mbench-runtime\profiles\*.json
 #     tools\run-test.ps1
 #     README.md LICENSE NOTICE THIRD-PARTY-LICENSES.md CHANGELOG.md DEPENDENCIES.md docs\METHOD.md
-#     licenses\                     (licence texts of the bundled tools, from tools\release\notices
+#     licenses\                     (licence texts of the bundled tools and of the projects scene pack
+#                                    positions come from, from tools\release\notices
 #                                    and director\LICENSE; a missing one refuses the build)
 #     licenses\crates\<name>-<ver>\  (licence files of every linked Rust crate, one folder per crate,
 #                                    from tools\release\collect-crate-licenses.ps1; a crate without
@@ -321,7 +322,8 @@ foreach ($rel in $staticFiles) {
     $entries.Add([pscustomobject]@{ Rel = $rel; Src = $src })
 }
 
-# Licence texts of the bundled tools (THIRD-PARTY-LICENSES.md section 1). Each file must exist and
+# Licence texts of the bundled tools (THIRD-PARTY-LICENSES.md section 1) and of the projects scene
+# pack positions come from (section 2). Each file must exist and
 # hold its copyright line; a missing or changed file refuses the build.
 $notices = @(
     @{ Rel = 'licenses/ViceHook-LICENSE.txt'; Src = 'tools/release/notices/ViceHook-LICENSE.txt'; Must = 'Copyright (c) 2026 Ethan Aldrich' },
@@ -329,6 +331,8 @@ $notices = @(
     @{ Rel = 'licenses/NativeDB-CC-BY-4.0.txt'; Src = 'tools/release/notices/NativeDB-CC-BY-4.0.txt'; Must = 'Attribution 4.0 International' },
     @{ Rel = 'licenses/PresentMon-LICENSE.txt'; Src = 'tools/release/notices/PresentMon-LICENSE.txt'; Must = 'Copyright (C) 2017-2024 Intel Corporation' },
     @{ Rel = 'licenses/PresentMon-THIRD_PARTY.txt'; Src = 'tools/release/notices/PresentMon-THIRD_PARTY.txt'; Must = 'Notice from ADL interface' },
+    @{ Rel = 'licenses/VIrage-LICENSE.txt'; Src = 'tools/release/notices/VIrage-LICENSE.txt'; Must = 'Copyright (c) 2026 The VIrage Team' },
+    @{ Rel = 'licenses/VISE-LICENSE.txt'; Src = 'tools/release/notices/VISE-LICENSE.txt'; Must = 'Copyright (c) 2026 letilav0' },
     @{ Rel = 'licenses/Director-LICENSE.txt'; Src = 'director/LICENSE'; Must = 'Copyright (c) 2026 Medusa Bench contributors' }
 )
 foreach ($n in $notices) {

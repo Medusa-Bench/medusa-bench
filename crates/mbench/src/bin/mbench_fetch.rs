@@ -130,7 +130,7 @@ const USER_AGENT: &str = "mbench-fetch/0.1";
 const SIZE_SLACK: u64 = 4 * 1024;
 const READ_CHUNK: usize = 16 * 1024;
 /// This build's compile-time tag (set by `crates/mbench/build.rs` from
-/// `MBENCH_BUILD_TAG`, default `v0.1.6-rc1`).
+/// `MBENCH_BUILD_TAG`, default `v0.1.7-rc1`).
 const BUILD_TAG: &str = env!("MBENCH_BUILD_TAG");
 const BUILD_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UPDATE_SCHEMA: &str = "mbench-update/1";

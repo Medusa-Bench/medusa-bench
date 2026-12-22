@@ -2,10 +2,21 @@ Scene pack data in this folder (pack.toml, anchors.toml, paths/*.toml) is
 licensed under the Creative Commons Attribution 4.0 International licence
 (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
 
-Attribution: scene definitions by lbench. base-01-r1 and str-02-r1 are copied
-from packs/v01 (research/R15/anchors-candidates.toml). The road route points
-and the car-s1 spawn point are derived from the VIrage project's fast-drive
+Attribution: scene definitions by lbench. The road route points and the
+anchors city-dr-r1 and car-c1 are derived from the VIrage project's fast-drive
 recording (github.com/VIrage-bench/VIrage, tracks/zones/fast-drive.toml, MIT
-licence, Copyright the VIrage authors): sampled every 50 m, z lowered by the
+licence, see below): sampled every 50 m, z lowered by the
 recording's 10 m camera height. They are UNSCOUTED until approved with
 screenshots.
+
+Third-party data in this pack. These positions were selected, resampled, moved
+or re-aimed for Medusa Bench; they keep their own licence. Camera paths placed
+at an anchor use its position:
+
+- VIrage, https://github.com/VIrage-bench/VIrage, commit 0b8baa49, MIT
+  licence, Copyright (c) 2026 The VIrage Team: the road, flight or camera line
+  and car-c1, city-dr-r1 from the recording tracks/zones/fast-drive.toml.
+
+The full licence texts are in the release under app/licenses/
+(VIrage-LICENSE.txt, VISE-LICENSE.txt) and in the source tree under
+tools/release/notices/. See also THIRD-PARTY-LICENSES.md, section 2.

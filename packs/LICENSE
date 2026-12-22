@@ -16,6 +16,13 @@ changed data (see docs/METHOD.md, "Scene packs and hash pinning").
 
 Each pack folder may also carry its own `license` file with the same terms.
 
+Some positions in the packs come from other projects and keep their own
+licence: VIrage (MIT, Copyright (c) 2026 The VIrage Team), VISE (MIT,
+Copyright (c) 2026 letilav0) and GTA VI Landmarks Data (CC BY 4.0, Copyright
+(C) 2025-2026 GTADB.ORG and contributors). Each pack's `license` file names the
+sources it uses; THIRD-PARTY-LICENSES.md has the details and the two MIT texts
+are in licenses/ (release) or tools/release/notices/ (source tree).
+
 ---------------------------------------------------------------------
 Full text of Creative Commons Attribution 4.0 International:
 

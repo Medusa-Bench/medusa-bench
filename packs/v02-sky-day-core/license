@@ -10,4 +10,20 @@ camera pose, FOV sweep keys only). The city scenes are derived from the R12
 scene catalogue and research/R15/anchors-candidates.toml, and are UNSCOUTED
 as marked in the tags until approved with screenshots.
 
-No third-party path data is used in this pack.
+Third-party data in this pack. These positions were selected, resampled, moved
+or re-aimed for Medusa Bench; they keep their own licence. Camera paths placed
+at an anchor use its position:
+
+- VIrage, https://github.com/VIrage-bench/VIrage, commit 0b8baa49, MIT
+  licence, Copyright (c) 2026 The VIrage Team: city-01-r1 from the start point
+  of a scouted city route in tracks/zones/.
+- VISE, https://github.com/letilav0/VISE, commit e7894d45, MIT licence,
+  Copyright (c) 2026 letilav0: base-01-r1, from the point table
+  plugins/vise-menu/src/world_poi_catalog.hpp.
+- GTA VI Landmarks Data, https://map.gtadb.org, CC BY 4.0, Copyright (C)
+  2025-2026 GTADB.ORG and contributors: city-01-r2 was chosen by a density
+  search over these positions and the VISE point table.
+
+The full licence texts are in the release under app/licenses/
+(VIrage-LICENSE.txt, VISE-LICENSE.txt) and in the source tree under
+tools/release/notices/. See also THIRD-PARTY-LICENSES.md, section 2.

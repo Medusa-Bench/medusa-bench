@@ -413,3 +413,52 @@ fn crate_licences_one_folder_per_linked_crate_each_with_a_licence_file() {
     let mr = std::fs::read_to_string(workspace().join("tools").join("release").join("make-release.ps1")).unwrap();
     assert!(mr.contains("collect-crate-licenses.ps1") && mr.contains("licenses/crates/"), "make-release includes the crate licences");
 }
+
+/// Every pack names the owner of the third-party positions it holds, and make-release ships the
+/// licence texts. Keyed by anchor id: these ids carry the same upstream position in every pack.
+#[test]
+fn packs_name_the_sources_of_their_positions_and_the_zip_ships_the_texts() {
+    const VIRAGE: &str = "Copyright (c) 2026 The VIrage Team";
+    const VISE: &str = "Copyright (c) 2026 letilav0";
+    const GTADB: &str = "Copyright (C) 2025-2026 GTADB.ORG and contributors";
+    let owners = |id: &str| -> &[&str] {
+        match id {
+            "base-01-r1" | "fx-near-c" | "fx-01-r2" | "fx-p1" => &[VISE],
+            "city-01-r2" => &[GTADB, VISE],
+            "str-02-r1" | "city-01-r1" | "ngt-01-r1" | "hwy-f-r1" | "city-dr-r1" | "canyon-r1" | "car-s1" | "car-f1" | "car-c1" => &[VIRAGE],
+            _ if id.starts_with("fly-") => &[VIRAGE],
+            _ => &[],
+        }
+    };
+    let flat = |p: &Path| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display())).split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut checked = 0;
+    for e in std::fs::read_dir(workspace().join("packs")).unwrap() {
+        let dir = e.unwrap().path();
+        if !dir.join("pack.toml").is_file() {
+            continue;
+        }
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let lic = flat(&dir.join("license"));
+        let anchors = std::fs::read_to_string(dir.join("anchors.toml")).unwrap();
+        let ids: Vec<&str> = anchors.lines().filter_map(|l| l.trim().strip_prefix("id = \"")?.split('"').next()).collect();
+        assert!(!ids.is_empty(), "{name}: no anchors");
+        let need: std::collections::BTreeSet<&str> = ids.iter().flat_map(|id| owners(id)).copied().collect();
+        for c in &need {
+            assert!(lic.contains(c), "{name}/license does not hold '{c}'");
+        }
+        // Only the made-up placeholder packs may say that nothing is third-party.
+        assert_eq!(need.is_empty(), matches!(name.as_str(), "quick" | "standard"), "{name}: sources {need:?}");
+        assert_eq!(lic.contains("No third-party path data"), need.is_empty(), "{name}: third-party statement");
+        checked += 1;
+    }
+    assert!(checked > 30, "{checked} packs");
+    let third = flat(&workspace().join("THIRD-PARTY-LICENSES.md"));
+    let mr = std::fs::read_to_string(workspace().join("tools").join("release").join("make-release.ps1")).unwrap();
+    for (file, owner) in [("VIrage-LICENSE.txt", VIRAGE), ("VISE-LICENSE.txt", VISE)] {
+        let text = flat(&workspace().join("tools").join("release").join("notices").join(file));
+        assert!(text.starts_with("MIT License") && text.contains(owner) && text.contains("Permission is hereby granted"), "{file}");
+        assert!(mr.contains(&format!("licenses/{file}")), "make-release ships {file}");
+        assert!(third.contains(owner) && third.contains(file), "THIRD-PARTY-LICENSES.md names {file}");
+    }
+    assert!(third.contains(GTADB));
+}
